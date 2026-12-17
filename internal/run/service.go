@@ -371,11 +371,11 @@ func (s *service) create(ctx context.Context, projectID string, trigger Trigger,
 		}
 		_, err = q.ExecContext(txctx,
 			`INSERT INTO pipeline_runs
-		   (id, project_id, status, trigger_type, trigger_branch, trigger_commit, trigger_actor,
+		   (id, project_id, status, trigger_type, trigger_branch, trigger_commit, trigger_tag, trigger_actor,
 		    resolved_environment, resolved_target_server_ids, params_json,
 		    chain_source_run_id, chain_depth, created_at, started_at, finished_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
-			id, projectID, StatusQueued, tt, trigger.Branch, trigger.Commit, trigger.Actor,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
+			id, projectID, StatusQueued, tt, trigger.Branch, trigger.Commit, trigger.Tag, trigger.Actor,
 			trigger.ResolvedEnvironment, string(targetIDsJSON), string(paramsJSON),
 			strings.TrimSpace(trigger.ChainSourceRunID), chainDepth,
 			now.Format(time.RFC3339),
@@ -577,7 +577,7 @@ func (s *service) getAuthorized(ctx context.Context, id string) (*Run, error) {
 		}
 		r := &Run{}
 		var created string
-		err = configstate.Queryer(ctx, s.db).QueryRowContext(ctx, `SELECT pr.id,pr.project_id,pr.status,pr.trigger_type,pr.trigger_branch,pr.trigger_commit,pr.trigger_actor,pr.resolved_environment,pr.created_at FROM pipeline_runs pr WHERE pr.id=? AND `+predicate.SQL, append([]any{id}, predicate.Args...)...).Scan(&r.ID, &r.ProjectID, &r.Status, &r.Trigger.Type, &r.Trigger.Branch, &r.Trigger.Commit, &r.Trigger.Actor, &r.Trigger.ResolvedEnvironment, &created)
+		err = configstate.Queryer(ctx, s.db).QueryRowContext(ctx, `SELECT pr.id,pr.project_id,pr.status,pr.trigger_type,pr.trigger_branch,pr.trigger_commit,pr.trigger_tag,pr.trigger_actor,pr.resolved_environment,pr.created_at FROM pipeline_runs pr WHERE pr.id=? AND `+predicate.SQL, append([]any{id}, predicate.Args...)...).Scan(&r.ID, &r.ProjectID, &r.Status, &r.Trigger.Type, &r.Trigger.Branch, &r.Trigger.Commit, &r.Trigger.Tag, &r.Trigger.Actor, &r.Trigger.ResolvedEnvironment, &created)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -608,7 +608,7 @@ func (s *service) getAuthorized(ctx context.Context, id string) (*Run, error) {
 	r.ID = id
 	err = configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
 		`SELECT pr.project_id, COALESCE(p.name, ''), pr.status,
-		        pr.trigger_type, pr.trigger_branch, pr.trigger_commit, pr.trigger_actor,
+		        pr.trigger_type, pr.trigger_branch, pr.trigger_commit, pr.trigger_tag, pr.trigger_actor,
 		        pr.created_at, pr.started_at, pr.finished_at,
 		        pr.failure_log, pr.diagnosis_json, pr.params_json,
 		        pr.chain_source_run_id, pr.chain_depth,
@@ -621,7 +621,7 @@ func (s *service) getAuthorized(ctx context.Context, id string) (*Run, error) {
 		 LEFT JOIN run_retry_attempts rr ON rr.run_id=pr.id
 		 WHERE pr.id = ? AND `+predicate.SQL, append([]any{id}, predicate.Args...)...,
 	).Scan(&r.ProjectID, &r.ProjectName, &r.Status,
-		&r.Trigger.Type, &r.Trigger.Branch, &r.Trigger.Commit, &r.Trigger.Actor,
+		&r.Trigger.Type, &r.Trigger.Branch, &r.Trigger.Commit, &r.Trigger.Tag, &r.Trigger.Actor,
 		&createdStr, &startedStr, &finishStr,
 		&failureLog, &diagnosisJSON, &paramsJSON,
 		&r.Trigger.ChainSourceRunID, &r.Trigger.ChainDepth,
@@ -827,7 +827,7 @@ func (s *service) listAuthorized(ctx context.Context, f ListFilter) (*ListResult
 	listArgs := append(append([]any{}, args...), pageArgs...)
 	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
 		`SELECT pr.id, pr.project_id, COALESCE(p.name, ''), pr.status,
-		        pr.trigger_type, pr.trigger_branch, pr.trigger_commit, pr.trigger_actor,
+		        pr.trigger_type, pr.trigger_branch, pr.trigger_commit, pr.trigger_tag, pr.trigger_actor,
 		        pr.created_at, pr.started_at, pr.finished_at,
 		        pr.resolved_commit_sha, pr.resolved_commit_conflict, COALESCE(rr.execution_kind,'original'),COALESCE(rr.root_id,pr.id),COALESCE(rr.parent_id,''),COALESCE(rr.initiator,''),COALESCE(rr.revision,1)
 		 FROM pipeline_runs pr
@@ -849,7 +849,7 @@ func (s *service) listAuthorized(ctx context.Context, f ListFilter) (*ListResult
 			finishStr  sql.NullString
 		)
 		if err := rows.Scan(&r.ID, &r.ProjectID, &r.ProjectName, &r.Status,
-			&r.Trigger.Type, &r.Trigger.Branch, &r.Trigger.Commit, &r.Trigger.Actor,
+			&r.Trigger.Type, &r.Trigger.Branch, &r.Trigger.Commit, &r.Trigger.Tag, &r.Trigger.Actor,
 			&createdStr, &startedStr, &finishStr,
 			&r.ResolvedCommitSHA, &r.ResolvedCommitConflict, &r.ExecutionKind, &r.LogicalRunID, &r.SourceRunID, &r.RetryInitiator, &r.AttemptNumber); err != nil {
 			return nil, fmt.Errorf("run: scan run: %w", err)

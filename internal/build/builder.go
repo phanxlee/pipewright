@@ -78,6 +78,8 @@ type Builder struct {
 	// artifactLister 列出本 run 已产出的产物(供跨阶段产物传递:下游阶段把上游归档的 jar/dist
 	// 真字节恢复到自身工作区)。nil 则不做跨阶段恢复(向后兼容)。由 main 注入 runSvc.ListArtifacts。
 	artifactLister func(ctx context.Context, runID string) ([]run.Artifact, error)
+	// latestTag 解析仓库最近/最后一个 tag(供 ${TAG} 在未显式提供触发 tag 时兜底)。
+	latestTag func(ctx context.Context, repoURL, username, token string) (string, error)
 }
 
 // buildCacheStore 抽象「按 key 恢复/保存工作区缓存路径」的能力(便于 fake 单测注入)。
@@ -139,6 +141,16 @@ func WithSourceCommitBinder(fn func(context.Context, string, string) error) Buil
 // 克隆解析出 commit 后调用,补全运行详情里的 COMMIT 字段(触发未指定 commit 时尤其有用)。
 func WithCommitRecorder(fn func(ctx context.Context, runID, commit string)) BuilderOption {
 	return func(b *Builder) { b.recordCommit = fn }
+}
+
+// WithLatestTagResolver injects the repository "last tag" lookup used when ${TAG}
+// is referenced without an explicit trigger tag. nil falls back to a remote ref list.
+func WithLatestTagResolver(fn func(ctx context.Context, repoURL, username, token string) (string, error)) BuilderOption {
+	return func(b *Builder) {
+		if fn != nil {
+			b.latestTag = fn
+		}
+	}
 }
 
 // WithArtifactLister 注入「列出 run 产物」回调(跨阶段产物传递用):下游阶段据此把上游已归档的

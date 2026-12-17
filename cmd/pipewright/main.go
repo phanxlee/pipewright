@@ -555,7 +555,19 @@ func runPlatform() (restart func()) {
 		// 「需要审批」通知 + 签名审批链接(signer/PUBLIC_URL 未配则跳过通知,门行为不变)。
 		approvalNotifier := httpapi.NewApprovalNotifier(notifySvc, approvalSigner, strings.TrimSpace(os.Getenv("PIPEWRIGHT_PUBLIC_URL")), runSvc)
 		dagOpts = append(dagOpts, dagrun.WithGate(httpapi.NewApprovalGate(runSvc, approvalCoord, approvalStore, approvalNotifier)))
-		if b, berr := build.NewBuilder(projectSvc, pipelineSettingsSvc, credVault, build.WithArtifactStore(artStore), build.WithArtifactLister(runSvc.ListArtifacts), build.WithImageGC(os.Getenv("PIPEWRIGHT_NO_IMAGE_GC") != "1"), build.WithCommitRecorder(func(ctx context.Context, runID, commit string) { _ = runSvc.SetCommit(ctx, runID, commit) }), build.WithSourceCommitBinder(func(ctx context.Context, runID, commit string) error {
+		if b, berr := build.NewBuilder(projectSvc, pipelineSettingsSvc, credVault, build.WithArtifactStore(artStore), build.WithArtifactLister(runSvc.ListArtifacts), build.WithImageGC(os.Getenv("PIPEWRIGHT_NO_IMAGE_GC") != "1"), build.WithLatestTagResolver(func(ctx context.Context, repoURL, username, token string) (string, error) {
+			if refsLister == nil {
+				return "", errors.New("refs unavailable")
+			}
+			refs, err := refsLister.ListRefs(ctx, repoURL, username, token)
+			if err != nil {
+				return "", err
+			}
+			if len(refs.Tags) == 0 {
+				return "", errors.New("no tags available")
+			}
+			return strings.TrimSpace(refs.Tags[len(refs.Tags)-1].Name), nil
+		}), build.WithCommitRecorder(func(ctx context.Context, runID, commit string) { _ = runSvc.SetCommit(ctx, runID, commit) }), build.WithSourceCommitBinder(func(ctx context.Context, runID, commit string) error {
 			if err := runSvc.SetCommit(ctx, runID, commit); err != nil {
 				return err
 			}

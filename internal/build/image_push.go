@@ -111,6 +111,10 @@ func imageConfigString(cfg map[string]any, key string) (string, error) {
 }
 
 func resolveImagePushTarget(cfg map[string]any, registry *pipeline.ImageRegistry, proj *project.Project, commit string, createdAt ...time.Time) (imagePushTarget, error) {
+	return resolveImagePushTargetWithTag(cfg, registry, proj, commit, "", createdAt...)
+}
+
+func resolveImagePushTargetWithTag(cfg map[string]any, registry *pipeline.ImageRegistry, proj *project.Project, commit, triggerTag string, createdAt ...time.Time) (imagePushTarget, error) {
 	var target imagePushTarget
 	raw, err := imageConfigString(cfg, "registry")
 	if err != nil {
@@ -150,7 +154,7 @@ func resolveImagePushTarget(cfg map[string]any, registry *pipeline.ImageRegistry
 	if len(createdAt) > 0 {
 		timestamp = createdAt[0]
 	}
-	tag, err = expandImageTag(tag, commit, timestamp)
+	tag, err = expandImageTag(tag, commit, timestamp, triggerTag)
 	if err != nil {
 		return target, err
 	}
@@ -440,7 +444,12 @@ func (b *Builder) runPushImageJob(ctx context.Context, r *run.Run, stage pipelin
 			commit = commit[:7]
 		}
 	}
-	target, err := resolveImagePushTarget(job.Config, b.resolveRegistry(settings, r.Trigger.ResolvedEnvironment), proj, commit, r.CreatedAt)
+	triggerTag, terr := b.triggerTagForImage(ctx, r, proj, job.Config)
+	if terr != nil {
+		_ = rep.Log(ctx, streamStderr, "push_image failed: latest tag unavailable")
+		return ErrBuildFailed
+	}
+	target, err := resolveImagePushTargetWithTag(job.Config, b.resolveRegistry(settings, r.Trigger.ResolvedEnvironment), proj, commit, triggerTag, r.CreatedAt)
 	if err == nil {
 		var remote, digest string
 		remote, digest, err = b.pushImageTarget(ctx, &reporterSink{rep: rep}, 0, local, target)

@@ -152,7 +152,7 @@ export default {
   fieldRegistryLabel: 'Image registry URL',
   fieldImageNameLabel: 'Image name',
   fieldTagLabel: 'Tag',
-  fieldTagHint: 'Available variables: {\'${COMMIT_SHA}\'} {\'${DATE}\'} {\'${DATE:yyyyMMddHHmmss}\'}. Date uses this run\'s creation time (UTC), default yyyy-MM-dd-HH-mm; format tokens: yyyy, MM, dd, HH, mm, ss',
+  fieldTagHint: 'Available variables: {\'${COMMIT_SHA}\'} {\'${TAG}\'} {\'${DATE}\'} {\'${DATE:yyyyMMddHHmmss}\'}. {\'${TAG}\'} uses the Tag entered for manual triggers, or the latest repository tag when left blank. Date uses this run\'s creation time (UTC), default yyyy-MM-dd-HH-mm; format tokens: yyyy, MM, dd, HH, mm, ss',
   fieldRegistryCredentialLabel: 'Registry credential',
   fieldRegistryCredentialHint: 'Reference the image registry login credential',
 

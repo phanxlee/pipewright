@@ -65,6 +65,7 @@ export interface RunTrigger {
   type: "webhook" | "manual";
   branch: string;
   commit: string;
+  tag?: string;
   actor: string;
 }
 
@@ -352,6 +353,7 @@ export function submitDiagnosisFeedback(
 export interface TriggerManualInput {
   branch?: string;
   commit?: string;
+  tag?: string;
   /** Parameterized run (Story 8-11): key=value injected as container env (PW_<KEY>). */
   params?: Record<string, string>;
 }

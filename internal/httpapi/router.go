@@ -709,7 +709,26 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 
 		// 手动触发创建运行(Story 3.2):认证 + CSRF;actor=admin;返 201 run-detail DTO。
 		// o.parameters 非 nil 时,据项目参数定义校验 + 强转 + 填默认(typed params,P0);无定义则透传。
-		ar.Post("/projects/{id}/runs", makeManualRunHandler(rs, o.parameters, aud))
+		var latestManualTag func(context.Context, string) string
+		if o.refsLister != nil && p != nil && v != nil {
+			latestManualTag = func(ctx context.Context, projectID string) string {
+				proj, err := p.Get(ctx, projectID)
+				if err != nil {
+					return ""
+				}
+				username, token, release, err := acquireRequestGitAuth(ctx, v, proj.CredentialID)
+				if err != nil {
+					return ""
+				}
+				defer release()
+				refs, err := o.refsLister.ListRefs(ctx, proj.RepoURL, username, token)
+				if err != nil || len(refs.Tags) == 0 {
+					return ""
+				}
+				return strings.TrimSpace(refs.Tags[len(refs.Tags)-1].Name)
+			}
+		}
+		ar.Post("/projects/{id}/runs", makeManualRunHandler(rs, o.parameters, aud, latestManualTag))
 
 		// 账户设置(Story 1.7):改口令 / 会话列表 / 撤销会话。ac 为 nil 时 handler 返回 503。
 		// 改口令、撤销会话为写方法,过 auth + CSRF;列表为 GET,过 auth。

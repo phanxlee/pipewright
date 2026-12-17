@@ -202,7 +202,7 @@ func (r *Runner) Run(ctx context.Context, rn *run.Run, sink run.StepSink) error 
 		src = SpecSource{Kind: snapshot.Source.Kind, FromRepo: snapshot.Source.Kind == "repo", Ref: snapshot.Source.Ref, File: snapshot.Source.File, FallbackReason: snapshot.Source.Fallback}
 		copyRun := *rn
 		copyRun.Trigger.Type, copyRun.Trigger.Branch = snapshot.Trigger.Type, snapshot.Trigger.Branch
-		copyRun.Trigger.Commit, copyRun.Trigger.Params = snapshot.Trigger.Commit, snapshot.Trigger.Params
+		copyRun.Trigger.Commit, copyRun.Trigger.Tag, copyRun.Trigger.Params = snapshot.Trigger.Commit, snapshot.Trigger.Tag, snapshot.Trigger.Params
 		copyRun.Trigger.ResolvedEnvironment = snapshot.Trigger.Environment
 		copyRun.Trigger.ResolvedTargetServerIDs = snapshot.Trigger.TargetServerIDs
 		rn = &copyRun

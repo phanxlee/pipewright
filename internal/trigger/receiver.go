@@ -75,6 +75,7 @@ type RunCreator interface {
 type RunRequest struct {
 	Branch                  string
 	Commit                  string
+	Tag                     string
 	Actor                   string
 	ResolvedEnvironment     string
 	ResolvedTargetServerIDs []string
@@ -196,6 +197,7 @@ func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
 	runID, err := rc.runner.CreateWebhookRun(runCtx, cfg.ProjectID, RunRequest{
 		Branch:                  parsed.Branch,
 		Commit:                  parsed.Commit,
+		Tag:                     parsed.Tag,
 		Actor:                   "gitee",
 		ResolvedEnvironment:     mapping.Environment,
 		ResolvedTargetServerIDs: mapping.TargetServerIDs,
@@ -425,6 +427,7 @@ func eventSubscribed(event string, ev Events) bool {
 type parsedPayload struct {
 	Branch       string
 	Commit       string
+	Tag          string
 	ChangedFiles []string
 }
 
@@ -492,7 +495,14 @@ func parsePayload(body []byte) parsedPayload {
 	if commit == "" {
 		commit = strings.TrimSpace(p.Release.TargetCommitish)
 	}
-	return parsedPayload{Branch: branch, Commit: commit, ChangedFiles: changedFiles(p.Commits)}
+	// 打 tag / release 触发时额外保留标签名;普通分支 push 的 Tag 为空。
+	tag := ""
+	if strings.HasPrefix(strings.TrimSpace(p.Ref), "refs/tags/") {
+		tag = strings.TrimPrefix(strings.TrimSpace(p.Ref), "refs/tags/")
+	} else if rt := strings.TrimSpace(p.Release.TagName); rt != "" {
+		tag = rt
+	}
+	return parsedPayload{Branch: branch, Commit: commit, Tag: tag, ChangedFiles: changedFiles(p.Commits)}
 }
 
 // changedFiles 把 push 事件 commits[].{added,modified,removed} 汇成去重的文件路径并集

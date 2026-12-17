@@ -29,6 +29,7 @@ import {
   type ParamDef,
 } from "../api/parameters";
 import { listProjects, type Project } from "../api/projects";
+import { listRefs, type GitRef } from "../api/refs";
 import { HttpError } from "../api/http";
 
 const { t } = useI18n();
@@ -254,7 +255,8 @@ const triggerDraftGeneration = ref(0);
 const projects = ref<Project[]>([]);
 const projectsLoading = ref(false);
 const projectsLoadError = ref(false);
-const triggerForm = ref({ projectId: "", branch: "", commit: "" });
+const triggerForm = ref({ projectId: "", branch: "", commit: "", tag: "" });
+const tagOptions = ref<GitRef[]>([]);
 const triggerParams = ref<Record<string, string>>({});
 const triggerDefs = ref<ParamDef[]>([]);
 const triggerBranchError = ref("");
@@ -289,7 +291,8 @@ async function loadProjectsForTrigger(): Promise<void> {
 
 function openTriggerModal(): void {
   if(!scope.active()||!triggerProjects.value.length)return;
-  triggerForm.value = { projectId: "", branch: "", commit: "" };
+  triggerForm.value = { projectId: "", branch: "", commit: "", tag: "" };
+  tagOptions.value = [];
   triggerParams.value = {};
   triggerDefs.value = [];
   triggerBranchError.value = "";
@@ -306,6 +309,21 @@ function closeTriggerModal(): void {
   triggerModalOpen.value = false;
 }
 
+async function loadTagOptions(projectId: string): Promise<void> {
+  tagOptions.value = [];
+  if (!projectId) return;
+  try {
+    const refs = await scope.run(() => listRefs(projectId, scope.requestOptions));
+    if (scope.active() && triggerForm.value.projectId === projectId) {
+      tagOptions.value = refs.tags;
+    }
+  } catch {
+    if (scope.active() && triggerForm.value.projectId === projectId) {
+      tagOptions.value = [];
+    }
+  }
+}
+
 function onProjectSelect(): void {
   triggerProjectError.value = "";
   // Auto-fill branch from project's defaultBranch when user picks a project
@@ -316,6 +334,7 @@ function onProjectSelect(): void {
   // 切项目 → 重载类型化参数定义(P0);清空已填值。失败静默回退自由 KV。
   triggerParams.value = {};
   triggerDefs.value = [];
+  void loadTagOptions(triggerForm.value.projectId);
 }
 watch(()=>[triggerForm.value.projectId,parameterPermission.allowed.value] as const,([pid,allowed])=>{
  triggerDefs.value=[];
@@ -357,6 +376,8 @@ async function handleTriggerSubmit(event: SubmitEvent): Promise<void> {
     const input: TriggerManualInput = { branch };
     const commit = triggerForm.value.commit.trim();
     if (commit) input.commit = commit;
+    const tag = triggerForm.value.tag.trim();
+    if (tag) input.tag = tag;
     if (Object.keys(triggerParams.value).length)
       input.params = triggerParams.value;
 
@@ -534,7 +555,7 @@ function triggerTypeLabel(type: "webhook" | "manual"): string {
 function isFailedStatus(status: RunStatus): boolean {
   return status === "failed" || status === "partial_failed";
 }
-const scope=useIdentityRequestScope(()=>{disposed=true;requestGeneration++;listAbort?.abort();runs.value=[];totalRuns.value=0;projects.value=[];triggerModalOpen.value=false;triggerParams.value={};triggerDefs.value=[];triggerForm.value={projectId:'',branch:'',commit:''};loadError.value='';loadState.value='idle';triggerBanner.value=''},undefined,()=>{loadState.value='error';loadError.value=t('runs.errLoadFailedCode',{n:403})})
+const scope=useIdentityRequestScope(()=>{disposed=true;requestGeneration++;listAbort?.abort();runs.value=[];totalRuns.value=0;projects.value=[];triggerModalOpen.value=false;triggerParams.value={};triggerDefs.value=[];triggerForm.value={projectId:'',branch:'',commit:'',tag:''};tagOptions.value=[];loadError.value='';loadState.value='idle';triggerBanner.value=''},undefined,()=>{loadState.value='error';loadError.value=t('runs.errLoadFailedCode',{n:403})})
 watch(
   () => route.fullPath,
   () => {
@@ -1065,6 +1086,29 @@ watch(
               autocomplete="off"
               :disabled="triggerSubmitting"
             />
+          </div>
+
+          <!-- Tag (optional) -->
+          <div class="field">
+            <label class="field-label" for="trigger-tag">
+              {{ t("runs.fieldTag") }}
+              <span class="field-hint-inline">{{
+                t("runs.fieldTagHint")
+              }}</span>
+            </label>
+            <input
+              id="trigger-tag"
+              v-model="triggerForm.tag"
+              class="field-input field-input--mono"
+              type="text"
+              :placeholder="t('runs.tagPlaceholder')"
+              autocomplete="off"
+              list="trigger-tag-options"
+              :disabled="triggerSubmitting"
+            />
+            <datalist id="trigger-tag-options">
+              <option v-for="tg in tagOptions" :key="tg.name" :value="tg.name" />
+            </datalist>
           </div>
 
           <!-- Parameters · 有类型化定义(P0)→ 类型化控件;无 → 自由 KV(Story 8-11) -->

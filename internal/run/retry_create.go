@@ -28,7 +28,7 @@ func RetryAdapters(svc Service) (runretry.ChildCreator, runretry.Dispatch) {
 		if err != nil {
 			return err
 		}
-		_, err = q.ExecContext(ctx, `INSERT INTO pipeline_runs(id,project_id,status,trigger_type,trigger_branch,trigger_commit,trigger_actor,resolved_environment,resolved_target_server_ids,params_json,chain_source_run_id,chain_depth,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, in.ID, in.ProjectID, StatusQueued, in.Trigger.Type, in.Trigger.Branch, in.Trigger.Commit, in.Trigger.Actor, in.Trigger.Environment, string(targetJSON), string(params), in.Trigger.ChainSourceRunID, in.Trigger.ChainDepth, in.CreatedAt.UTC().Format(time.RFC3339))
+		_, err = q.ExecContext(ctx, `INSERT INTO pipeline_runs(id,project_id,status,trigger_type,trigger_branch,trigger_commit,trigger_tag,trigger_actor,resolved_environment,resolved_target_server_ids,params_json,chain_source_run_id,chain_depth,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, in.ID, in.ProjectID, StatusQueued, in.Trigger.Type, in.Trigger.Branch, in.Trigger.Commit, in.Trigger.Tag, in.Trigger.Actor, in.Trigger.Environment, string(targetJSON), string(params), in.Trigger.ChainSourceRunID, in.Trigger.ChainDepth, in.CreatedAt.UTC().Format(time.RFC3339))
 		if err != nil {
 			return err
 		}

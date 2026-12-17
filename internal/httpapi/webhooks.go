@@ -34,6 +34,7 @@ func (a runCreatorAdapter) CreateWebhookRun(ctx context.Context, projectID strin
 		Type:                    run.TriggerWebhook,
 		Branch:                  in.Branch,
 		Commit:                  in.Commit,
+		Tag:                     in.Tag,
 		Actor:                   in.Actor,
 		ResolvedEnvironment:     in.ResolvedEnvironment,
 		ResolvedTargetServerIDs: in.ResolvedTargetServerIDs,
@@ -107,7 +108,11 @@ func makeWebhookHandler(rc *trigger.Receiver) http.HandlerFunc {
 // makeManualRunHandler 返回 POST /api/projects/{id}/runs handler(认证 + CSRF;手动触发）。
 // body {branch, commit?};actor=admin;成功 → 201 冻结 run-detail DTO。
 // 成功后追加 run_trigger_manual 审计(detail 记分支/commit/运行 id)。
-func makeManualRunHandler(svc run.Service, params run.ParameterService, aud audit.Recorder) http.HandlerFunc {
+func makeManualRunHandler(svc run.Service, params run.ParameterService, aud audit.Recorder, latestTags ...func(ctx context.Context, projectID string) string) http.HandlerFunc {
+	latestTag := func(context.Context, string) string { return "" }
+	if len(latestTags) > 0 && latestTags[0] != nil {
+		latestTag = latestTags[0]
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		if svc == nil {
 			writeError(w, http.StatusServiceUnavailable, "internal", "运行服务未初始化")
@@ -118,6 +123,7 @@ func makeManualRunHandler(svc run.Service, params run.ParameterService, aud audi
 		var req struct {
 			Branch string            `json:"branch"`
 			Commit string            `json:"commit"`
+			Tag    string            `json:"tag"`
 			Params map[string]string `json:"params"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -127,6 +133,10 @@ func makeManualRunHandler(svc run.Service, params run.ParameterService, aud audi
 		// 分支可选:留空时由 run.Service.Create 取项目默认分支(项目已知默认分支,系统自动解析)。
 		branch := strings.TrimSpace(req.Branch)
 		commit := strings.TrimSpace(req.Commit)
+		tag := strings.TrimSpace(req.Tag)
+		if tag == "" {
+			tag = strings.TrimSpace(latestTag(r.Context(), id))
+		}
 		// 参数化运行(Story 8-11):trim key、剔空 key;明文构建参数(注入 script 步骤容器环境)。
 		if err := run.AuthorizeManualStart(r.Context(), svc, id); err != nil {
 			writeRunError(w, err)
@@ -151,6 +161,7 @@ func makeManualRunHandler(svc run.Service, params run.ParameterService, aud audi
 			Type:   run.TriggerManual,
 			Branch: branch,
 			Commit: commit,
+			Tag:    tag,
 			Actor:  "admin",
 			Params: runParams,
 		})
@@ -163,7 +174,7 @@ func makeManualRunHandler(svc run.Service, params run.ParameterService, aud audi
 			Action:     audit.ActionRunTriggerManual,
 			TargetType: audit.TargetRun,
 			TargetID:   rn.ID,
-			Detail:     map[string]any{"projectId": id, "branch": branch, "commit": commit, "paramCount": len(runParams)},
+			Detail:     map[string]any{"projectId": id, "branch": branch, "commit": commit, "tag": tag, "paramCount": len(runParams)},
 			IP:         clientIP(r),
 		})
 		// 刚创建(queued)的运行尚无产物/无部署;nil → []/null。产物在成功路径由 worker emit、部署经 deploy 端点。

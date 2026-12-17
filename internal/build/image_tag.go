@@ -6,8 +6,12 @@ import (
 	"time"
 )
 
-func expandImageTag(tag, commit string, createdAt time.Time) (string, error) {
+func expandImageTag(tag, commit string, createdAt time.Time, triggerTagValues ...string) (string, error) {
 	bad := errors.New("invalid push_image tag variable or date format")
+	triggerTag := ""
+	if len(triggerTagValues) > 0 {
+		triggerTag = strings.TrimSpace(triggerTagValues[0])
+	}
 	if len(tag) > 4096 {
 		return "", bad
 	}
@@ -28,6 +32,11 @@ func expandImageTag(tag, commit string, createdAt time.Time) (string, error) {
 				return "", errors.New("push_image COMMIT_SHA unavailable")
 			}
 			out.WriteString(commit)
+		case variable == "TAG":
+			if triggerTag == "" {
+				return "", errors.New("image TAG unavailable")
+			}
+			out.WriteString(triggerTag)
 		case variable == "DATE" || strings.HasPrefix(variable, "DATE:"):
 			if createdAt.IsZero() {
 				return "", errors.New("push_image DATE run timestamp unavailable")

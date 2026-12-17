@@ -650,7 +650,7 @@ async function confirmDelete(): Promise<void> {
 
 const triggerModalOpen   = ref(false)
 const triggerProject     = ref<Project | null>(null)
-const triggerForm        = ref({ branch: '', commit: '' })
+const triggerForm        = ref({ branch: '', commit: '', tag: '' })
 const triggerParams      = ref<Record<string, string>>({})
 const triggerDefs        = ref<ParamDef[]>([])
 const triggerBranchError = ref('')
@@ -665,9 +665,10 @@ function openTriggerModal(p: Project, loadReferences = true): void {
   referenceLoadSeq++
   cancelCommitOptions()
   branchOptions.value = []
+  tagOptions.value = []
   commitOptions.value = []
   triggerProject.value     = p
-  triggerForm.value        = { branch: p.defaultBranch || '', commit: '' }
+  triggerForm.value        = { branch: p.defaultBranch || '', commit: '', tag: '' }
   triggerParams.value      = {}
   triggerDefs.value        = []
   triggerBranchError.value = ''
@@ -691,14 +692,19 @@ async function loadTriggerDefs(projectId: string): Promise<void> {
 
 // 代码管理区(Story 8-18):拉取真实分支/commit 供下拉建议(datalist);未启用/失败 → 静默回退手填。
 const branchOptions = ref<GitRef[]>([])
+const tagOptions = ref<GitRef[]>([])
 const commitOptions = ref<GitCommit[]>([])
 async function loadBranchOptions(projectId: string): Promise<void> {
   const seq = referenceLoadSeq
   branchOptions.value = []
+  tagOptions.value = []
   commitOptions.value = []
   try {
     const refs = await scope.run(()=>listRefs(projectId,scope.requestOptions))
-    if (scope.active() && can("run.start",projectId,true) && seq === referenceLoadSeq && triggerLoadReferences) branchOptions.value = [...refs.branches, ...refs.tags]
+    if (scope.active() && can("run.start",projectId,true) && seq === referenceLoadSeq && triggerLoadReferences) {
+      branchOptions.value = [...refs.branches, ...refs.tags]
+      tagOptions.value = refs.tags
+    }
   } catch {
     // 代码管理区未启用(503)或仓库不可达:静默,保持纯文本输入(优雅降级)。
   }
@@ -804,6 +810,8 @@ async function handleTriggerSubmit(): Promise<void> {
     if (branch) input.branch = branch
     const commit = triggerForm.value.commit.trim()
     if (commit) input.commit = commit
+    const tag = triggerForm.value.tag.trim()
+    if (tag) input.tag = tag
     if (Object.keys(triggerParams.value).length) input.params = triggerParams.value
 
     const id=triggerProject.value.id
@@ -1337,6 +1345,27 @@ defineExpose({ openCreateModal, openTriggerModal, loadProjects })
             <!-- 代码管理区:当前分支最近 commit 下拉建议(短 sha — 首行说明) -->
             <datalist id="trigger-commit-options">
               <option v-for="c in commitOptions" :key="c.sha" :value="c.short">{{ c.subject }}</option>
+            </datalist>
+          </div>
+
+          <!-- Tag (optional) -->
+          <div class="field">
+            <label class="field-label" for="trigger-tag">
+              {{ t('projects.tag') }}
+              <span class="field-hint-inline">{{ t('projects.tagHint') }}</span>
+            </label>
+            <input
+              id="trigger-tag"
+              v-model="triggerForm.tag"
+              class="field-input field-input--mono"
+              type="text"
+              :placeholder="t('projects.tagPlaceholder')"
+              autocomplete="off"
+              list="trigger-tag-options"
+              :disabled="triggerSubmitting"
+            />
+            <datalist id="trigger-tag-options">
+              <option v-for="tg in tagOptions" :key="tg.name" :value="tg.name" />
             </datalist>
           </div>
 

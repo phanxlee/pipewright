@@ -113,6 +113,7 @@ type Trigger struct {
 	Type                   string // webhook | manual
 	Branch                 string
 	Commit                 string
+	Tag                    string // explicit trigger tag (manual input or tag/release webhook); empty falls back to latest tag when ${TAG} is used
 	Actor                  string
 
 	// ResolvedEnvironment 是解析出的目标环境名(手动触发为空)。

@@ -42,6 +42,7 @@ type Trigger struct {
 	Type             string            `json:"type"`
 	Branch           string            `json:"branch"`
 	Commit           string            `json:"commit"`
+	Tag              string            `json:"tag,omitempty"`
 	Actor            string            `json:"actor"`
 	Environment      string            `json:"environment,omitempty"`
 	TargetServerIDs  []string          `json:"targetServerIds,omitempty"`

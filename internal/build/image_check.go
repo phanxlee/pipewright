@@ -37,7 +37,12 @@ func (b *Builder) runCheckImageJob(ctx context.Context, r *run.Run, stage pipeli
 	if len(commit) > 7 {
 		commit = commit[:7]
 	}
-	target, err := resolveImagePushTarget(job.Config, b.resolveRegistry(settings, r.Trigger.ResolvedEnvironment), proj, commit, r.CreatedAt)
+	triggerTag, terr := b.triggerTagForImage(ctx, r, proj, job.Config)
+	if terr != nil {
+		_ = rep.Log(ctx, streamStderr, "check_image failed: latest tag unavailable")
+		return ErrBuildFailed
+	}
+	target, err := resolveImagePushTargetWithTag(job.Config, b.resolveRegistry(settings, r.Trigger.ResolvedEnvironment), proj, commit, triggerTag, r.CreatedAt)
 	if err != nil {
 		_ = rep.Log(ctx, streamStderr, "check_image invalid configuration")
 		return ErrBuildFailed

@@ -66,6 +66,7 @@ type triggerInfo struct {
 	Type   string `json:"type"`
 	Branch string `json:"branch"`
 	Commit string `json:"commit"`
+	Tag    string `json:"tag,omitempty"`
 	Actor  string `json:"actor"`
 }
 
@@ -119,7 +120,7 @@ func durationMs(start, end *time.Time) *int64 {
 }
 
 func toTriggerInfo(t run.Trigger) triggerInfo {
-	return triggerInfo{Type: t.Type, Branch: t.Branch, Commit: t.Commit, Actor: t.Actor}
+	return triggerInfo{Type: t.Type, Branch: t.Branch, Commit: t.Commit, Tag: t.Tag, Actor: t.Actor}
 }
 
 // toRunDetailDTO 映射运行到冻结 run-detail DTO。artifacts 填 Story 3.4 的产物 slot

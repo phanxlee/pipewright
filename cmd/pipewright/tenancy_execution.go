@@ -196,7 +196,7 @@ func (c *runAccessCompiler) prepare(ctx context.Context, projectID string, trigg
 	if err != nil {
 		return nil, err
 	}
-	snapshot := runretry.Snapshot{SchemaVersion: runretry.SchemaVersion, ScriptEntrypointMode: runretry.ScriptEntrypointClearV1, ProjectID: projectID, Project: projectMap, Settings: settingsMap, Spec: cfg.Spec, CommitSHA: source.CommitSHA, RequestedRef: trigger.Branch, Source: configSource, RunnerRefs: map[string]string{}, Trigger: runretry.Trigger{Type: trigger.Type, Branch: trigger.Branch, Commit: trigger.Commit, Actor: trigger.Actor, Environment: trigger.ResolvedEnvironment, TargetServerIDs: trigger.ResolvedTargetServerIDs, Params: trigger.Params, ChainSourceRunID: trigger.ChainSourceRunID, ChainDepth: trigger.ChainDepth}}
+	snapshot := runretry.Snapshot{SchemaVersion: runretry.SchemaVersion, ScriptEntrypointMode: runretry.ScriptEntrypointClearV1, ProjectID: projectID, Project: projectMap, Settings: settingsMap, Spec: cfg.Spec, CommitSHA: source.CommitSHA, RequestedRef: trigger.Branch, Source: configSource, RunnerRefs: map[string]string{}, Trigger: runretry.Trigger{Type: trigger.Type, Branch: trigger.Branch, Commit: trigger.Commit, Tag: trigger.Tag, Actor: trigger.Actor, Environment: trigger.ResolvedEnvironment, TargetServerIDs: trigger.ResolvedTargetServerIDs, Params: trigger.Params, ChainSourceRunID: trigger.ChainSourceRunID, ChainDepth: trigger.ChainDepth}}
 	if c.runners != nil {
 		remote, e := c.runners.Get(preparation, projectID)
 		if e != nil {
