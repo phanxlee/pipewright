@@ -97,7 +97,7 @@ describe('one-snapshot AI sharing', () => {
     await flushPromises()
     const chinese = wrapper.get('.guard-analysis-error').text()
     expect(chinese).toBe(i18n.global.t('releaseGuardAnalysis.noProvider'))
-    setLocale('de')
+    setLocale('en')
     await flushPromises()
     expect(wrapper.get('.guard-analysis-error').isVisible()).toBe(true)
     expect(wrapper.get('.guard-analysis-error').text()).toBe(

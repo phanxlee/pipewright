@@ -34,7 +34,7 @@ var (
 )
 
 type imagePushTarget struct {
-	scheme, host, reference, credentialID string
+	scheme, host, reference, tag, credentialID string
 }
 
 // Parse registry URLs structurally; credentials and invalid input never enter errors.
@@ -173,7 +173,7 @@ func resolveImagePushTarget(cfg map[string]any, registry *pipeline.ImageRegistry
 			cred = registry.CredentialID
 		}
 	}
-	return imagePushTarget{scheme: scheme, host: host, reference: host + "/" + name + ":" + tag, credentialID: cred}, nil
+	return imagePushTarget{scheme: scheme, host: host, reference: host + "/" + name + ":" + tag, tag: tag, credentialID: cred}, nil
 }
 
 func (b *Builder) pushImageTarget(ctx context.Context, sink run.StepSink, ordinal int, local string, target imagePushTarget) (string, string, error) {

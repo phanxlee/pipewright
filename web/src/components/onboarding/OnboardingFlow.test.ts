@@ -173,7 +173,7 @@ describe("presentational three-step flow", () => {
     });
     expect(view.find('a[href="/settings/servers"]').exists()).toBe(true);
   });
-  it.each(["zh-CN", "zh-TW", "en", "ja", "ko", "es", "fr", "de"] as const)(
+  it.each(["zh-CN", "en"] as const)(
     "renders %s without raw localization keys",
     (locale) => {
       setLocale(locale);

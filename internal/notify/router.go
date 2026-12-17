@@ -473,21 +473,21 @@ func EventPayload(lang, event, projectName, branch, commit, status string, durat
 	return Payload{Title: title, Body: b.String(), Fields: fields, Lang: lang}
 }
 
-// 正文标点随语言:中文/日文用全角,其余用半角。
+// 正文标点随语言:中文用全角,其余用半角。
 func bodySeparator(lang string) string {
-	if lang == "zh-CN" || lang == "zh-TW" || lang == "ja" {
+	if lang == "zh-CN" {
 		return ":"
 	}
 	return ": "
 }
 func bodyComma(lang string) string {
-	if lang == "zh-CN" || lang == "zh-TW" || lang == "ja" {
+	if lang == "zh-CN" {
 		return ","
 	}
 	return ", "
 }
 func bodyPeriod(lang string) string {
-	if lang == "zh-CN" || lang == "zh-TW" || lang == "ja" {
+	if lang == "zh-CN" {
 		return "。"
 	}
 	return "."

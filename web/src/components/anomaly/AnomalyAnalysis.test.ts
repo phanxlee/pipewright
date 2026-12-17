@@ -71,7 +71,7 @@ describe('read-only anomaly analysis', () => {
     expect(wrapper.text()).toContain('hypotheses, not verified facts')
   })
 
-  it.each<LocaleCode>(['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de'])('renders localized analysis labels in %s', (locale) => {
+  it.each<LocaleCode>(['zh-CN', 'en'])('renders localized analysis labels in %s', (locale) => {
     setLocale(locale)
     wrapper = mount(AnomalyAnalysis, { props: { analysis: snapshot() } })
     expect(wrapper.text()).not.toContain('anomaly.')

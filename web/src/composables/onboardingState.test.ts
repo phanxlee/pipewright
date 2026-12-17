@@ -85,7 +85,7 @@ const modules = import.meta.glob<{ default: Record<string, any> }>('../i18n/loca
 describe('all dynamic onboarding locale branches', () => {
   it('covers every safe backend issue and every dynamic state/action in all eight locales', () => {
     expect(Object.keys(ISSUE_KEYS)).toHaveLength(20)
-    expect(Object.keys(modules)).toHaveLength(8)
+    expect(Object.keys(modules)).toHaveLength(2)
     for (const { default: messages } of Object.values(modules)) {
       for (const key of [...Object.values(ISSUE_KEYS), 'pipeline']) expect(messages.issues[key]).toEqual(expect.any(String))
       for (const key of ['loading', 'unknown', 'create', 'queued', 'running', 'waiting_approval', 'failed', 'configure', 'unconfirmed', 'repository', 'ready', 'success', 'legacy', 'stub', 'mixed', 'pending']) {

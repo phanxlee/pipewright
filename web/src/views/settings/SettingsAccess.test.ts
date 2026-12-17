@@ -332,7 +332,7 @@ describe("team access product interactions", () => {
     await picker.trigger("keydown", { key: "Escape" });
     expect(picker.attributes("aria-expanded")).toBe("false");
   });
-  it.each(["zh-CN", "zh-TW", "en", "ja", "ko", "es", "fr", "de"] as const)(
+  it.each(["zh-CN", "en"] as const)(
     "renders the access controls without raw translation keys in %s",
     async (lang) => {
       setLocale(lang);

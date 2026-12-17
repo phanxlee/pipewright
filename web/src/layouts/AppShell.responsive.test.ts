@@ -80,9 +80,9 @@ describe('viewport-scoped sidebar state', () => {
     expect(wrapper.classes()).toContain('is-expanded'); expect(localStorage.getItem(preferenceKey)).toBe('0'); expect(writes()).toEqual([])
     media.change(false); await flushPromises(); expect(wrapper.classes()).not.toContain('is-expanded')
   })
-  it('keeps compact-toggle labels live in all8 locales without new stored preferences', async () => {
+  it('keeps compact-toggle labels live in both locales without new stored preferences', async () => {
     const { wrapper, writes } = await render(true, '0'); const button = wrapper.get('.rail-edge-toggle')
-    for (const locale of ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de'] as const) {
+    for (const locale of ['zh-CN', 'en'] as const) {
       setLocale(locale); await flushPromises(); expect(button.attributes('aria-label')).toBe(i18n.global.t('nav.expand'))
       ;(button.element as HTMLButtonElement).focus(); await button.trigger('click')
       expect(button.attributes('aria-pressed')).toBe('true'); expect(button.attributes('aria-label')).toBe(i18n.global.t('nav.collapse')); expect(document.activeElement).toBe(button.element)

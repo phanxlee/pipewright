@@ -88,10 +88,20 @@ func renderTemplate(tpl string, ctx map[string]string) string {
 	})
 }
 
-// isDeployJob 判断是否「SSH 部署」类节点(deploy_ssh 通用 / deploy_frontend 前端部署模板)。
+// isDeployJob 判断是否「SSH 部署」类节点(deploy_ssh 通用 / deploy_frontend 前端部署模板 /
+// deploy_ssh_tag_image 以 TAG 方式部署检查镜像)。
 func isDeployJob(jobType string) bool {
 	t := strings.TrimSpace(jobType)
-	return t == "deploy_ssh" || t == "deploy_frontend"
+	return t == "deploy_ssh" || t == "deploy_frontend" || isTagImageDeployJob(t)
+}
+
+func isTagImageDeployJob(jobType string) bool {
+	switch strings.TrimSpace(jobType) {
+	case "deploy_ssh_tag_image", "deploy_ssh_tag":
+		return true
+	default:
+		return false
+	}
 }
 
 // isBuildImageJob 判断是否「构建产物(镜像/JAR/dist)」节点(画布 build_image 类型)。
@@ -732,6 +742,11 @@ func (b *Builder) runDeployJobWithEnvironment(ctx context.Context, rep dagrun.St
 		if v := cfgString(jb.Config, k); v != "" {
 			cfg[k] = v
 		}
+	}
+	if isTagImageDeployJob(jb.Type) {
+		// “SSH 部署TAG镜像”固定按 image 产物、repo@<tag> 方式部署(标签来自检查镜像产物元数据)。
+		cfg["artifactType"] = run.ArtifactImage
+		cfg[deploy.ImageTagModeKey] = "true"
 	}
 	if len(stages) > 0 {
 		if err := b.preferPublishedImage(ctx, runID, cfg, stages[0], jb); err != nil {

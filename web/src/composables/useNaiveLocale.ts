@@ -6,25 +6,13 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   zhCN, dateZhCN,
-  zhTW, dateZhTW,
   enUS, dateEnUS,
-  jaJP, dateJaJP,
-  koKR, dateKoKR,
-  esAR, dateEsAR,
-  frFR, dateFrFR,
-  deDE, dateDeDE,
 } from 'naive-ui'
 import type { LocaleCode } from '../i18n'
 
 const LOCALE_MAP = {
   'zh-CN': { locale: zhCN, date: dateZhCN },
-  'zh-TW': { locale: zhTW, date: dateZhTW },
   en: { locale: enUS, date: dateEnUS },
-  ja: { locale: jaJP, date: dateJaJP },
-  ko: { locale: koKR, date: dateKoKR },
-  es: { locale: esAR, date: dateEsAR },
-  fr: { locale: frFR, date: dateFrFR },
-  de: { locale: deDE, date: dateDeDE },
 } as const
 
 export function useNaiveLocale() {

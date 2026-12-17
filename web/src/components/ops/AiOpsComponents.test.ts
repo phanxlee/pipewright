@@ -12,13 +12,7 @@ import AiOpsRunResults from './AiOpsRunResults.vue'
 import AiOpsSessionList from './AiOpsSessionList.vue'
 import type { Call, Confirmation } from '../../api/opsChat'
 import en from '../../i18n/locales/en/opsChat'
-import de from '../../i18n/locales/de/opsChat'
-import es from '../../i18n/locales/es/opsChat'
-import fr from '../../i18n/locales/fr/opsChat'
-import ja from '../../i18n/locales/ja/opsChat'
-import ko from '../../i18n/locales/ko/opsChat'
 import zhCN from '../../i18n/locales/zh-CN/opsChat'
-import zhTW from '../../i18n/locales/zh-TW/opsChat'
 const call: Call = {
   callId: 'c',
   runId: 'r',
@@ -117,8 +111,8 @@ describe('ops components', () => {
     }
   })
 
-  it('has matching exec keys in all eight locales', () => {
-    for (const locale of [en, de, es, fr, ja, ko, zhCN, zhTW]) {
+  it('has matching exec keys in both locales', () => {
+    for (const locale of [en, zhCN]) {
       expect(Object.keys(locale.exec).sort()).toEqual(Object.keys(en.exec).sort())
       expect(Object.values(locale.exec).every((value) => value.length > 0)).toBe(true)
       expect(locale.tools.docker_exec).toBeTruthy()

@@ -26,7 +26,7 @@ import (
 // imageState 是一台机的 image 蓝绿中间态(stageImageOne 产出,activateImageOne 消费)。
 type imageState struct {
 	name              string   // 容器名(cfg["containerName"] 优先,否则 sanitizeName(产物名))
-	ref               string   // 本次新镜像 ref(repo:tag / image id)
+	ref               string   // 本次新镜像 ref(repo@digest / repo@tag / image id)
 	prevImage         string   // 切换前容器所用镜像(回滚目标;"" = 无上一容器,首次部署)
 	runArgs           []string // docker run 的附加参数(端口映射 / env 等;由 cfg 解析,参数自由)
 	receipt           *imageReceipt
@@ -37,6 +37,45 @@ type imageState struct {
 var deploymentImageDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 var deploymentImageRepository = regexp.MustCompile(`^(?:[a-z0-9][a-z0-9.-]*(?::[0-9]+)?|\[[a-f0-9:]+\](?::[0-9]+)?)(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+$`)
 var deploymentImageTag = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+
+// ImageTagModeKey 在部署配置中标记“SSH 部署TAG镜像”模式:以 repo@<tag> 代替 repo@sha256:<digest>。
+const ImageTagModeKey = "deployImageTagMode"
+
+func imageTagDeployEnabled(cfg map[string]string) bool {
+	return cfg != nil && cfg[ImageTagModeKey] == "true"
+}
+
+// tagImageDeploymentReference 解析从检查镜像节点传递来的仓库与标签,返回 repo@<tag>。
+func tagImageDeploymentReference(a run.Artifact) (string, error) {
+	bad := errors.New("tag image deployment repository or tag missing or invalid")
+	repository, _ := a.Metadata["digestRepository"].(string)
+	repository = strings.TrimSpace(repository)
+	ref := strings.TrimSpace(a.Reference)
+	if repository == "" {
+		if i := strings.Index(ref, "@"); i > 0 {
+			repository = ref[:i]
+		} else if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+			repository = ref[:i]
+		} else {
+			repository = ref
+		}
+	}
+	tag, _ := a.Metadata["tag"].(string)
+	tag = strings.TrimSpace(tag)
+	if tag == "" && !strings.Contains(ref, "@") {
+		if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+			tag = ref[i+1:]
+		}
+	}
+	if len(repository) > 255 || !deploymentImageRepository.MatchString(repository) || !deploymentImageTag.MatchString(tag) {
+		return "", bad
+	}
+	host, _, _ := strings.Cut(repository, "/")
+	if host != "localhost" && !strings.ContainsAny(host, ".:") {
+		return "", bad
+	}
+	return repository + "@" + tag, nil
+}
 
 // New published artifacts must pin the exact repository's manifest, not its mutable tag.
 func imageDeploymentReference(a run.Artifact) (string, error) {
@@ -127,7 +166,13 @@ func dockerRunCmd(name string, runArgs []string, ref string) []string {
 // stageImageOne 执行 image 蓝绿**预备阶段**:pull 新镜像(不停旧容器)+ 探测当前容器镜像(回滚目标)。
 // 拉取失败 → (中间态, 人读 message, false)。
 func (s *service) stageImageOne(ctx context.Context, srv *target.Server, a run.Artifact, cfg map[string]string) (imageState, string, bool) {
-	ref, err := imageDeploymentReference(a)
+	var ref string
+	var err error
+	if imageTagDeployEnabled(cfg) {
+		ref, err = tagImageDeploymentReference(a)
+	} else {
+		ref, err = imageDeploymentReference(a)
+	}
 	st := imageState{name: imageContainerName(a, cfg), ref: ref, runArgs: imageRunArgs(cfg)}
 	defer func() {
 		if rec := recover(); rec != nil {

@@ -45,7 +45,7 @@ describe('release guard plan review', () => {
     const wrapper = panel()
     await flushPromises()
     const chinese = wrapper.get('.guard-error').text()
-    setLocale('de')
+    setLocale('en')
     await flushPromises()
     expect(wrapper.get('.guard-error').text()).toBe(
       i18n.global.t('releaseGuard.requestFailed'),

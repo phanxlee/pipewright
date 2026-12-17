@@ -29,7 +29,7 @@ describe('system upgrade task presentation', () => {
    const message = i18n.global.t('settingsSystem.manualPrivateDriver')
    expect(w.text()).toContain(message); seen.add(message)
   }
-  expect(seen.size).toBe(8)
+  expect(seen.size).toBe(2)
   expect(w.text()).not.toContain('docker pull')
   expect(mocks.start).toHaveBeenCalledOnce()
   expect(sessionStorage.getItem('pipewright.update.pending')).toBeNull()
@@ -38,7 +38,7 @@ describe('system upgrade task presentation', () => {
  beforeEach(() => { setActivePinia(createPinia());useSessionStore().setUser({username:'admin',multiTenant:false}); vi.resetAllMocks(); sessionStorage.clear(); mocks.sourceGet.mockResolvedValue(sourceConfig()); mocks.version.mockResolvedValue({ version: '1.0.0', commit: 'test', platform: 'linux/amd64', date: '2026-10-27T00:00:00Z', goVersion: 'go1.26' }); mocks.current.mockResolvedValue({ id: 'task', requestId: 'request', repository: 'owner/repo', target: '2.0.0', from: '1.0.0', platform: 'linux_amd64', asset: 'fixed-package', sha256: 'a'.repeat(64), state: 'ready_blocked', bytes: 100, total: 100, blockers: [{ kind: 'guards', count: 1 }], updatedAt: '2026-10-27T00:00:00Z' }) })
  afterEach(() => { wrappers.splice(0).forEach(w => w.unmount()); i18n.global.locale.value = 'zh-CN'; vi.useRealTimers(); vi.restoreAllMocks() })
  it('keeps task status visible without a fresh update check', async () => { const w = mount(SettingsSystem); wrappers.push(w); await flushPromises(); expect(w.get('[data-testid="upgrade-task"]').text()).toContain('2.0.0'); expect(mocks.check).not.toHaveBeenCalled(); expect(mocks.start).not.toHaveBeenCalled(); expect(mocks.resume).not.toHaveBeenCalled() })
- it('translates all eight locales without resubmitting or losing the task', async () => { const w = mount(SettingsSystem); wrappers.push(w); await flushPromises(); const seen = new Set<string>(); for (const { code } of SUPPORTED_LOCALES) { i18n.global.locale.value = code; await flushPromises(); const text = w.get('[data-testid="upgrade-task"]').text(); expect(text).not.toContain('settingsSystem.'); expect(text).toContain('2.0.0'); seen.add(w.get('#upgrade-task-title').text()) } expect(seen.size).toBe(8); expect(mocks.current).toHaveBeenCalledTimes(1); expect(mocks.start).not.toHaveBeenCalled(); expect(mocks.resume).not.toHaveBeenCalled() })
+ it('translates both locales without resubmitting or losing the task', async () => { const w = mount(SettingsSystem); wrappers.push(w); await flushPromises(); const seen = new Set<string>(); for (const { code } of SUPPORTED_LOCALES) { i18n.global.locale.value = code; await flushPromises(); const text = w.get('[data-testid="upgrade-task"]').text(); expect(text).not.toContain('settingsSystem.'); expect(text).toContain('2.0.0'); seen.add(w.get('#upgrade-task-title').text()) } expect(seen.size).toBe(2); expect(mocks.current).toHaveBeenCalledTimes(1); expect(mocks.start).not.toHaveBeenCalled(); expect(mocks.resume).not.toHaveBeenCalled() })
  it('keeps original submission recovery available alongside unrelated history', async () => {
   const requestId = 'a'.repeat(32)
   sessionStorage.setItem('pipewright.update.pending', JSON.stringify({ requestId, target: '2.0.0' }))

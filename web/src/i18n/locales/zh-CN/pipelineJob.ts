@@ -159,6 +159,8 @@ export default {
   // ─── jobConfigSchema · deploy_ssh ──────────────────────────────────────
   typeDeploySshLabel: 'SSH 部署',
   typeDeploySshDesc: '通过 SSH 把产物部署到目标服务器',
+  typeDeploySshTagImageLabel: 'SSH 部署TAG镜像',
+  typeDeploySshTagImageDesc: '通过 SSH 使用检查镜像节点传递的仓库与标签部署镜像',
 
   // ─── jobConfigSchema · health_check ────────────────────────────────────
   typeHealthCheckLabel: '健康门控',

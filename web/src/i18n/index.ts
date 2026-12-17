@@ -8,26 +8,14 @@
  */
 import { createI18n } from 'vue-i18n'
 import zhCN from './locales/zh-CN'
-import zhTW from './locales/zh-TW'
 import en from './locales/en'
-import ja from './locales/ja'
-import ko from './locales/ko'
-import es from './locales/es'
-import fr from './locales/fr'
-import de from './locales/de'
 
-export type LocaleCode = 'zh-CN' | 'zh-TW' | 'en' | 'ja' | 'ko' | 'es' | 'fr' | 'de'
+export type LocaleCode = 'zh-CN' | 'en'
 
 /** 选择器里展示的语言列表(label 用各语言的母语名)。 */
 export const SUPPORTED_LOCALES: ReadonlyArray<{ code: LocaleCode; label: string }> = [
   { code: 'zh-CN', label: '简体中文' },
-  { code: 'zh-TW', label: '繁體中文' },
   { code: 'en', label: 'English' },
-  { code: 'ja', label: '日本語' },
-  { code: 'ko', label: '한국어' },
-  { code: 'es', label: 'Español' },
-  { code: 'fr', label: 'Français' },
-  { code: 'de', label: 'Deutsch' },
 ]
 
 const STORAGE_KEY = 'pipewright-locale'
@@ -40,17 +28,8 @@ function isSupported(code: string): code is LocaleCode {
 /** 把任意 BCP-47 标签粗匹配到受支持语言。 */
 function matchLocale(tag: string): LocaleCode | null {
   const lower = tag.toLowerCase()
-  if (lower.startsWith('zh')) {
-    // 繁体:zh-Hant / zh-TW / zh-HK / zh-MO;其余 zh* 视作简体。
-    if (/hant|tw|hk|mo/.test(lower)) return 'zh-TW'
-    return 'zh-CN'
-  }
+  if (lower.startsWith('zh')) return 'zh-CN'
   if (lower.startsWith('en')) return 'en'
-  if (lower.startsWith('ja')) return 'ja'
-  if (lower.startsWith('ko')) return 'ko'
-  if (lower.startsWith('es')) return 'es'
-  if (lower.startsWith('fr')) return 'fr'
-  if (lower.startsWith('de')) return 'de'
   return null
 }
 
@@ -74,10 +53,10 @@ export function detectLocale(): LocaleCode {
 }
 
 // 基础词条(阶段一:外壳/登录/概览/公共)。每种语言一个文件;具体类型由此推断。
-const messages = { 'zh-CN': zhCN, 'zh-TW': zhTW, en, ja, ko, es, fr, de }
+const messages = { 'zh-CN': zhCN, en }
 
 // 按页面拆分的命名空间:`locales/<lang>/<page>.ts` 自动并入,文件名即顶层命名空间。
-// 阶段二起每个页面在此各放 8 个语言文件,互不触碰基础文件 → 可并行扩展、零冲突。
+// 每个页面在此各放 2 个语言文件(zh-CN / en),互不触碰基础文件 → 可并行扩展、零冲突。
 const pageModules = import.meta.glob<{ default: Record<string, unknown> }>('./locales/*/*.ts', {
   eager: true,
 })

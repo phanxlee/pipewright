@@ -12,7 +12,7 @@
 import { describe, it, expect } from 'vitest'
 import type { LocaleCode } from './index'
 
-const SUPPORTED: LocaleCode[] = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de']
+const SUPPORTED: LocaleCode[] = ['zh-CN', 'en']
 
 // 基础文件:locales/<lang>.ts(顶层消息,如 nav / login / dashboard…)。
 const baseModules = import.meta.glob<{ default: Record<string, unknown> }>('./locales/*.ts', {
@@ -48,7 +48,7 @@ function collectKeys(obj: unknown, prefix = ''): string[] {
   return []
 }
 
-describe('i18n key parity (all 8 locales share an identical key set)', () => {
+describe('i18n key parity (all 2 locales share an identical key set)', () => {
   const reference = new Set(collectKeys(messagesFor('zh-CN')))
 
   for (const lang of SUPPORTED) {

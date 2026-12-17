@@ -6,10 +6,12 @@ func TestNormalize(t *testing.T) {
 	cases := map[string]string{
 		"en": "en", "en-US": "en", "EN-us": "en",
 		"zh-CN": "zh-CN", "zh": "zh-CN", "zh-Hans": "zh-CN",
-		"zh-TW": "zh-TW", "zh-Hant": "zh-TW", "zh-HK": "zh-TW",
-		"ja": "ja", "ja-JP": "ja", "ko-KR": "ko",
-		"es-ES": "es", "fr": "fr", "de-DE": "de",
+		"zh-TW": "zh-CN", "zh-Hant": "zh-CN", "zh-HK": "zh-CN",
+		"ja": "", "ja-JP": "", "ko-KR": "", "es-ES": "", "fr": "", "de-DE": "",
 		"ru": "", "": "", "xx": "",
+	}
+	if len(Supported) != 2 || Supported[0] != "zh-CN" || Supported[1] != "en" {
+		t.Fatalf("Supported = %v, want [zh-CN en]", Supported)
 	}
 	for in, want := range cases {
 		if got := Normalize(in); got != want {
@@ -24,8 +26,11 @@ func TestFromHeaders(t *testing.T) {
 		t.Errorf("header should win: got %q", got)
 	}
 	// Falls back to first matching Accept-Language tag.
-	if got := FromHeaders("", "fr-FR,fr;q=0.9,en;q=0.8"); got != "fr" {
-		t.Errorf("accept-language: got %q, want fr", got)
+	if got := FromHeaders("", "fr-FR,fr;q=0.9,en;q=0.8"); got != "en" {
+		t.Errorf("accept-language: got %q, want en", got)
+	}
+	if got := FromHeaders("", "ja-JP,ja;q=0.9"); got != Default {
+		t.Errorf("removed locale should fall back to default: got %q", got)
 	}
 	// Nothing usable → default.
 	if got := FromHeaders("", "ru-RU"); got != Default {
@@ -46,6 +51,10 @@ func TestTranslate(t *testing.T) {
 	// Unknown message passes through.
 	if got := T("en", "这条没在词条表里"); got != "这条没在词条表里" {
 		t.Errorf("unknown passthrough: %q", got)
+	}
+	// Removed locales no longer translate.
+	if got := T("de", "服务器内部错误"); got != "服务器内部错误" {
+		t.Errorf("removed locale should pass through: %q", got)
 	}
 	// Prefix match preserves the appended detail.
 	if got := T("en", "镜像引用非法:foo/bar:@@"); got != "Invalid image reference: foo/bar:@@" {

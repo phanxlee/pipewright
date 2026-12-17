@@ -112,7 +112,13 @@ func ObservationImageTarget(a run.Artifact, cfg map[string]string) (string, depl
 	if a.Type != run.ArtifactImage {
 		return "", deployattempt.ExpectedImage{}, errors.New("deploy: image artifact required")
 	}
-	ref, err := imageDeploymentReference(a)
+	var ref string
+	var err error
+	if imageTagDeployEnabled(cfg) {
+		ref, err = tagImageDeploymentReference(a)
+	} else {
+		ref, err = imageDeploymentReference(a)
+	}
 	if err != nil {
 		return "", deployattempt.ExpectedImage{}, err
 	}

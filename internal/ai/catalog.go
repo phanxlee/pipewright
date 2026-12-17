@@ -20,7 +20,7 @@ type NodeKind struct {
 // 顺序按典型流水线推进(源 → 构建 → 部署 → 通知),便于 LLM 组合。
 func BuiltinNodeCatalog() []NodeKind {
 	return []NodeKind{
-		{Type: "git_source", Label: "Gitee 源", Category: "source",
+		{Type: "git_source", Label: "Git 源", Category: "source",
 			Description: "拉取 Git 仓库源码到构建工作区。每条流水线必须恰有一个 source 阶段,含一个 git_source。"},
 		{Type: "build_frontend", Label: "前端构建", Category: "build",
 			Description: "Node 容器内装依赖并构建前端,产出 dist。适合含 package.json 的前端/子目录。"},
@@ -36,6 +36,8 @@ func BuiltinNodeCatalog() []NodeKind {
 			Description: "隔离容器内执行任意命令(跑测试、lint、代码扫描、自定义步骤等)。"},
 		{Type: "deploy_ssh", Label: "SSH 部署", Category: "deploy",
 			Description: "经 SSH 把产物(jar/dist/image)部署到目标服务器。"},
+		{Type: "deploy_ssh_tag_image", Label: "SSH 部署TAG镜像", Category: "deploy",
+			Description: "经 SSH 按检查镜像节点传递的仓库与标签,以 repo@<tag> 拉取并启动容器。"},
 		{Type: "deploy_frontend", Label: "前端推送部署", Category: "deploy",
 			Description: "把前端 dist 经 SSH 零停机部署到服务器(滚动 + reload)。"},
 		{Type: "health_check", Label: "健康检查", Category: "deploy",

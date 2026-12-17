@@ -30,7 +30,7 @@ describe('explicit local change investigation', () => {
     await wrapper.get('button').trigger('click')
     await flushPromises()
     const chinese = wrapper.get('.guard-investigation-error').text()
-    setLocale('de')
+    setLocale('en')
     await flushPromises()
     expect(wrapper.get('.guard-investigation-error').text()).toBe(
       i18n.global.t('releaseGuardInvestigation.changed'),

@@ -67,7 +67,7 @@ describe('release guard locales', () => {
       expect(
         leaves(reference).some(([, text]) => /[\u3400-\u9fff]/.test(text)),
       ).toBe(false)
-      expect(Object.keys(group)).toHaveLength(8)
+      expect(Object.keys(group)).toHaveLength(2)
       for (const [path, module] of Object.entries(group)) {
         expect(
           leaves(module.default)

@@ -110,6 +110,7 @@ func (b *Builder) runCheckImageJob(ctx context.Context, r *run.Run, stage pipeli
 			registryCheckedKey: true,
 			"digestRepository": repository,
 			"digest":           digest,
+			"tag":              target.tag,
 		},
 	}
 	if err := rep.EmitArtifact(ctx, art); err != nil {

@@ -181,7 +181,7 @@ func ConfigJobKind(t string) string {
 		return "build_image"
 	}
 	switch strings.TrimSpace(t) {
-	case "git_source", "push_image", "check_image", "deploy_ssh", "deploy_frontend", "deploy_kubernetes", "notify":
+	case "git_source", "push_image", "check_image", "deploy_ssh", "deploy_ssh_tag_image", "deploy_frontend", "deploy_kubernetes", "notify":
 		return strings.TrimSpace(t)
 	}
 	return "unsupported"

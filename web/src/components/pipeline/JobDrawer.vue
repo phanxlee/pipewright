@@ -321,7 +321,7 @@ const imageSource = computed(() =>
 );
 const imageDeployment = computed(
   () =>
-    ["deploy_ssh", "deploy_frontend"].includes(localType.value) &&
+    ["deploy_ssh", "deploy_ssh_tag_image", "deploy_frontend"].includes(localType.value) &&
     fieldValue("artifactType") === "image",
 );
 

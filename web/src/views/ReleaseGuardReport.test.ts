@@ -98,7 +98,7 @@ describe("release guard report", () => {
     const wrapper = page();
     await flushPromises();
     const chinese = wrapper.get(".guard-evidence-section .guard-error").text();
-    setLocale("de");
+    setLocale("en");
     await flushPromises();
     expect(wrapper.get(".guard-evidence-section .guard-error").text()).toBe(
       i18n.global.t("releaseGuard.requestFailed"),

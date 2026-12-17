@@ -159,6 +159,8 @@ export default {
   // ─── jobConfigSchema · deploy_ssh ──────────────────────────────────────
   typeDeploySshLabel: 'SSH deploy',
   typeDeploySshDesc: 'Deploy the artifact to a target server over SSH',
+  typeDeploySshTagImageLabel: 'SSH deploy TAG image',
+  typeDeploySshTagImageDesc: 'Deploy an image over SSH using the repository and tag passed from the check image node',
 
   // ─── jobConfigSchema · health_check ────────────────────────────────────
   typeHealthCheckLabel: 'Health gate',

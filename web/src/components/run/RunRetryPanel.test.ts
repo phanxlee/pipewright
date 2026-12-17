@@ -96,7 +96,7 @@ describe('human-readable recovery plan', () => {
   it('retranslates an already shown conflict and preserves the original request without new work', async () => {
     const s = state(); s.error.value = 'retry_conflict'
     const { wrapper } = render(s); await flushPromises(); const before = wrapper.get('[role=alert]').text()
-    setLocale('de'); await flushPromises(); expect(wrapper.get('[role=alert]').text()).toBe(i18n.global.t('runRetry.reasons.retry_conflict')); expect(wrapper.get('[role=alert]').text()).not.toBe(before)
+    setLocale('en'); await flushPromises(); expect(wrapper.get('[role=alert]').text()).toBe(i18n.global.t('runRetry.reasons.retry_conflict')); expect(wrapper.get('[role=alert]').text()).not.toBe(before)
     expect(s.submit).not.toHaveBeenCalled(); expect(s.openPlan).not.toHaveBeenCalled(); wrapper.unmount()
   })
   it('emits navigation only for a recorded attempt and blocks confirm during unresolved work', async () => {

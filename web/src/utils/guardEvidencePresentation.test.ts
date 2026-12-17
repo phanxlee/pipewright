@@ -416,21 +416,12 @@ describe('typed guard evidence presentation', () => {
   it('formats valid dates by locale and rejects non-date values', () => {
     expect(guardDate('0', 'en', i18n.global.t)).toBe('Unknown')
     expect(guardDate(false, 'en', i18n.global.t)).toBe('Unknown')
-    expect(guardDate('2026-10-25T11:40:00Z', 'de', i18n.global.t)).toContain(
-      '25.10.2026',
+    expect(guardDate('2026-10-25T11:40:00Z', 'en', i18n.global.t)).toContain(
+      '2026',
     )
   })
-  it('renders local evidence UI in all eight languages without exposing type codes', () => {
-    for (const language of [
-      'zh-CN',
-      'zh-TW',
-      'en',
-      'ja',
-      'ko',
-      'es',
-      'fr',
-      'de',
-    ] as const) {
+  it('renders local evidence UI in both locales without exposing type codes', () => {
+    for (const language of ['zh-CN', 'en'] as const) {
       setLocale(language)
       const wrapper = mount(GuardEvidenceCard, {
         props: { evidence: evidence(sample), targetName: '用户目标' },

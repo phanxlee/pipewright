@@ -1,5 +1,5 @@
 // Package i18n provides server-side localization of user-facing strings
-// (primarily API error messages) for the 8 languages the web UI supports.
+// (primarily API error messages) for the 2 languages the web UI supports.
 //
 // Design:
 //   - The web client sends the *active UI language* in the `X-Pipewright-Locale`
@@ -44,7 +44,7 @@ func registerPrefix(m map[string]map[string]string) {
 }
 
 // Supported lists every locale the catalog (and the web UI) cover.
-var Supported = []string{"zh-CN", "zh-TW", "en", "ja", "ko", "es", "fr", "de"}
+var Supported = []string{"zh-CN", "en"}
 
 func isSupported(code string) bool {
 	for _, c := range Supported {
@@ -68,23 +68,9 @@ func Normalize(tag string) string {
 	lower := strings.ToLower(tag)
 	switch {
 	case strings.HasPrefix(lower, "zh"):
-		if strings.Contains(lower, "hant") || strings.Contains(lower, "tw") ||
-			strings.Contains(lower, "hk") || strings.Contains(lower, "mo") {
-			return "zh-TW"
-		}
 		return "zh-CN"
 	case strings.HasPrefix(lower, "en"):
 		return "en"
-	case strings.HasPrefix(lower, "ja"):
-		return "ja"
-	case strings.HasPrefix(lower, "ko"):
-		return "ko"
-	case strings.HasPrefix(lower, "es"):
-		return "es"
-	case strings.HasPrefix(lower, "fr"):
-		return "fr"
-	case strings.HasPrefix(lower, "de"):
-		return "de"
 	}
 	return ""
 }
@@ -112,7 +98,7 @@ func FromHeaders(localeHeader, acceptLanguage string) string {
 // original string when the locale is the default/unknown or no entry exists.
 // Supports prefix matching for concatenated messages (e.g. "镜像引用非法:" + detail).
 func T(locale, msg string) string {
-	if locale == "" || locale == Default || msg == "" {
+	if locale == "" || locale == Default || !isSupported(locale) || msg == "" {
 		return msg
 	}
 	if m, ok := catalog[msg]; ok {

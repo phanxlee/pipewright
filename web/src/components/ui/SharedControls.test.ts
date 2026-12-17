@@ -16,7 +16,7 @@ it('opens the actual language menu and selects its English option', async () => 
     await wrapper.get('button.locale-switcher').trigger('click')
     await flushPromises()
     const options = [...document.body.querySelectorAll<HTMLElement>('.n-dropdown-option-body')]
-    expect(options).toHaveLength(8)
+    expect(options).toHaveLength(2)
     const english = options.find(option => option.textContent?.trim().includes('English'))
     expect(english).toBeDefined()
     english!.click()

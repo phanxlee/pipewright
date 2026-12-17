@@ -109,7 +109,7 @@ func (s *Service) prepare(ctx context.Context, p projectRecord, cfg *pipeline.Co
 				}
 				needsSource = true
 			}
-			if !s.capabilities.Legacy && !remote && (strings.TrimSpace(job.Type) == "deploy_ssh" || strings.TrimSpace(job.Type) == "deploy_frontend") && configString(job.Config, "serverId") == "" {
+			if !s.capabilities.Legacy && !remote && (strings.TrimSpace(job.Type) == "deploy_ssh" || strings.TrimSpace(job.Type) == "deploy_ssh_tag_image" || strings.TrimSpace(job.Type) == "deploy_frontend") && configString(job.Config, "serverId") == "" {
 				needSettings = true
 				usesDeployTargets = true
 			}
@@ -230,7 +230,7 @@ func (s *Service) prepare(ctx context.Context, p projectRecord, cfg *pipeline.Co
 					addValidation(pipeline.ValidateExecutionBuild(build))
 				case typ == "check_image":
 					tasks++
-				case typ == "deploy_ssh" || typ == "deploy_frontend":
+				case typ == "deploy_ssh" || typ == "deploy_ssh_tag_image" || typ == "deploy_frontend":
 					tasks++
 					if id := configString(job.Config, "serverId"); id != "" {
 						server(id, pipeline.ScopeCanvas)
