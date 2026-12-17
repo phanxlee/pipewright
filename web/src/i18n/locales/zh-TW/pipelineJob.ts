@@ -147,6 +147,8 @@ export default {
   // ─── jobConfigSchema · push_image ──────────────────────────────────────
   typePushImageLabel: '推送映像',
   typePushImageDesc: '推送映像到容器倉庫',
+  typeCheckImageLabel: '檢查映像',
+  typeCheckImageDesc: '檢查映像倉庫中的映像是否存在，存在則傳遞給後續部署',
   fieldRegistryLabel: '映像倉庫位址',
   fieldImageNameLabel: '映像名',
   fieldTagLabel: '標籤',

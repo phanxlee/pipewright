@@ -219,7 +219,7 @@ func ValidateKubernetesStages(spec Spec) error {
 			}
 			found = false
 			for _, j := range producer.Jobs {
-				if j.ID == source.JobID && j.Type == "push_image" {
+				if j.ID == source.JobID && (j.Type == "push_image" || j.Type == "check_image") {
 					found = true
 				}
 			}

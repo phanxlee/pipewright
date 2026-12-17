@@ -147,6 +147,8 @@ export default {
   // ─── jobConfigSchema · push_image ──────────────────────────────────────
   typePushImageLabel: 'イメージをプッシュ',
   typePushImageDesc: 'イメージをコンテナレジストリにプッシュ',
+  typeCheckImageLabel: 'イメージをチェック',
+  typeCheckImageDesc: 'レジストリにイメージが存在するか確認し、存在する場合は後続のデプロイに渡します',
   fieldRegistryLabel: 'イメージレジストリ URL',
   fieldImageNameLabel: 'イメージ名',
   fieldTagLabel: 'タグ',

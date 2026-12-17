@@ -205,7 +205,7 @@ func (s *Service) prepare(ctx context.Context, p projectRecord, cfg *pipeline.Co
 				if typ == "git_source" || typ == "push_image" {
 					continue
 				}
-				if remote && !isScript(typ) {
+				if remote && !isScript(typ) && typ != "check_image" {
 					add("task_execution_unavailable", pipeline.ScopeCanvas)
 					continue
 				}
@@ -228,6 +228,8 @@ func (s *Service) prepare(ctx context.Context, p projectRecord, cfg *pipeline.Co
 					in.BuildVars = append(in.BuildVars, consumedVars(nil, false)...)
 					build := pipeline.BuildConfig{Model: configString(job.Config, "buildModel"), ArtifactType: configString(job.Config, "artifactType"), DockerfilePath: configString(job.Config, "dockerfilePath"), Toolchain: pipeline.Toolchain{Language: configString(job.Config, "toolchainLanguage"), Version: configString(job.Config, "toolchainVersion")}}
 					addValidation(pipeline.ValidateExecutionBuild(build))
+				case typ == "check_image":
+					tasks++
 				case typ == "deploy_ssh" || typ == "deploy_frontend":
 					tasks++
 					if id := configString(job.Config, "serverId"); id != "" {

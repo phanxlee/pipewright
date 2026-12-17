@@ -474,7 +474,7 @@ const variableExample = "$" + "{NAME}",
               <option
                 v-for="j in upstream
                   .find((s) => s.id === image.source.artifact.stageId)
-                  ?.jobs.filter((j) => j.type === 'push_image') ?? []"
+                  ?.jobs.filter((j) => ['push_image', 'check_image'].includes(j.type)) ?? []"
                 :key="j.id"
                 :value="j.id"
               >

@@ -10,7 +10,7 @@ export interface ImageSource {
 }
 
 function isImageJob(job: PipelineJob): boolean {
-  return job.type.trim() === 'push_image' || (job.type.trim() === 'build_image' && (!job.config.artifactType?.trim() || job.config.artifactType.trim() === 'image'))
+  return job.type.trim() === 'push_image' || job.type.trim() === 'check_image' || (job.type.trim() === 'build_image' && (!job.config.artifactType?.trim() || job.config.artifactType.trim() === 'image'))
 }
 
 interface ProjectedStage {

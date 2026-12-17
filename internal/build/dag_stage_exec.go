@@ -136,6 +136,7 @@ func NewStageExecutor(b *Builder, reportSink TestReportSink) dagrun.StageExecuto
 		deployJobs := make([]pipeline.Job, 0, len(stage.Jobs))
 		notifyJobs := make([]pipeline.Job, 0, len(stage.Jobs))
 		hasPushJob := false
+		hasCheckJob := false
 		needsDeployDefaults := false
 		for _, jb := range stage.Jobs {
 			switch {
@@ -145,6 +146,8 @@ func NewStageExecutor(b *Builder, reportSink TestReportSink) dagrun.StageExecuto
 				buildImageJobs = append(buildImageJobs, jb)
 			case strings.TrimSpace(jb.Type) == "push_image":
 				hasPushJob = true
+			case isCheckImageJob(jb.Type):
+				hasCheckJob = true
 			case isDeployJob(jb.Type):
 				deployJobs = append(deployJobs, jb)
 				needsDeployDefaults = needsDeployDefaults || cfgString(jb.Config, "serverId") == ""
@@ -155,7 +158,7 @@ func NewStageExecutor(b *Builder, reportSink TestReportSink) dagrun.StageExecuto
 
 		needsBuild := len(scriptJobs) > 0 || len(buildImageJobs) > 0
 		// 没有任何可执行节点(script/build_image/deploy_ssh/notify)且无 post → 诚实占位放行。
-		if !needsBuild && !hasPushJob && len(deployJobs) == 0 && len(notifyJobs) == 0 && len(stage.Post) == 0 && len(stage.Services) == 0 {
+		if !needsBuild && !hasPushJob && !hasCheckJob && len(deployJobs) == 0 && len(notifyJobs) == 0 && len(stage.Post) == 0 && len(stage.Services) == 0 {
 			for _, jb := range stage.Jobs {
 				_ = rep.JobRunning(ctx, jb.ID)
 				jr := rep.JobReporter(jb.ID)
@@ -209,7 +212,7 @@ func NewStageExecutor(b *Builder, reportSink TestReportSink) dagrun.StageExecuto
 			workspace string
 			commitTag = "latest"
 		)
-		if needsBuild || hasPost || hasPushJob || needsDeployDefaults {
+		if needsBuild || hasPost || hasPushJob || hasCheckJob || needsDeployDefaults {
 			p, s, perr := b.resolve(ctx, r)
 			if perr != nil {
 				_ = rep.Log(ctx, streamStderr, "无法加载项目构建配置:"+perr.Error())
@@ -345,6 +348,22 @@ func NewStageExecutor(b *Builder, reportSink TestReportSink) dagrun.StageExecuto
 				}
 			}
 
+			for _, jb := range stage.Jobs {
+				if !isCheckImageJob(jb.Type) {
+					continue
+				}
+				_ = rep.JobRunning(ctx, jb.ID)
+				err := b.runCheckImageJob(ctx, r, stage, jb, rep.JobReporter(jb.ID), proj, settings)
+				status := run.StepSuccess
+				if err != nil {
+					status = run.StepFailed
+				}
+				_ = rep.JobDone(ctx, jb.ID, status)
+				if err != nil {
+					return err
+				}
+			}
+
 			// ── 部署节点(deploy_ssh):把本 run 已产出的产物经 SSH 部署到目标机(中途部署,不动 run 终态)──
 			for _, jb := range deployJobs {
 				if canceled(ctx) {
@@ -372,7 +391,7 @@ func NewStageExecutor(b *Builder, reportSink TestReportSink) dagrun.StageExecuto
 			// The grouped path otherwise silently omits unsupported jobs.
 			for _, jb := range stage.Jobs {
 				if !isScriptJob(jb.Type) && !isBuildImageJob(jb.Type) && !isDeployJob(jb.Type) &&
-					strings.TrimSpace(jb.Type) != "notify" && strings.TrimSpace(jb.Type) != "git_source" && strings.TrimSpace(jb.Type) != "push_image" {
+					strings.TrimSpace(jb.Type) != "notify" && strings.TrimSpace(jb.Type) != "git_source" && strings.TrimSpace(jb.Type) != "push_image" && !isCheckImageJob(jb.Type) {
 					run.RecordExecution(rep, run.ExecutionStub)
 				}
 			}
@@ -502,6 +521,8 @@ func (b *Builder) runStageJobsDAG(
 				return b.runDeployJobWithEnvironment(ctx, jrep, jb, r.ID, r.Trigger.Params, settings, r.Trigger.ResolvedEnvironment, stage)
 			case strings.TrimSpace(jb.Type) == "push_image":
 				return b.runPushImageJob(ctx, r, stage, jb, jrep, proj, settings, images)
+			case isCheckImageJob(jb.Type):
+				return b.runCheckImageJob(ctx, r, stage, jb, jrep, proj, settings)
 			case strings.TrimSpace(jb.Type) == "notify":
 				b.runNotifyJob(ctx, jrep, jb, r)
 				return nil

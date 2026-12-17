@@ -834,6 +834,60 @@ export const JOB_TYPE_SPECS: Record<string, JobTypeSpec> = {
       },
     ],
   },
+  check_image: {
+    type: "check_image",
+    get label() {
+      return t("pipelineJob.typeCheckImageLabel");
+    },
+    get description() {
+      return t("pipelineJob.typeCheckImageDesc");
+    },
+    accent: "amber",
+    category: "build",
+    fields: [
+      {
+        key: "registry",
+        get label() {
+          return t("pipelineJob.fieldRegistryLabel");
+        },
+        kind: "text",
+        monospace: true,
+        placeholder: "registry.cn-hangzhou.aliyuncs.com",
+      },
+      {
+        key: "imageName",
+        get label() {
+          return t("pipelineJob.fieldImageNameLabel");
+        },
+        kind: "text",
+        monospace: true,
+        placeholder: "org/app",
+      },
+      {
+        key: "tag",
+        get label() {
+          return t("pipelineJob.fieldTagLabel");
+        },
+        kind: "text",
+        monospace: true,
+        placeholder: "${COMMIT_SHA}",
+        get hint() {
+          return t("pipelineJob.fieldTagHint");
+        },
+      },
+      {
+        key: "credentialId",
+        get label() {
+          return t("pipelineJob.fieldRegistryCredentialLabel");
+        },
+        kind: "credential",
+        credentialType: "registry",
+        get hint() {
+          return t("pipelineJob.fieldRegistryCredentialHint");
+        },
+      },
+    ],
+  },
 
   deploy_ssh: {
     type: "deploy_ssh",
@@ -1158,6 +1212,7 @@ export const PICKABLE_TYPES: readonly string[] = [
   "build_backend",
   "build_image",
   "push_image",
+  "check_image",
   "deploy_frontend",
   "deploy_ssh",
   "health_check",

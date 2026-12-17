@@ -8,7 +8,7 @@ export function kubernetesSources(
 ) {
   return imageSourceChoices(stages, stage, job).filter(
     (source) =>
-      source.job.type === "push_image" && source.stage.id !== stage.id,
+      ["push_image", "check_image"].includes(source.job.type) && source.stage.id !== stage.id,
   );
 }
 /** Convert the complete implicit chain before introducing the first explicit edge. */

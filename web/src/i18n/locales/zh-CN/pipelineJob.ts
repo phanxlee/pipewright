@@ -147,6 +147,8 @@ export default {
   // ─── jobConfigSchema · push_image ──────────────────────────────────────
   typePushImageLabel: '推送镜像',
   typePushImageDesc: '推送镜像到容器仓库',
+  typeCheckImageLabel: '检查镜像',
+  typeCheckImageDesc: '检查镜像仓库中的镜像是否存在，存在则传递给后续部署',
   fieldRegistryLabel: '镜像仓库地址',
   fieldImageNameLabel: '镜像名',
   fieldTagLabel: '标签',

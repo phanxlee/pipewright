@@ -63,6 +63,14 @@ func (b *Builder) checkpointImage(ctx context.Context, ref string) (runretry.Ima
 // boundary before a consumer can cause an external effect. A moved tag never
 // substitutes another image even when its human-readable reference is equal.
 func (b *Builder) ValidateCheckpointImage(ctx context.Context, want runretry.ImageRef) error {
+	// Registry-checked external images were never built into local Docker; their
+	// immutable identity is the verified manifest digest recorded at check time.
+	if checked, _ := want.Metadata[registryCheckedKey].(bool); checked {
+		if strings.TrimSpace(want.Ref) == "" || !imageManifestDigest.MatchString(want.Digest) {
+			return runretry.ErrInvalid
+		}
+		return nil
+	}
 	got, err := b.checkpointImage(ctx, want.Ref)
 	if err != nil {
 		return err

@@ -524,7 +524,7 @@ func validateKubernetesReleaseStage(spec Spec, st Stage, c KubernetesReleaseConf
 				return ErrKubernetesConfig
 			}
 			for _, j := range producer.Jobs {
-				if j.ID == src.a.JobID && (!src.image || j.Type == "push_image") {
+				if j.ID == src.a.JobID && (!src.image || j.Type == "push_image" || j.Type == "check_image") {
 					found = true
 				}
 			}

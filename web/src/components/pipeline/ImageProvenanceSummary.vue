@@ -8,7 +8,7 @@ import { projectImageName, registryRepository } from './imageProvenance'
 const props = defineProps<{ source: ImageSource; projectName?: string }>()
 const emit = defineEmits<{ inspect: [jobId: string] }>()
 const { t } = useI18n()
-const push = computed(() => props.source.job.type === 'push_image')
+const push = computed(() => ['push_image', 'check_image'].includes(props.source.job.type))
 const config = computed(() => props.source.job.config)
 const repository = computed(() => registryRepository(config.value.registry?.trim() ?? ''))
 const imageName = computed(() => config.value.imageName?.trim() || (props.projectName ? projectImageName(props.projectName) : t('pipelineJob.imageNameFromProject')))

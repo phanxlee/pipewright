@@ -30,6 +30,8 @@ func BuiltinNodeCatalog() []NodeKind {
 			Description: "用 Dockerfile 或工具链构建 Docker 镜像(产物=image)。有 Dockerfile 时优先用它。"},
 		{Type: "push_image", Label: "推送镜像", Category: "build",
 			Description: "把构建出的镜像推送到镜像仓库。通常紧随 build_image,部署 image 产物前需要。"},
+		{Type: "check_image", Label: "检查镜像", Category: "build",
+			Description: "按 registry/imageName/tag 检查镜像仓库中是否存在外部 CI 推送的镜像;存在时登记为 image 产物供后续部署。"},
 		{Type: "script", Label: "自定义脚本", Category: "build",
 			Description: "隔离容器内执行任意命令(跑测试、lint、代码扫描、自定义步骤等)。"},
 		{Type: "deploy_ssh", Label: "SSH 部署", Category: "deploy",

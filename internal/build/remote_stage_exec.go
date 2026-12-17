@@ -77,10 +77,24 @@ func NewStageExecutorWithRunner(b *Builder, reportSink TestReportSink, lookup Ru
 			return local(ctx, r, stage, rep)
 		}
 		if serverID, ok := lookup.RunnerFor(ctx, r.ProjectID); ok && strings.TrimSpace(serverID) != "" {
+			// 镜像仓库检查只需要控制机的注册表访问能力，不依赖远程构建机;
+			// 若阶段含 check_image 则回本地执行器,避免远程路径把检查节点当占位跳过。
+			if stageHasCheckImage(stage) {
+				return local(ctx, r, stage, rep)
+			}
 			return b.runStageRemote(ctx, r, stage, rep, serverID, tgt)
 		}
 		return local(ctx, r, stage, rep)
 	}
+}
+
+func stageHasCheckImage(stage pipeline.Stage) bool {
+	for _, jb := range stage.Jobs {
+		if isCheckImageJob(jb.Type) {
+			return true
+		}
+	}
+	return false
 }
 
 // runStageRemote 在远程 runner 上执行本阶段的 script job(见文件头模型)。

@@ -147,6 +147,8 @@ export default {
   // ─── jobConfigSchema · push_image ──────────────────────────────────────
   typePushImageLabel: 'Pousser l’image',
   typePushImageDesc: 'Pousse l’image vers un registre de conteneurs',
+  typeCheckImageLabel: 'Vérifier l’image',
+  typeCheckImageDesc: 'Vérifie que l’image existe dans le registre et la transmet aux déploiements suivants',
   fieldRegistryLabel: 'URL du registre d’images',
   fieldImageNameLabel: 'Nom de l’image',
   fieldTagLabel: 'Tag',

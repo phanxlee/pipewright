@@ -296,7 +296,7 @@ func (b *Builder) runRecoveryStage(ctx context.Context, r *run.Run, stage pipeli
 			if jb.Type == pipeline.KubernetesJobType {
 				return copyBuilder.runKubernetesJob(nodeCtx, r, jb, recorder)
 			}
-			if _, remote := b.driver.(*recoveryRemoteDriver); remote && !isScriptJob(jb.Type) && jb.Type != "git_source" {
+			if _, remote := b.driver.(*recoveryRemoteDriver); remote && !isScriptJob(jb.Type) && jb.Type != "git_source" && !isCheckImageJob(jb.Type) {
 				recorder.RecordExecution(run.ExecutionStub)
 				return nil
 			}
@@ -315,6 +315,12 @@ func (b *Builder) runRecoveryStage(ctx context.Context, r *run.Run, stage pipeli
 				return e
 			case jb.Type == "push_image":
 				e := copyBuilder.runPushImageJob(nodeCtx, r, stage, jb, recorder, proj, settings, images)
+				if e == nil {
+					external = "verified"
+				}
+				return e
+			case isCheckImageJob(jb.Type):
+				e := copyBuilder.runCheckImageJob(nodeCtx, r, stage, jb, recorder, proj, settings)
 				if e == nil {
 					external = "verified"
 				}
@@ -468,23 +474,33 @@ func (r *recoveryReporter) EmitArtifact(ctx context.Context, a run.Artifact) err
 	}
 	a.Metadata["logicalNodeKey"] = r.node.Key
 	if a.Type == run.ArtifactImage {
-		identity, err := r.b.checkpointImage(ctx, a.Reference)
-		if err != nil {
-			r.invalid = true
-		} else {
-			identity.ArtifactID = a.ID
-			identity.Name = a.Name
-			identity.Metadata = a.Metadata
-			r.outputs.Images[r.node.Key] = identity
-			retained := identity
-			if local := metadataString(a, "localReference"); local != "" {
-				retained.Ref = local
+		if checked, _ := a.Metadata[registryCheckedKey].(bool); checked {
+			digest := metadataString(a, "digest")
+			if !imageManifestDigest.MatchString(digest) || strings.TrimSpace(a.Reference) == "" {
+				r.invalid = true
+			} else {
+				identity := runretry.ImageRef{ArtifactID: a.ID, Name: a.Name, Ref: a.Reference, Digest: digest, Metadata: a.Metadata}
+				r.outputs.Images[r.node.Key] = identity
 			}
-			if strings.HasPrefix(retained.Ref, "pipewright/") {
-				if err := runretry.RememberImage(ctx, retained); err != nil {
-					_ = r.Log(ctx, streamStderr, "identity_evidence_unavailable：镜像清理身份未能保存，需人工核对")
-					r.invalid = true
-					r.reason = "identity_evidence_unavailable"
+		} else {
+			identity, err := r.b.checkpointImage(ctx, a.Reference)
+			if err != nil {
+				r.invalid = true
+			} else {
+				identity.ArtifactID = a.ID
+				identity.Name = a.Name
+				identity.Metadata = a.Metadata
+				r.outputs.Images[r.node.Key] = identity
+				retained := identity
+				if local := metadataString(a, "localReference"); local != "" {
+					retained.Ref = local
+				}
+				if strings.HasPrefix(retained.Ref, "pipewright/") {
+					if err := runretry.RememberImage(ctx, retained); err != nil {
+						_ = r.Log(ctx, streamStderr, "identity_evidence_unavailable：镜像清理身份未能保存，需人工核对")
+						r.invalid = true
+						r.reason = "identity_evidence_unavailable"
+					}
 				}
 			}
 		}
