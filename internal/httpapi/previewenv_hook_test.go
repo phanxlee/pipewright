@@ -190,6 +190,9 @@ func (fakeHookTarget) Delete(context.Context, string) error { return nil }
 func (fakeHookTarget) Test(context.Context, string) (*target.TestResult, error) {
 	return nil, nil
 }
+func (fakeHookTarget) Probe(context.Context, string) (*target.ProbeResult, error) {
+	return nil, nil
+}
 func (fakeHookTarget) Exec(context.Context, string, []string) (*target.ExecResult, error) {
 	return &target.ExecResult{}, nil
 }

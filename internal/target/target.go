@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -122,6 +123,9 @@ type Service interface {
 	Delete(ctx context.Context, id string) error
 	// Test 经 SSH 实连并跑只读探测命令(uname -a),返回成功/延迟/输出或人读错误。
 	Test(ctx context.Context, id string) (*TestResult, error)
+	// Probe 做无登录的 TCP SYN 半开端口探测(类似 nmap -sS -p <port> --open),
+	// 不取凭据、不建立 SSH 会话,用于状态页定时探测。
+	Probe(ctx context.Context, id string) (*ProbeResult, error)
 	// Exec 通用执行:对指定服务器经 SSH 跑 cmd(程序 + 参数,**array 不拼 shell**,AC-SEC-02),
 	// 返回 stdout/stderr/exitCode。超时经 ctx。供 Epic 4 部署 / Epic 6 运维复用。
 	Exec(ctx context.Context, serverID string, cmd []string) (*ExecResult, error)
@@ -187,6 +191,11 @@ type service struct {
 	db     *sql.DB
 	vault  vault.Vault
 	dialer SSHDialer
+	// Status probe throttling: at most probeConcurrency probes in flight across
+	// all targets and at most one SYN/connect per target per probeCooldown.
+	probeMu      sync.Mutex
+	probeEntries map[string]*probeEntry
+	probeSem     chan struct{}
 }
 
 // New 构造 Service。

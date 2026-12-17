@@ -79,6 +79,19 @@ export async function testServer(id: string, options: HttpOptions = {}): Promise
   return http.post<ServerTestResult>(`/api/servers/${id}/test`,undefined,{...options,throwOnUnauthorized:true})
 }
 
+// Lightweight login-free awareness probe (TCP SYN half-open scan on Linux,
+// equivalent to `nmap -sS -p <port> --open <host>`). Never reads credentials
+// or establishes an SSH session; the backend throttles per target.
+export interface ServerProbeResult {
+  ok: boolean
+  latencyMs: number
+  error: string | null
+}
+
+export async function probeServer(id: string, options: HttpOptions = {}): Promise<ServerProbeResult> {
+  return http.get<ServerProbeResult>(`/api/servers/${id}/probe`,{...options,throwOnUnauthorized:true})
+}
+
 // ─── Service logs (Story 6-2, FR-16) ──────────────────────────────────────────
 //
 // GET /api/servers/:id/logs         → ServerLogsResponse  (history; read-only)

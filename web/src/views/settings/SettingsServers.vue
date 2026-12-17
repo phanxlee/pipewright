@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import PermissionGate from '../../components/PermissionGate.vue'
 import AppSelect from '../../components/ui/AppSelect.vue'
 import { usePermissionStore } from '../../stores/permissions'
@@ -10,6 +10,7 @@ import {
   updateServer,
   deleteServer,
   testServer,
+  probeServer,
 } from '../../api/servers'
 import type {
   Server,
@@ -20,11 +21,7 @@ import type {
 import { listCredentials } from '../../api/credentials'
 import type { Credential } from '../../api/credentials'
 import { HttpError, type HttpOptions } from '../../api/http'
-import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import ServiceLogViewer from '../../components/ops/ServiceLogViewer.vue'
-import ServiceOpsPanel from '../../components/ops/ServiceOpsPanel.vue'
-import ContainerAiPanel from '../../components/ops/ContainerAiPanel.vue'
 import ServerExecutionAssignment from '../../components/ops/ServerExecutionAssignment.vue'
 
 const session=useSessionStore(),permissions=usePermissionStore()
@@ -44,25 +41,33 @@ function requestOptions(): HttpOptions {
   }
 }
 
-onBeforeUnmount(() => {
-  generation++
-  requests.abort()
-})
-const router = useRouter()
-const { t } = useI18n()
-const aiTargets = ref<string[] | null>(null)
-const aiQuery = { action: 'opschat.create', resourceId: 'new-resource', create: true }
-const canOpenAI = computed(() => permissions.allowed(permissions.activeTeam, aiQuery))
+let probeTimer: ReturnType<typeof setInterval> | null = null
+let probing = false
+let probeGeneration = 0
+const PROBE_INTERVAL_MS = 12000
 
-function openAI(server: Server): void {
-  if (canOpenAI.value && permits('server.inspect', server.id) && executable(server)) {
-    aiTargets.value = [server.id]
+function stopProbeTimer(): void {
+  if (probeTimer !== null) {
+    clearInterval(probeTimer)
+    probeTimer = null
   }
 }
 
-watch(canOpenAI, (allowed) => {
-  if (!allowed) aiTargets.value = null
+function resetProbeState(): void {
+  probeGeneration++
+  probing = false
+  probeState.value = {}
+  probeErrors.value = {}
+  stopProbeTimer()
+}
+
+onBeforeUnmount(() => {
+  generation++
+  probeGeneration++
+  stopProbeTimer()
+  requests.abort()
 })
+const { t } = useI18n()
 
 // ─── state ──────────────────────────────────────────────────────────────────
 
@@ -112,52 +117,54 @@ const deletingServer = ref<Server | null>(null)
 const deleteSubmitting = ref(false)
 const deleteBanner = ref('')
 
-// ─── test connection ────────────────────────────────────────────────────────
+// ─── test connection / status probe ─────────────────────────────────────────
 
 const testingId = ref<string | null>(null)
 const testResults = ref<Record<string, ServerTestResult>>({})
+type ProbeState = 'online' | 'offline'
+const probeState = ref<Record<string, ProbeState>>({})
+const probeErrors = ref<Record<string, string>>({})
 
-// ─── service logs viewer (Story 6-2, FR-16) ──────────────────────────────────
-
-const logsModalOpen = ref(false)
-const logsServer = ref<Server | null>(null)
-
-function openLogsModal(s: Server): void {
-  if(!executable(s))return
-  logsServer.value = s
-  logsModalOpen.value = true
+async function probeServerStatus(s: Server, probeAt: number): Promise<void> {
+  if (!permits('server.inspect', s.id)) return
+  let next: ProbeState = 'offline'
+  let errorText = ''
+  try {
+    // Login-free TCP SYN half-open probe (SYN → SYN-ACK/RST → RST). It does not
+    // use credentials or open an SSH session, unlike the manual test button.
+    const result = await probeServer(s.id, requestOptions())
+    const ok = result.ok === true || (result as unknown as { reachable?: boolean }).reachable === true
+    next = ok ? 'online' : 'offline'
+    errorText = ok ? '' : (result.error ?? '')
+  } catch (err) {
+    errorText = err instanceof HttpError ? (err.apiError?.message ?? '') : ''
+  }
+  if (probeAt !== probeGeneration || !permits('server.inspect', s.id)) return
+  probeState.value = { ...probeState.value, [s.id]: next }
+  probeErrors.value = { ...probeErrors.value, [s.id]: errorText }
 }
 
-function closeLogsModal(): void {
-  logsModalOpen.value = false
-  logsServer.value = null
+async function probeVisibleServers(): Promise<void> {
+  if (probing || loadState.value !== 'idle') return
+  const probeAt = probeGeneration
+  probing = true
+  try {
+    await Promise.all(visibleServers.value.map((s) => probeServerStatus(s, probeAt)))
+  } finally {
+    if (probeAt === probeGeneration) probing = false
+  }
 }
 
-// ─── service operations panel (Story 6-3, FR-17) ─────────────────────────────
-
-const opsModalOpen = ref(false)
-const opsServer = ref<Server | null>(null)
-
-function openOpsModal(s: Server): void {
-  if(!executable(s))return
-  opsServer.value = s
-  opsModalOpen.value = true
+function startProbeTimer(): void {
+  if (probeTimer !== null) return
+  probeTimer = setInterval(() => {
+    if (!document.hidden) void probeVisibleServers()
+  }, PROBE_INTERVAL_MS)
 }
 
-function closeOpsModal(): void {
-  opsModalOpen.value = false
-  opsServer.value = null
-}
-
-// ─── container terminal (Story 6-4, FR-18) ───────────────────────────────────
-// 升级为独立全屏「AI 运维终端」页(左终端 / 右 AI 助手),替代旧内联弹窗。
-
-function openTerminal(s: Server): void {
- if(!executable(s,"server.terminal"))return
-  // 全屏终端在**新标签页**打开,保留当前服务器列表页(终端是长会话,不该顶掉原页面)。
-  const route = router.resolve({ name: 'server-terminal', params: { id: s.id } })
-  window.open(route.href, '_blank', 'noopener')
-}
+onMounted(() => {
+  if (probeTimer === null && loadState.value === 'idle') startProbeTimer()
+})
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -181,10 +188,13 @@ async function loadServers(): Promise<void> {
     if(srv.status==='rejected')throw srv.reason
     servers.value=srv.value
     sshCredentials.value=creds.status==='fulfilled'?creds.value.filter(c=>c.type==='ssh_key'||c.type==='ssh_password'):[]
+    probeState.value={};probeErrors.value={}
     loadState.value = 'idle'
+    void probeVisibleServers()
+    startProbeTimer()
   } catch (err) {
     if(current!==generation||request!==loadRequest)return
-    servers.value=[];sshCredentials.value=[];testResults.value={}
+    servers.value=[];sshCredentials.value=[];testResults.value={};probeState.value={};probeErrors.value={}
     if (err instanceof HttpError) {
       if (err.status === 0) {
         loadError.value = t('settingsServers.errLoadConn')
@@ -203,7 +213,7 @@ async function loadServers(): Promise<void> {
 watch(()=>[session.user?.userId,session.user?.username,session.user?.multiTenant,session.user?.mustChangePassword,session.isNetworkError,permissions.activeTeam],()=>{
  requests.abort()
  requests = new AbortController()
- generation++;servers.value=[];sshCredentials.value=[];testResults.value={};modalOpen.value=false;deleteModalOpen.value=false;logsModalOpen.value=false;opsModalOpen.value=false;aiTargets.value=null;editingId.value=null;deletingServer.value=null;logsServer.value=null;opsServer.value=null;formSubmitting.value=false;deleteSubmitting.value=false;testingId.value=null
+ generation++;servers.value=[];sshCredentials.value=[];testResults.value={};modalOpen.value=false;deleteModalOpen.value=false;editingId.value=null;deletingServer.value=null;formSubmitting.value=false;deleteSubmitting.value=false;testingId.value=null;resetProbeState()
  if(session.user&&session.user.multiTenant!==undefined&&!session.user.mustChangePassword&&!session.isNetworkError&&(!session.user.multiTenant||permissions.activeTeam))void loadServers()
 },{immediate:true,flush:'sync'})
 
@@ -297,6 +307,7 @@ async function handleFormSubmit(): Promise<void> {
       const created = await createServer(payload, requestOptions())
       if(current!==generation)return
       servers.value = [created, ...servers.value]
+      void probeServerStatus(created, probeGeneration)
     } else if (editingId.value) {
       const payload: UpdateServerInput = {
         name: form.value.name.trim(),
@@ -309,6 +320,7 @@ async function handleFormSubmit(): Promise<void> {
       if(current!==generation)return
       servers.value = servers.value.map((s) => (s.id === updated.id ? updated : s))
       delete testResults.value[updated.id]
+      void probeServerStatus(updated, probeGeneration)
     }
     modalOpen.value = false
   } catch (err) {
@@ -353,6 +365,9 @@ async function confirmDelete(): Promise<void> {
     if(current!==generation)return
     servers.value = servers.value.filter((s) => s.id !== id)
     delete testResults.value[id]
+    delete probeState.value[id]
+    delete probeErrors.value[id]
+    modalOpen.value = false
     deleteModalOpen.value = false
     deletingServer.value = null
   } catch (err) {
@@ -381,6 +396,8 @@ async function handleTest(s: Server): Promise<void> {
     const result = await testServer(s.id, requestOptions())
     if(current!==generation||!executable(s))return
     testResults.value = { ...testResults.value, [s.id]: result }
+    probeState.value = { ...probeState.value, [s.id]: result.ok ? 'online' : 'offline' }
+    probeErrors.value = { ...probeErrors.value, [s.id]: result.ok ? '' : (result.error ?? '') }
   } catch (err) {
     if(current!==generation||!executable(s))return
     let message = t('settingsServers.errTestRetry')
@@ -391,6 +408,8 @@ async function handleTest(s: Server): Promise<void> {
       ...testResults.value,
       [s.id]: { ok: false, latencyMs: 0, output: '', error: message },
     }
+    probeState.value = { ...probeState.value, [s.id]: 'offline' }
+    probeErrors.value = { ...probeErrors.value, [s.id]: message }
   } finally {
     if (current===generation && testingId.value === s.id) testingId.value = null
   }
@@ -399,11 +418,10 @@ async function handleTest(s: Server): Promise<void> {
 
 <template>
   <div class="servers-root settings-page">
-    <ContainerAiPanel v-if="canOpenAI && aiTargets !== null && aiTargets.every(id=>servers.some(s=>s.id===id&&permits('server.inspect',s.id)&&executable(s)))" context="servers" :initial-server-ids="aiTargets" @close="aiTargets = null" />
     <!-- ─── section header ──────────────────────────────────────────────────── -->
     <div class="section-head">
       <div class="section-head-text">
-        <h2 class="section-title">{{ t('settingsServers.title') }}</h2>
+        <h2 class="section-title">{{ t('serverStatus.title') }}</h2>
         <p class="section-desc">
           {{ t('settingsServers.desc') }}
         </p>
@@ -455,9 +473,18 @@ async function handleTest(s: Server): Promise<void> {
       <ul v-else class="server-list">
         <PermissionGate v-for="s in servers" :key="permissions.activeTeam+'/'+s.id" :query="{action:'server.inspect',resourceId:s.id}"><li class="server-row">
           <div class="server-main">
-            <div class="server-name">{{ s.name }}</div>
-            <div v-if="s.metricsAuthorizationState" class="monitoring-authorization" :title="t('settingsServers.monitoringHint')">
-              {{ t(s.metricsAuthorizationState === 'ready' ? 'settingsServers.monitoringReady' : 'settingsServers.monitoringRequired') }}
+            <div class="server-name-line">
+              <div class="server-name">{{ s.name }}</div>
+              <span
+                v-if="probeState[s.id]"
+                class="reach-badge"
+                :class="probeState[s.id] === 'online' ? 'reach-badge--ok' : 'reach-badge--down'"
+                role="status"
+                :title="probeErrors[s.id] || undefined"
+              >
+                <span class="reach-badge__dot" aria-hidden="true" />
+                {{ probeState[s.id] === 'online' ? t('opsServer.metrics.reachable') : t('opsServer.metrics.unreachable') }}
+              </span>
             </div>
             <div class="server-addr">
               <span class="mono">{{ s.user }}@{{ s.host }}:{{ s.port }}</span>
@@ -480,13 +507,9 @@ async function handleTest(s: Server): Promise<void> {
             </div>
           </div>
           <div class="server-actions">
-            <PermissionGate :query="[...executionQueries(s), aiQuery]"><button class="btn-ghost" @click="openAI(s)">{{ t('opsChat.title') }}</button></PermissionGate>
             <PermissionGate :query="executionQueries(s)"><button class="btn-ghost" :disabled="testingId === s.id" @click="handleTest(s)">
               {{ testingId === s.id ? t('settingsServers.testing') : t('settingsServers.testConnection') }}
             </button></PermissionGate>
-            <PermissionGate :query="executionQueries(s)"><button class="btn-ghost" @click="openLogsModal(s)">{{ t('settingsServers.logs') }}</button></PermissionGate>
-            <PermissionGate :query="executionQueries(s, 'server.terminal')"><button class="btn-ghost" @click="openTerminal(s)">{{ t('settingsServers.terminal') }}</button></PermissionGate>
-            <PermissionGate :query="executionQueries(s)"><button class="btn-ghost" @click="openOpsModal(s)">{{ t('settingsServers.serviceOps') }}</button></PermissionGate>
             <PermissionGate :query="{action:'server.edit',resourceId:s.id}"><button class="btn-ghost" @click="openEditModal(s)">{{ t('settingsServers.edit') }}</button></PermissionGate>
             <PermissionGate :query="{action:'server.delete',resourceId:s.id}"><button class="btn-ghost btn-danger" @click="openDeleteModal(s)">{{ t('settingsServers.delete') }}</button></PermissionGate>
           </div>
@@ -565,52 +588,11 @@ async function handleTest(s: Server): Promise<void> {
         </div>
       </div>
     </div>
-
-    <!-- ─── service logs modal (Story 6-2, FR-16) ─────────────────────────────── -->
-    <div v-if="logsModalOpen && logsServer && executable(logsServer)" class="modal-backdrop settings-dialog" @click.self="closeLogsModal">
-      <div class="modal modal--wide" role="dialog" aria-modal="true" aria-labelledby="server-logs-title">
-        <div class="logs-modal-head">
-          <h3 id="server-logs-title" class="modal-title">
-            {{ t('settingsServers.serviceLogsTitle', { name: logsServer?.name }) }}
-          </h3>
-          <button type="button" class="btn-ghost" :aria-label="t('settingsServers.close')" @click="closeLogsModal">{{ t('settingsServers.close') }}</button>
-        </div>
-        <p class="logs-modal-sub mono">
-          {{ logsServer?.user }}@{{ logsServer?.host }}:{{ logsServer?.port }}
-        </p>
-        <ServiceLogViewer
-          v-if="logsServer"
-          :server-id="logsServer.id"
-          :server-name="logsServer.name"
-        />
-      </div>
-    </div>
-
-    <!-- ─── service operations modal (Story 6-3, FR-17) ───────────────────────── -->
-    <div v-if="opsModalOpen && opsServer && executable(opsServer)" class="modal-backdrop settings-dialog" @click.self="closeOpsModal">
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="server-ops-title">
-        <div class="logs-modal-head">
-          <h3 id="server-ops-title" class="modal-title">
-            {{ t('settingsServers.serviceOpsTitle', { name: opsServer?.name }) }}
-          </h3>
-          <button type="button" class="btn-ghost" :aria-label="t('settingsServers.close')" @click="closeOpsModal">{{ t('settingsServers.close') }}</button>
-        </div>
-        <p class="logs-modal-sub mono">
-          {{ opsServer?.user }}@{{ opsServer?.host }}:{{ opsServer?.port }}
-        </p>
-        <ServiceOpsPanel
-          v-if="opsServer"
-          :server-id="opsServer.id"
-          :server-name="opsServer.name"
-        />
-      </div>
-    </div>
     </Teleport>
   </div>
 </template>
 
 <style scoped>
-.monitoring-authorization { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
 .servers-root {
   display: flex;
   flex-direction: column;
@@ -798,10 +780,49 @@ async function handleTest(s: Server): Promise<void> {
   gap: 4px;
   min-width: 0;
 }
+.server-name-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .server-name {
   font-size: var(--text-body);
   font-weight: 600;
   color: var(--color-text);
+}
+/* reachability badge — same semantics/style as the former server status overview */
+.reach-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: var(--text-label);
+  font-weight: 600;
+  line-height: 1;
+  padding: 3px 9px 3px 8px;
+  border-radius: var(--rounded-md);
+}
+.reach-badge__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--rounded-full);
+  flex-shrink: 0;
+}
+.reach-badge--ok {
+  color: var(--color-green);
+  background: var(--color-green-soft);
+}
+.reach-badge--ok .reach-badge__dot {
+  background: var(--color-green);
+}
+.reach-badge--down {
+  color: var(--color-red);
+  background: var(--color-red-soft);
+  border: 1px solid var(--color-red-line);
+}
+.reach-badge--down .reach-badge__dot {
+  background: var(--color-red);
 }
 .server-addr {
   display: flex;

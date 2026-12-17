@@ -4,7 +4,7 @@ export default {
   monitoringHint: "保存服务器或确认执行节点分配后授权固定只读采样；已授权不代表服务器健康。",
 
   title: '服务器',
-  desc: '登记目标服务器(host / port / user + SSH 凭据),测试连通性。SSH 密钥仅按引用绑定,经保险库密文存取,绝不入库或回显明文。部署与运维都经此共享 SSH 层执行命令。',
+  desc: '登记目标服务器(host / port / user + SSH 凭据),测试连通性。SSH 密钥仅按引用绑定,经保险库密文存取,绝不入库或回显明文。',
   addServer: '登记服务器',
   editServer: '编辑服务器',
   addDisabledHint: '请先在凭据保险库添加一条 SSH 私钥凭据',

@@ -34,6 +34,6 @@ export function guidePhase(input: GuideInput): GuidePhase {
 export function guideIssueTarget(code: string, scope: string, projectId: string): string {
   if (code === 'project_credential_missing') return `/projects?onboardingEdit=${encodeURIComponent(projectId)}`
   if (code === 'vault_unconfigured' || code === 'credential_missing') return '/settings/vault'
-  if (code === 'server_missing') return '/settings/servers'
+  if (code === 'server_missing') return '/server-status'
   return `/projects/${encodeURIComponent(projectId)}/pipeline?tab=${['canvas', 'vars', 'envs', 'triggers'].includes(scope) ? scope : 'canvas'}&onboardingGuide=1`
 }

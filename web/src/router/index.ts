@@ -16,7 +16,7 @@ const Library     = () => import('../views/Library.vue')
 const DoraDashboard = () => import('../views/DoraDashboard.vue')
 // 环境一等公民:按环境聚合部署历史 + 一键回滚(对标 GitLab environments;只读聚合 + 复用部署链路回滚)
 const Environments = () => import('../views/Environments.vue')
-// Story 6-1: multi-host status overview (server-layer CPU/memory/disk metrics, FR-15)
+// 顶层「服务器」占位页 → 重定向到真实的多机状态/服务器管理页。
 const ServerStatus = () => import('../views/ServerStatus.vue')
 // 容器管理:跨所有已登记服务器聚合容器(docker ps over SSH)+ 行内生命周期操作
 const Containers = () => import('../views/Containers.vue')
@@ -39,8 +39,6 @@ const SettingsKubernetes = () => import('../views/settings/SettingsKubernetes.vu
 const SettingsMCP = () => import('../views/settings/SettingsMCP.vue')
 const MCPConfigReview = () => import('../views/MCPConfigReview.vue')
 const MCPConfigMaintenance = () => import('../views/MCPConfigMaintenance.vue')
-// Story 4-1: target server registry + shared SSH layer (FR-14)
-const SettingsServers = () => import('../views/settings/SettingsServers.vue')
 // Story 5-1: notification channels (FR-19)
 const SettingsNotifications = () => import('../views/settings/SettingsNotifications.vue')
 // Story 7-5: diagnosis feedback-loop stats (FR-26)
@@ -131,7 +129,7 @@ const router = createRouter({
 
         // 环境一等公民:按环境聚合部署历史 + 一键回滚。projectId 落 query(URL 即状态)。
         { path: 'environments', name: 'environments', component: Environments, meta: { title: '环境部署历史' } },
-        // 顶层「服务器」占位页 → 重定向到真实的多机状态页(登记在 /settings/servers)。
+        // 顶层「服务器」占位页 → 重定向到真实的服务器状态/管理页。
         { path: 'servers', name: 'servers', redirect: { name: 'server-status' } },
         // Story 6-1: multi-host status overview (server-layer metrics, FR-15)
         { path: 'server-status', name: 'server-status', component: ServerStatus, meta: { title: '服务器状态' } },
@@ -165,8 +163,8 @@ const router = createRouter({
             // 系统信息 + 一键检查更新
             {path:'database',name:'settings-database',component:SettingsDatabase},
             { path: 'system', name: 'settings-system', component: SettingsSystem, meta: { title: '系统信息' } },
-            // Story 4-1: target servers + shared SSH layer (FR-14)
-            { path: 'servers', name: 'settings-servers', component: SettingsServers, meta: { title: '服务器' } },
+            // 旧设置 › 服务器入口已迁移至「服务器状态」页,保留重定向兼容旧链接。
+            { path: 'servers', redirect: { name: 'server-status' } },
             // Story 7-5: diagnosis feedback-loop stats (FR-26)
             { path: 'diagnosis-stats', name: 'settings-diagnosis-stats', component: SettingsDiagnosisStats, meta: { title: '诊断统计' } },
           ],

@@ -60,6 +60,13 @@ type serverTestDTO struct {
 	Error     *string `json:"error"`
 }
 
+// serverProbeDTO is the login-free TCP SYN availability probe response.
+type serverProbeDTO struct {
+	OK        bool    `json:"ok"`
+	LatencyMs int64   `json:"latencyMs"`
+	Error     *string `json:"error"`
+}
+
 // writeServerError 把领域错误映射为契约错误码/状态码;绝不回显明文/私钥/口令/栈。
 func writeServerError(w http.ResponseWriter, err error) {
 	if writeAuthorizationError(w, err) {
@@ -251,6 +258,33 @@ func makeTestServerHandler(svc target.Service) http.HandlerFunc {
 			OK:        res.OK,
 			LatencyMs: res.LatencyMs,
 			Output:    res.Output,
+			Error:     errStr,
+		})
+	}
+}
+
+// makeProbeServerHandler 返回 GET /api/servers/{id}/probe handler。
+// 只做 TCP SYN 半开端口探测(类似 nmap -sS),不取凭据、不登录 SSH、不执行命令。
+// 仅有 server.inspect 权限即可探测;同一目标有冷却/并发限流,避免半开连接堆积。
+func makeProbeServerHandler(svc target.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if svc == nil {
+			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
+			return
+		}
+		res, err := svc.Probe(r.Context(), chi.URLParam(r, "id"))
+		if err != nil {
+			writeServerError(w, err)
+			return
+		}
+		var errStr *string
+		if res.Err != "" {
+			s := res.Err
+			errStr = &s
+		}
+		writeJSON(w, http.StatusOK, serverProbeDTO{
+			OK:        res.OK,
+			LatencyMs: res.LatencyMs,
 			Error:     errStr,
 		})
 	}

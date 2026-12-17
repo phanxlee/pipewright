@@ -47,8 +47,9 @@ func (s *stubTarget) Create(context.Context, target.CreateInput) (*target.Server
 func (s *stubTarget) Update(context.Context, string, target.UpdateInput) (*target.Server, error) {
 	return nil, nil
 }
-func (s *stubTarget) Delete(context.Context, string) error                     { return nil }
-func (s *stubTarget) Test(context.Context, string) (*target.TestResult, error) { return nil, nil }
+func (s *stubTarget) Delete(context.Context, string) error                       { return nil }
+func (s *stubTarget) Test(context.Context, string) (*target.TestResult, error)   { return nil, nil }
+func (s *stubTarget) Probe(context.Context, string) (*target.ProbeResult, error) { return nil, nil }
 func (s *stubTarget) Exec(_ context.Context, serverID string, cmd []string) (*target.ExecResult, error) {
 	s.callMu.Lock()
 	s.calls = append(s.calls, cmd)

@@ -86,7 +86,7 @@ function action(a: FlowAction): void {
       <summary>{{ t('onboardingFlow.actions.runtimeHelp') }}</summary>
       <p>{{ t(`onboardingFlow.runtime.${snapshot?.runtime ?? 'unknown'}`) }}</p>
       <p>{{ t('onboardingFlow.runtime.instructions') }}</p>
-      <router-link v-if="serverMissing" to="/settings/servers">{{ t('onboardingFlow.actions.servers') }}</router-link>
+      <router-link v-if="serverMissing" to="/server-status">{{ t('onboardingFlow.actions.servers') }}</router-link>
     </details>
     <footer class="flow-footer">
       <AppButton variant="ghost" data-testid="onboarding-skip" @click="emit('skip')">{{ t('onboarding.skip') }}</AppButton>

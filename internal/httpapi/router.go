@@ -812,6 +812,10 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		ar.Put("/servers/{id}", makeUpdateServerHandler(sv))
 		ar.Delete("/servers/{id}", makeDeleteServerHandler(sv))
 		ar.Post("/servers/{id}/test", makeTestServerHandler(sv))
+		// 状态页无登录探测:TCP SYN 半开(类似 nmap -sS -p <port> --open),
+		// 不取凭据/不建立 SSH 会话;GET 只读豁免 CSRF,目标侧有冷却与并发限流。
+		ar.Get("/servers/{id}/probe", makeProbeServerHandler(sv))
+		ar.Post("/servers/{id}/probe", makeProbeServerHandler(sv))
 		ar.Get("/servers/{id}/execution-assignment", makeExecutionAssignmentHandler(sv))
 		ar.Put("/servers/{id}/execution-assignment", makeExecutionAssignmentHandler(sv))
 		// 服务日志查看(Story 6.2;FR-16,经 SSH 取目标服务器日志)。复用 sv(4-1 装配,无新服务)。

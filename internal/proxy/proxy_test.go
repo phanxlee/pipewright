@@ -92,8 +92,9 @@ func (f *fakeTarget) Create(context.Context, target.CreateInput) (*target.Server
 func (f *fakeTarget) Update(context.Context, string, target.UpdateInput) (*target.Server, error) {
 	return nil, nil
 }
-func (f *fakeTarget) Delete(context.Context, string) error                     { return nil }
-func (f *fakeTarget) Test(context.Context, string) (*target.TestResult, error) { return nil, nil }
+func (f *fakeTarget) Delete(context.Context, string) error                       { return nil }
+func (f *fakeTarget) Test(context.Context, string) (*target.TestResult, error)   { return nil, nil }
+func (f *fakeTarget) Probe(context.Context, string) (*target.ProbeResult, error) { return nil, nil }
 func (f *fakeTarget) ExecStream(context.Context, string, []string) (io.ReadCloser, error) {
 	return nil, nil
 }
@@ -423,8 +424,9 @@ func (e *errTarget) Create(context.Context, target.CreateInput) (*target.Server,
 func (e *errTarget) Update(context.Context, string, target.UpdateInput) (*target.Server, error) {
 	return nil, nil
 }
-func (e *errTarget) Delete(context.Context, string) error                     { return nil }
-func (e *errTarget) Test(context.Context, string) (*target.TestResult, error) { return nil, nil }
+func (e *errTarget) Delete(context.Context, string) error                       { return nil }
+func (e *errTarget) Test(context.Context, string) (*target.TestResult, error)   { return nil, nil }
+func (e *errTarget) Probe(context.Context, string) (*target.ProbeResult, error) { return nil, nil }
 func (e *errTarget) ExecStream(context.Context, string, []string) (io.ReadCloser, error) {
 	return nil, nil
 }

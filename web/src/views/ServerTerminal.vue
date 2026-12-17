@@ -848,7 +848,7 @@ function disconnect(): void {
 
 function closePage(): void {
   disconnect()
-  router.push({ name: 'settings-servers' })
+  router.push({ name: 'server-status' })
 }
 
 // ─── 剪贴板 / 选中复制 / 右键菜单 ─────────────────────────────────────────────────

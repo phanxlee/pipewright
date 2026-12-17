@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import IdentityPage from '../components/IdentityPage.vue'
-import Content from './ServerStatusContent.vue'
+import SettingsServers from './settings/SettingsServers.vue'
 </script>
-<template><IdentityPage :component="Content" /></template>
+
+<template>
+  <SettingsServers />
+</template>
