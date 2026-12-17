@@ -38,14 +38,14 @@ var deploymentImageDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 var deploymentImageRepository = regexp.MustCompile(`^(?:[a-z0-9][a-z0-9.-]*(?::[0-9]+)?|\[[a-f0-9:]+\](?::[0-9]+)?)(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+$`)
 var deploymentImageTag = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 
-// ImageTagModeKey 在部署配置中标记“SSH 部署TAG镜像”模式:以 repo@<tag> 代替 repo@sha256:<digest>。
+// ImageTagModeKey 在部署配置中标记“SSH 部署TAG镜像”模式:以 repo:<tag> 代替 repo@sha256:<digest>。
 const ImageTagModeKey = "deployImageTagMode"
 
 func imageTagDeployEnabled(cfg map[string]string) bool {
 	return cfg != nil && cfg[ImageTagModeKey] == "true"
 }
 
-// tagImageDeploymentReference 解析从检查镜像节点传递来的仓库与标签,返回 repo@<tag>。
+// tagImageDeploymentReference 解析从检查镜像节点传递来的仓库与标签,返回 repo:<tag>。
 func tagImageDeploymentReference(a run.Artifact) (string, error) {
 	bad := errors.New("tag image deployment repository or tag missing or invalid")
 	repository, _ := a.Metadata["digestRepository"].(string)
@@ -74,7 +74,7 @@ func tagImageDeploymentReference(a run.Artifact) (string, error) {
 	if host != "localhost" && !strings.ContainsAny(host, ".:") {
 		return "", bad
 	}
-	return repository + "@" + tag, nil
+	return repository + ":" + tag, nil
 }
 
 // New published artifacts must pin the exact repository's manifest, not its mutable tag.

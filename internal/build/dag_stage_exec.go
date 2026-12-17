@@ -744,7 +744,7 @@ func (b *Builder) runDeployJobWithEnvironment(ctx context.Context, rep dagrun.St
 		}
 	}
 	if isTagImageDeployJob(jb.Type) {
-		// “SSH 部署TAG镜像”固定按 image 产物、repo@<tag> 方式部署(标签来自检查镜像产物元数据)。
+		// “SSH 部署TAG镜像”固定按 image 产物、repo:<tag> 方式部署(标签来自检查镜像产物元数据)。
 		cfg["artifactType"] = run.ArtifactImage
 		cfg[deploy.ImageTagModeKey] = "true"
 	}
