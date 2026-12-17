@@ -3,7 +3,7 @@ package runretry
 import "context"
 
 func isDeployment(n NodeRef) bool {
-	return n.ControlKey == "" && n.JobID != "" && (n.Type == "deploy_ssh" || n.Type == "deploy_ssh_tag_image" || n.Type == "deploy_frontend")
+	return n.ControlKey == "" && n.JobID != "" && (n.Type == "deploy_ssh" || n.Type == "deploy_ssh_tag_image" || n.Type == "deploy_ssh_tag" || n.Type == "deploy_ssh_by_tag" || n.Type == "deploy_frontend")
 }
 
 func validDeploymentNoDispatch(n NodeRef, o Outcome) bool {

@@ -913,6 +913,30 @@ export const JOB_TYPE_SPECS: Record<string, JobTypeSpec> = {
     category: "deploy",
     fields: DEPLOY_SSH_FIELDS,
   },
+  deploy_ssh_tag: {
+    type: "deploy_ssh_tag",
+    get label() {
+      return t("pipelineJob.typeDeploySshTagImageLabel");
+    },
+    get description() {
+      return t("pipelineJob.typeDeploySshTagImageDesc");
+    },
+    accent: "green",
+    category: "deploy",
+    fields: DEPLOY_SSH_FIELDS,
+  },
+  deploy_ssh_by_tag: {
+    type: "deploy_ssh_by_tag",
+    get label() {
+      return t("pipelineJob.typeDeploySshTagImageLabel");
+    },
+    get description() {
+      return t("pipelineJob.typeDeploySshTagImageDesc");
+    },
+    accent: "green",
+    category: "deploy",
+    fields: DEPLOY_SSH_FIELDS,
+  },
 
   health_check: {
     type: "health_check",

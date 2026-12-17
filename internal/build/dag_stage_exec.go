@@ -97,7 +97,7 @@ func isDeployJob(jobType string) bool {
 
 func isTagImageDeployJob(jobType string) bool {
 	switch strings.TrimSpace(jobType) {
-	case "deploy_ssh_tag_image", "deploy_ssh_tag":
+	case "deploy_ssh_tag_image", "deploy_ssh_tag", "deploy_ssh_by_tag":
 		return true
 	default:
 		return false

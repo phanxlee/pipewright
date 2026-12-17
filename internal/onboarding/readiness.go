@@ -109,7 +109,7 @@ func (s *Service) prepare(ctx context.Context, p projectRecord, cfg *pipeline.Co
 				}
 				needsSource = true
 			}
-			if !s.capabilities.Legacy && !remote && (strings.TrimSpace(job.Type) == "deploy_ssh" || strings.TrimSpace(job.Type) == "deploy_ssh_tag_image" || strings.TrimSpace(job.Type) == "deploy_frontend") && configString(job.Config, "serverId") == "" {
+			if !s.capabilities.Legacy && !remote && isManagedDeployType(strings.TrimSpace(job.Type)) && configString(job.Config, "serverId") == "" {
 				needSettings = true
 				usesDeployTargets = true
 			}
@@ -230,7 +230,7 @@ func (s *Service) prepare(ctx context.Context, p projectRecord, cfg *pipeline.Co
 					addValidation(pipeline.ValidateExecutionBuild(build))
 				case typ == "check_image":
 					tasks++
-				case typ == "deploy_ssh" || typ == "deploy_ssh_tag_image" || typ == "deploy_frontend":
+				case isManagedDeployType(typ):
 					tasks++
 					if id := configString(job.Config, "serverId"); id != "" {
 						server(id, pipeline.ScopeCanvas)
@@ -350,6 +350,15 @@ func (s *Service) exists(ctx context.Context, table, id string) (bool, error) {
 	var count int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+` WHERE id = ?`, strings.TrimSpace(id)).Scan(&count)
 	return count > 0, err
+}
+
+func isManagedDeployType(typ string) bool {
+	switch strings.TrimSpace(typ) {
+	case "deploy_ssh", "deploy_ssh_tag_image", "deploy_ssh_tag", "deploy_ssh_by_tag", "deploy_frontend":
+		return true
+	default:
+		return false
+	}
 }
 
 func isScript(typ string) bool {
