@@ -35,11 +35,12 @@ type Application struct {
 }
 
 type Assignment struct {
-	ApplicationID     string `json:"applicationId"`
-	ProductID         string `json:"productId,omitempty"`
-	BusinessProjectID string `json:"businessProjectId,omitempty"`
-	Revision          int64  `json:"assignmentRevision"`
-	PreviousProductID string `json:"-"`
+	ApplicationID             string `json:"applicationId"`
+	ProductID                 string `json:"productId,omitempty"`
+	BusinessProjectID         string `json:"businessProjectId,omitempty"`
+	Revision                  int64  `json:"assignmentRevision"`
+	PreviousProductID         string `json:"-"`
+	PreviousBusinessProjectID string `json:"-"`
 }
 
 type ApplicationList struct {
@@ -69,16 +70,16 @@ type projectAssociation interface {
 	CreateWithAssociation(context.Context, project.CreateInput, func(context.Context, configstate.DBTX, string) error) (*project.Project, error)
 }
 
-func (s *Service) assignmentFilter(ctx context.Context) (string, []any, error) {
+func (s *Service) assignmentVisibility(ctx context.Context) (string, []any, string, []any, error) {
 	bp, err := tenancy.QueryPredicate(ctx, s.db, "business_project.read", "wb.id")
 	if err != nil {
-		return "", nil, err
+		return "", nil, "", nil, err
 	}
 	pp, err := tenancy.QueryPredicate(ctx, s.db, "product.read", "wp.id")
 	if err != nil {
-		return "", nil, err
+		return "", nil, "", nil, err
 	}
-	return ` AND (` + bp.SQL + `) AND (` + pp.SQL + `)`, append(bp.Args, pp.Args...), nil
+	return bp.SQL, bp.Args, pp.SQL, pp.Args, nil
 }
 
 const assignmentJoin = `workspace_applications wa JOIN workspace_products wp ON wp.id=wa.product_id
@@ -104,10 +105,12 @@ func (s *Service) ListApplications(ctx context.Context, in ApplicationFilter) (A
 				return ErrNotFound
 			}
 		}
-		assignmentSQL, assignmentArgs, err := s.assignmentFilter(ctx)
+		bpSQL, bpArgs, ppSQL, ppArgs, err := s.assignmentVisibility(ctx)
 		if err != nil {
 			return err
 		}
+		productVisibilityArgs := append(append([]any{}, bpArgs...), ppArgs...)
+		assignmentSQL := ` AND (` + bpSQL + `) AND (` + ppSQL + `)`
 		clauses := []string{"1=1"}
 		args := []any{}
 		if in.ApplicationID != "" {
@@ -116,13 +119,20 @@ func (s *Service) ListApplications(ctx context.Context, in ApplicationFilter) (A
 		}
 		switch {
 		case in.Unassigned:
-			clauses = append(clauses, `NOT EXISTS (SELECT 1 FROM workspace_applications wa WHERE wa.application_id=p.id AND wa.product_id IS NOT NULL)`)
+			clauses = append(clauses, `NOT EXISTS (SELECT 1 FROM workspace_applications wa WHERE wa.application_id=p.id AND (wa.product_id IS NOT NULL OR wa.business_project_id IS NOT NULL))`)
 		case in.ProductID != "":
 			clauses = append(clauses, `EXISTS (SELECT 1 FROM `+assignmentJoin+` WHERE wa.application_id=p.id AND wp.id=?`+assignmentSQL+`)`)
-			args = append(append(args, in.ProductID), assignmentArgs...)
+			args = append(append(args, in.ProductID), productVisibilityArgs...)
 		case in.BusinessProjectID != "":
-			clauses = append(clauses, `EXISTS (SELECT 1 FROM `+assignmentJoin+` WHERE wa.application_id=p.id AND wb.id=?`+assignmentSQL+`)`)
-			args = append(append(args, in.BusinessProjectID), assignmentArgs...)
+			// Applications assigned to a product under this business project or
+			// assigned directly to the business project both belong here.
+			clauses = append(clauses, `EXISTS (SELECT 1 FROM workspace_applications wa
+				LEFT JOIN workspace_products wp ON wp.id=wa.product_id
+				JOIN workspace_business_projects wb ON wb.id=COALESCE(wp.business_project_id, wa.business_project_id)
+				WHERE wa.application_id=p.id AND wb.id=? AND (wa.product_id IS NULL OR (`+ppSQL+`)) AND (`+bpSQL+`))`)
+			args = append(args, in.BusinessProjectID)
+			args = append(args, ppArgs...)
+			args = append(args, bpArgs...)
 		}
 		if search := strings.TrimSpace(in.Query); search != "" {
 			like := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(strings.ToLower(search)) + "%"
@@ -150,13 +160,11 @@ func (s *Service) ListApplications(ctx context.Context, in ApplicationFilter) (A
 		out.Total, out.Page, out.PageSize = result.Total, result.Page, result.PageSize
 		for _, p := range result.Items {
 			a := Application{Project: p, Assignment: Assignment{ApplicationID: p.ID}}
-			err = q.QueryRowContext(ctx, `SELECT wp.id,wp.business_project_id,wa.revision FROM `+assignmentJoin+` WHERE wa.application_id=?`+assignmentSQL, append([]any{p.ID}, assignmentArgs...)...).Scan(&a.ProductID, &a.BusinessProjectID, &a.Revision)
-			if errors.Is(err, sql.ErrNoRows) {
-				err = q.QueryRowContext(ctx, `SELECT revision FROM workspace_applications WHERE application_id=? AND product_id IS NULL`, p.ID).Scan(&a.Revision)
-			}
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			assignment, err := loadApplicationAssignment(ctx, q, p.ID, bpSQL, bpArgs, ppSQL, ppArgs)
+			if err != nil {
 				return err
 			}
+			a.Assignment = assignment
 			if !in.IdentityOnly {
 				a.LatestRun, err = s.latestRun(ctx, q, p.ID, runs, order)
 				if err != nil {
@@ -179,6 +187,52 @@ func (s *Service) ListApplications(ctx context.Context, in ApplicationFilter) (A
 		}
 	}
 	return out, nil
+}
+
+func loadApplicationAssignment(ctx context.Context, q configstate.DBTX, appID, bpSQL string, bpArgs []any, ppSQL string, ppArgs []any) (Assignment, error) {
+	out := Assignment{ApplicationID: appID}
+	var productID, businessID sql.NullString
+	var revision int64
+
+	// Product assignment (visible product + visible business project).
+	err := q.QueryRowContext(ctx,
+		`SELECT wp.id,wp.business_project_id,wa.revision FROM `+assignmentJoin+`
+		 WHERE wa.application_id=? AND (`+bpSQL+`) AND (`+ppSQL+`)`,
+		append(append([]any{appID}, bpArgs...), ppArgs...)...,
+	).Scan(&productID, &businessID, &revision)
+	if err == nil {
+		out.ProductID, out.BusinessProjectID, out.Revision = productID.String, businessID.String, revision
+		return out, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return out, err
+	}
+
+	// Direct business-project assignment (no product).
+	err = q.QueryRowContext(ctx,
+		`SELECT wa.business_project_id,wa.revision FROM workspace_applications wa
+		 JOIN workspace_business_projects wb ON wb.id=wa.business_project_id
+		 WHERE wa.application_id=? AND wa.product_id IS NULL AND (`+bpSQL+`)`,
+		append([]any{appID}, bpArgs...)...,
+	).Scan(&businessID, &revision)
+	if err == nil {
+		out.BusinessProjectID, out.Revision = businessID.String, revision
+		return out, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return out, err
+	}
+
+	// Explicit unassigned row (both ownership columns NULL).
+	err = q.QueryRowContext(ctx, `SELECT revision FROM workspace_applications WHERE application_id=? AND product_id IS NULL AND business_project_id IS NULL`, appID).Scan(&revision)
+	if err == nil {
+		out.Revision = revision
+		return out, nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+	return out, err
 }
 
 func (s *Service) latestRun(ctx context.Context, q configstate.DBTX, id string, scope authz.Predicate, order string) (*LatestRun, error) {
@@ -270,7 +324,10 @@ func (s *Service) CreateApplication(ctx context.Context, productID string, in pr
 	return Application{Project: *app, Assignment: assignment}, nil
 }
 
-func (s *Service) AssignApplication(ctx context.Context, appID, newProductID string, expected int64) (Assignment, error) {
+// AssignApplication assigns an application to a product, directly to a business
+// project, or unassigns it (targetID == ""). targetID is matched as a product
+// first (existing ownership model), then as a business project.
+func (s *Service) AssignApplication(ctx context.Context, appID, targetID string, expected int64) (Assignment, error) {
 	var out Assignment
 	if appID == "" || expected < 0 {
 		return out, ErrInvalid
@@ -285,45 +342,92 @@ func (s *Service) AssignApplication(ctx context.Context, appID, newProductID str
 		if _, err := configstate.LockProject(ctx, q, s.db, appID); err != nil {
 			return err
 		}
-		var existing sql.NullString
-		err := q.QueryRowContext(ctx, `SELECT product_id,revision FROM workspace_applications WHERE application_id=?`, appID).Scan(&existing, &out.Revision)
+		var existingProduct, existingBusiness sql.NullString
+		var revision int64
+		err := q.QueryRowContext(ctx, `SELECT product_id,business_project_id,revision FROM workspace_applications WHERE application_id=?`, appID).Scan(&existingProduct, &existingBusiness, &revision)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if out.Revision != expected {
+		out.Revision = revision
+		if revision != expected {
 			return ErrConflict
 		}
-		if existing.Valid {
-			if _, err = s.getProduct(ctx, existing.String, "product.manage"); err != nil {
+		if existingProduct.Valid {
+			if _, err = s.getProduct(ctx, existingProduct.String, "product.manage"); err != nil {
 				return err
 			}
-			if err = sameTeam(ctx, q, "project", appID, "product", existing.String); err != nil {
+			if err = sameTeam(ctx, q, "project", appID, "product", existingProduct.String); err != nil {
+				return err
+			}
+		} else if existingBusiness.Valid {
+			if _, err = s.getBusinessProject(ctx, existingBusiness.String, "business_project.manage"); err != nil {
+				return err
+			}
+			if err = sameTeam(ctx, q, "project", appID, "business_project", existingBusiness.String); err != nil {
 				return err
 			}
 		}
-		out.ApplicationID, out.ProductID, out.PreviousProductID = appID, newProductID, existing.String
-		var product any
-		if newProductID != "" {
-			p, err := s.getProduct(ctx, newProductID, "product.manage")
-			if err != nil {
-				return err
+
+		var targetProduct *Product
+		targetBusinessID := ""
+		if targetID != "" {
+			p, perr := s.getProduct(ctx, targetID, "product.manage")
+			switch {
+			case perr == nil:
+				targetProduct = &p
+				targetBusinessID = p.BusinessProjectID
+				if err = sameTeam(ctx, q, "project", appID, "product", p.ID); err != nil {
+					return err
+				}
+			case errors.Is(perr, ErrNotFound):
+				b, berr := s.getBusinessProject(ctx, targetID, "business_project.manage")
+				if berr != nil {
+					return berr
+				}
+				targetBusinessID = b.ID
+				if err = sameTeam(ctx, q, "project", appID, "business_project", b.ID); err != nil {
+					return err
+				}
+			default:
+				return perr
 			}
-			if err = sameTeam(ctx, q, "project", appID, "product", p.ID); err != nil {
-				return err
-			}
-			product = p.ID
-			out.BusinessProjectID = p.BusinessProjectID
 		}
-		if newProductID == existing.String {
+
+		out.ApplicationID, out.PreviousProductID, out.PreviousBusinessProjectID = appID, existingProduct.String, existingBusiness.String
+		if targetProduct != nil {
+			out.ProductID, out.BusinessProjectID = targetProduct.ID, targetBusinessID
+		} else if targetBusinessID != "" {
+			out.BusinessProjectID = targetBusinessID
+		}
+		oldKey := ""
+		if existingProduct.Valid {
+			oldKey = "product:" + existingProduct.String
+		} else if existingBusiness.Valid {
+			oldKey = "business:" + existingBusiness.String
+		}
+		newKey := ""
+		if targetProduct != nil {
+			newKey = "product:" + targetProduct.ID
+		} else if targetBusinessID != "" {
+			newKey = "business:" + targetBusinessID
+		}
+		if oldKey == newKey {
 			return nil
 		}
+		var product, business any
+		if targetProduct != nil {
+			product = targetProduct.ID
+		}
+		if targetBusinessID != "" {
+			business = targetBusinessID
+		}
 		if expected == 0 {
-			_, err = q.ExecContext(ctx, `INSERT INTO workspace_applications(application_id,product_id,revision) VALUES(?,?,1)`, appID, product)
+			_, err = q.ExecContext(ctx, `INSERT INTO workspace_applications(application_id,product_id,business_project_id,revision) VALUES(?,?,?,1)`, appID, product, business)
 			if store.IsUniqueErr(err) || store.IsForeignKeyErr(err) {
 				return ErrConflict
 			}
 		} else {
-			err = changed(q.ExecContext(ctx, `UPDATE workspace_applications SET product_id=?,revision=revision+1 WHERE application_id=? AND revision=?`, product, appID, expected))
+			err = changed(q.ExecContext(ctx, `UPDATE workspace_applications SET product_id=?,business_project_id=?,revision=revision+1 WHERE application_id=? AND revision=?`, product, business, appID, expected))
 			if store.IsForeignKeyErr(err) {
 				return ErrConflict
 			}

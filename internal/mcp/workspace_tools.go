@@ -59,15 +59,16 @@ func (d Dependencies) workspaceApplication(ctx context.Context, t *auth.MCPToken
 	if fresh.ID != t.ID || fresh.OwnerUserID != t.OwnerUserID || fresh.OwnerTeamID != t.OwnerTeamID || fresh.OwnerModeEpoch != t.OwnerModeEpoch || fresh.OwnerGeneration != t.OwnerGeneration || fresh.AuthzRevision != t.AuthzRevision || !fresh.Allows(id, false) {
 		return nil, auth.ErrMCPForbidden
 	}
-	if (app.ProductID == "") != (app.BusinessProjectID == "") {
+	if app.ProductID != "" && app.BusinessProjectID == "" {
 		return nil, ErrUnavailable
 	}
-	if app.ProductID != "" {
-		for _, parent := range []string{app.ProductID, app.BusinessProjectID} {
-			p, e := uuid.Parse(parent)
-			if e != nil || p.String() != parent {
-				return nil, ErrUnavailable
-			}
+	for _, parent := range []string{app.ProductID, app.BusinessProjectID} {
+		if parent == "" {
+			continue
+		}
+		p, e := uuid.Parse(parent)
+		if e != nil || p.String() != parent {
+			return nil, ErrUnavailable
 		}
 	}
 	return map[string]any{"projectId": id, "applicationId": id, "name": d.safeText(app.Project.Name), "productId": app.ProductID, "businessProjectId": app.BusinessProjectID, "assignmentRevision": app.Revision, "untrustedData": true}, nil

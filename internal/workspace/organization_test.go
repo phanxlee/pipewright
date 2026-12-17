@@ -119,6 +119,61 @@ func TestWorkspaceAppLifecyclePreservesLegacyIDAndRevision(t *testing.T) {
 	}
 }
 
+func TestWorkspaceApplicationDirectBusinessProjectAssignment(t *testing.T) {
+	ctx := t.Context()
+	s, _, _, in := workspaceFixture(t)
+	direct, err := s.CreateBusinessProject(ctx, "Direct Business")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, product := productFixture(t, ctx, s, "Other")
+	legacy, err := s.projects.Create(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assigned, err := s.AssignApplication(ctx, legacy.ID, direct.ID, 0)
+	if err != nil || assigned.ProductID != "" || assigned.BusinessProjectID != direct.ID || assigned.Revision != 1 {
+		t.Fatal(assigned, err)
+	}
+	same, err := s.AssignApplication(ctx, legacy.ID, direct.ID, 1)
+	if err != nil || same.ProductID != "" || same.BusinessProjectID != direct.ID || same.Revision != 1 {
+		t.Fatal(same, err)
+	}
+	unassigned, err := s.ListApplications(ctx, ApplicationFilter{Unassigned: true})
+	if err != nil || unassigned.Total != 0 {
+		t.Fatal(unassigned, err)
+	}
+	page, err := s.ListApplications(ctx, ApplicationFilter{BusinessProjectID: direct.ID, IdentityOnly: true})
+	if err != nil || page.Total != 1 || page.Items[0].Project.ID != legacy.ID ||
+		page.Items[0].ProductID != "" || page.Items[0].BusinessProjectID != direct.ID || page.Items[0].Revision != 1 {
+		t.Fatal(page, err)
+	}
+	otherPage, err := s.ListApplications(ctx, ApplicationFilter{BusinessProjectID: other.ID, IdentityOnly: true})
+	if err != nil || otherPage.Total != 0 {
+		t.Fatal(otherPage, err)
+	}
+	if err = s.DeleteBusinessProject(ctx, direct.ID, direct.Revision); !errors.Is(err, ErrNotEmpty) {
+		t.Fatal(err)
+	}
+
+	moved, err := s.AssignApplication(ctx, legacy.ID, product.ID, 1)
+	if err != nil || moved.ProductID != product.ID || moved.BusinessProjectID != other.ID || moved.Revision != 2 {
+		t.Fatal(moved, err)
+	}
+	back, err := s.AssignApplication(ctx, legacy.ID, direct.ID, 2)
+	if err != nil || back.ProductID != "" || back.BusinessProjectID != direct.ID || back.Revision != 3 {
+		t.Fatal(back, err)
+	}
+	freed, err := s.AssignApplication(ctx, legacy.ID, "", 3)
+	if err != nil || freed.ProductID != "" || freed.BusinessProjectID != "" || freed.Revision != 4 {
+		t.Fatal(freed, err)
+	}
+	if err = s.DeleteBusinessProject(ctx, direct.ID, direct.Revision); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWorkspaceCreateRejectsRemovedProductWithoutOrphan(t *testing.T) {
 	ctx := t.Context()
 	s, _, probe, in := workspaceFixture(t)

@@ -88,6 +88,7 @@ const visibleGroups = computed(() => groups.value.flatMap(group => {
 }))
 const allProducts = computed(() => groups.value.flatMap(group => group.products))
 const productNames = computed(() => Object.fromEntries(allProducts.value.map(product => [product.id, product.name])))
+const businessProjectNames = computed(() => Object.fromEntries(groups.value.map(group => [group.id, group.name])))
 const selection = computed<Selection>(() => {
   const kind = route.query.workspaceScope
   const id = route.query.workspaceId
@@ -112,6 +113,7 @@ const cardScope = computed<WorkspaceCardScope>(() => ({
     ? selectedBusiness.value.name + ' / ' + selectedProduct.value.name
     : heading.value,
   productNames: productNames.value,
+  businessProjectNames: businessProjectNames.value,
 }))
 const cardKey = computed(() => selection.value.kind + ':' + (selection.value.id ?? ''))
 const detailTab = ref<'pipeline' | 'runs' | 'deployments'>('pipeline')
@@ -179,11 +181,17 @@ function permission(action: string, resourceId = '', create = false): Permission
   return { action, resourceId, create }
 }
 function assignmentPermissions(app: WorkspaceApplication, target = ''): PermissionQuery[] {
-  return [
-    permission('project.edit', app.id),
-    ...(app.productId ? [permission('product.manage', app.productId)] : []),
-    ...(target && target !== app.productId ? [permission('product.manage', target)] : []),
-  ]
+  const queries = [permission('project.edit', app.id)]
+  if (app.productId) queries.push(permission('product.manage', app.productId))
+  else if (app.businessProjectId) queries.push(permission('business_project.manage', app.businessProjectId))
+  const currentTarget = app.productId ?? app.businessProjectId ?? ''
+  if (target && target !== currentTarget) {
+    const targetBusiness = groups.value.some(group => group.id === target)
+    queries.push(targetBusiness
+      ? permission('business_project.manage', target)
+      : permission('product.manage', target))
+  }
+  return queries
 }
 function checks(action: Operation, target = ''): PermissionQuery[] {
   switch (action.kind) {
@@ -223,7 +231,7 @@ const operationName = computed(() => operation.value && 'item' in operation.valu
 const canSubmit = computed(() => {
   const action = operation.value
   if (!action || mutationBusy.value || !operationAllowed.value) return false
-  if (action.kind === 'assign') return assignmentTarget.value !== (action.app.productId ?? '')
+  if (action.kind === 'assign') return assignmentTarget.value !== (action.app.productId ?? action.app.businessProjectId ?? '')
   if (action.kind === 'attach') return Boolean(attachment.value && !attachmentLoading.value && !attachmentReadFailed.value)
   if (isDelete.value) return true
   return Boolean(validName.value && formName.value.trim() && formName.value.trim() !== operationName.value)
@@ -242,7 +250,7 @@ async function openEditor(action: Operation): Promise<void> {
   mutationError.value = ''
   actionStatus.value = ''
   formName.value = 'item' in action ? action.item.name : ''
-  assignmentTarget.value = action.kind === 'assign' ? action.app.productId ?? '' : ''
+  assignmentTarget.value = action.kind === 'assign' ? (action.app.productId ?? action.app.businessProjectId ?? '') : ''
   attachmentList.value = []
   attachmentId.value = ''
   attachmentReadFailed.value = false
@@ -652,6 +660,7 @@ function date(value: string): string {
           <select id="workspace-assignment" ref="assignmentInput" v-model="assignmentTarget" class="workspace-input" :disabled="mutationBusy">
             <option value="">{{ t('workspace.unassigned') }}</option>
             <template v-for="group in groups" :key="group.id">
+              <option :value="group.id">{{ group.name }}</option>
               <option v-for="product in group.products" :key="product.id" :value="product.id">{{ group.name }} / {{ product.name }}</option>
             </template>
           </select>

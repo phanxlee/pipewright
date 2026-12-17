@@ -69,7 +69,7 @@ func TestManifestMatchesSchema(t *testing.T) {
 		}
 		cols += i
 	}
-	if cols != 1017 {
+	if cols != 1018 {
 		t.Fatal(cols)
 	}
 	var tables int

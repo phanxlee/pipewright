@@ -29,6 +29,7 @@ export interface WorkspaceCardScope {
   id?: string
   label: string
   productNames: Record<string, string>
+  businessProjectNames?: Record<string, string>
 }
 
 const runStatus: Record<RunStatus, string> = {

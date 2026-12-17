@@ -278,24 +278,32 @@ func makeCreateWorkspaceApplicationHandler(svc *workspace.Service, aud audit.Rec
 func makeAssignWorkspaceApplicationHandler(svc *workspace.Service, aud audit.Recorder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			ProductID        json.RawMessage `json:"productId"`
-			ExpectedRevision *int64          `json:"expectedRevision"`
+			ProductID         json.RawMessage `json:"productId"`
+			BusinessProjectID json.RawMessage `json:"businessProjectId"`
+			ExpectedRevision  *int64          `json:"expectedRevision"`
 		}
 		if !workspaceReady(w, svc) || !decodeWorkspace(w, r, &req) {
 			return
 		}
-		var productID string
-		if req.ExpectedRevision == nil || len(req.ProductID) == 0 || json.Unmarshal(req.ProductID, &productID) != nil {
+		var productID, businessProjectID string
+		if req.ExpectedRevision == nil || (len(req.ProductID) == 0 && len(req.BusinessProjectID) == 0) ||
+			(len(req.ProductID) > 0 && json.Unmarshal(req.ProductID, &productID) != nil) ||
+			(len(req.BusinessProjectID) > 0 && json.Unmarshal(req.BusinessProjectID, &businessProjectID) != nil) ||
+			(productID != "" && businessProjectID != "") {
 			writeWorkspaceError(w, workspace.ErrInvalid)
 			return
 		}
-		result, err := svc.AssignApplication(r.Context(), chi.URLParam(r, "applicationID"), productID, *req.ExpectedRevision)
+		targetID := productID
+		if targetID == "" {
+			targetID = businessProjectID
+		}
+		result, err := svc.AssignApplication(r.Context(), chi.URLParam(r, "applicationID"), targetID, *req.ExpectedRevision)
 		if err != nil {
 			writeWorkspaceError(w, err)
 			return
 		}
-		if result.PreviousProductID != result.ProductID {
-			workspaceAudit(r, aud, "workspace_application_assign", audit.TargetProject, result.ApplicationID, map[string]any{"previousProductId": result.PreviousProductID, "productId": result.ProductID})
+		if result.PreviousProductID != result.ProductID || result.PreviousBusinessProjectID != result.BusinessProjectID {
+			workspaceAudit(r, aud, "workspace_application_assign", audit.TargetProject, result.ApplicationID, map[string]any{"previousProductId": result.PreviousProductID, "productId": result.ProductID, "businessProjectId": result.BusinessProjectID})
 		}
 		writeJSON(w, http.StatusOK, result)
 	}

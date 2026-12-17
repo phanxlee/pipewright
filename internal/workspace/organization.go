@@ -104,6 +104,26 @@ func (s *Service) List(ctx context.Context) (Directory, error) {
 func (s *Service) GetProduct(ctx context.Context, id string) (Product, error) {
 	return s.getProduct(ctx, id, "product.read")
 }
+func (s *Service) getBusinessProject(ctx context.Context, id, action string) (BusinessProject, error) {
+	var b BusinessProject
+	bp, err := tenancy.QueryPredicate(ctx, s.db, "business_project.read", "b.id")
+	if err != nil {
+		return b, err
+	}
+	ap, err := tenancy.QueryPredicate(ctx, s.db, action, "b.id")
+	if err != nil {
+		return b, err
+	}
+	err = configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+		`SELECT b.id,b.name,b.revision FROM workspace_business_projects b WHERE b.id=? AND (`+bp.SQL+`) AND (`+ap.SQL+`)`,
+		append(append([]any{id}, bp.Args...), ap.Args...)...,
+	).Scan(&b.ID, &b.Name, &b.Revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return b, ErrNotFound
+	}
+	b.Products = []Product{}
+	return b, err
+}
 func (s *Service) getProduct(ctx context.Context, id, action string) (Product, error) {
 	var p Product
 	bp, err := tenancy.QueryPredicate(ctx, s.db, "business_project.read", "b.id")
@@ -215,8 +235,8 @@ func (s *Service) DeleteBusinessProject(ctx context.Context, id string, revision
 		}
 		return deleteContainer(ctx, q, "business_project", id, revision,
 			`SELECT revision FROM workspace_business_projects WHERE id=?`,
-			`SELECT COUNT(*) FROM workspace_products WHERE business_project_id=?`,
-			`DELETE FROM workspace_business_projects WHERE id=? AND revision=?`)
+			`SELECT (SELECT COUNT(*) FROM workspace_products WHERE business_project_id=?)+(SELECT COUNT(*) FROM workspace_applications WHERE business_project_id=? AND product_id IS NULL)`,
+			`DELETE FROM workspace_business_projects WHERE id=? AND revision=?`, id, id)
 	})
 }
 
@@ -260,7 +280,7 @@ func changed(result sql.Result, err error) error {
 	return err
 }
 
-func deleteContainer(ctx context.Context, q configstate.DBTX, kind, id string, revision int64, revisionSQL, countSQL, deleteSQL string) error {
+func deleteContainer(ctx context.Context, q configstate.DBTX, kind, id string, revision int64, revisionSQL, countSQL, deleteSQL string, countArgs ...any) error {
 	var actual int64
 	if err := q.QueryRowContext(ctx, revisionSQL, id).Scan(&actual); errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
@@ -271,7 +291,10 @@ func deleteContainer(ctx context.Context, q configstate.DBTX, kind, id string, r
 		return ErrConflict
 	}
 	var children int
-	if err := q.QueryRowContext(ctx, countSQL, id).Scan(&children); err != nil {
+	if len(countArgs) == 0 {
+		countArgs = []any{id}
+	}
+	if err := q.QueryRowContext(ctx, countSQL, countArgs...).Scan(&children); err != nil {
 		return err
 	}
 	if children != 0 {

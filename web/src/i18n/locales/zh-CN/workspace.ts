@@ -1,5 +1,6 @@
 export default {
   scope: '范围 · {scope}',
+  applicationCount: '{n} 个应用',
   owner: '所属产品',
   undeployed: '未部署',
   deployment: '生产部署',

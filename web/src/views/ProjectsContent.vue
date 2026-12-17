@@ -220,9 +220,14 @@ function clearWorkspaceSearch(): void {
 }
 function ownerName(id: string): string {
   const item = workspaceItems.value[id]
-  return item?.productId && item.businessProjectId && can('product.read', item.productId) && can('business_project.read', item.businessProjectId)
-    ? props.workspace?.productNames[item.productId] ?? ''
-    : ''
+  if (!item) return ''
+  if (item.productId && item.businessProjectId && can('product.read', item.productId) && can('business_project.read', item.businessProjectId)) {
+    return props.workspace?.productNames[item.productId] ?? ''
+  }
+  if (!item.productId && item.businessProjectId && can('business_project.read', item.businessProjectId)) {
+    return props.workspace?.businessProjectNames?.[item.businessProjectId] ?? ''
+  }
+  return ''
 }
 function visibleStatus(project: Project): RunStatus | null {
   const runId = workspaceItems.value[project.id]?.latestRun?.runId
@@ -1031,7 +1036,7 @@ defineExpose({ openCreateModal, openTriggerModal, loadProjects })
     <!-- ─── Project grid ─────────────────────────────────────────────────── -->
     <template v-else-if="loadState === 'idle'">
       <p class="result-count" aria-live="polite">
-        {{ t('projects.resultCount', { n: workspace ? total : filteredVisibleCount }) }}
+        {{ workspace ? t('workspace.applicationCount', { n: total }) : t('projects.resultCount', { n: filteredVisibleCount }) }}
         <template v-if="!workspace && (searchQuery || statusFilter !== 'all')">
           {{ t('projects.resultCountTotal', { total: visibleCount }) }}
         </template>
@@ -1137,7 +1142,8 @@ defineExpose({ openCreateModal, openTriggerModal, loadProjects })
           <template v-if="workspace">
             <div v-if="workspace.kind === 'all' || workspace.kind === 'business'" class="card-meta-row">
               <span class="meta-label">{{ t('workspace.owner') }}</span>
-              <button v-if="ownerName(project.id)" type="button" class="workspace-card-link" :title="ownerName(project.id)" @click="emit('open-product', workspaceItems[project.id].productId!)">{{ ownerName(project.id) }}</button>
+              <button v-if="ownerName(project.id) && workspaceItems[project.id].productId" type="button" class="workspace-card-link" :title="ownerName(project.id)" @click="emit('open-product', workspaceItems[project.id].productId!)">{{ ownerName(project.id) }}</button>
+              <span v-else-if="ownerName(project.id)" class="workspace-card-link">{{ ownerName(project.id) }}</span>
               <span v-else class="meta-empty">{{ t('workspace.unassigned') }}</span>
             </div>
             <div class="card-meta-row">

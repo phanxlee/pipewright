@@ -3,7 +3,7 @@ import { createPinia, disposePinia, setActivePinia, type Pinia } from 'pinia'
 import { defineComponent, type PropType } from 'vue'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { assignWorkspaceApplication, listWorkspace, listWorkspaceApplications, type WorkspaceApplication, type WorkspaceCardScope } from '../api/workspace'
+import { assignWorkspaceApplication, createBusinessProject, listWorkspace, listWorkspaceApplications, type WorkspaceApplication, type WorkspaceCardScope } from '../api/workspace'
 import { HttpError } from '../api/http'
 import { setLocale } from '../i18n'
 import { useSessionStore } from '../stores/session'
@@ -37,7 +37,7 @@ const organization = { businessProjects: [{
     { id: 'prod-1', name: 'Portal', revision: 4, businessProjectId: 'business-1' },
     { id: 'prod-2', name: 'Back office', revision: 5, businessProjectId: 'business-1' },
   ],
-}] }
+}, { id: 'business-empty', name: 'Empty business', revision: 1, products: [] }] }
 let pinia: Pinia
 let router: Router
 let wrapper: VueWrapper | undefined
@@ -69,6 +69,7 @@ beforeEach(() => {
   vi.mocked(listWorkspace).mockReset()
   vi.mocked(listWorkspaceApplications).mockReset()
   vi.mocked(assignWorkspaceApplication).mockReset()
+  vi.mocked(createBusinessProject).mockReset()
   setLocale('en')
   pinia = createPinia()
   setActivePinia(pinia)
@@ -169,5 +170,58 @@ describe('multi-project workspace', () => {
     await flushPromises()
     expect(listWorkspace).toHaveBeenCalledTimes(2)
     expect(assignWorkspaceApplication).toHaveBeenCalledOnce()
+  })
+
+  it('lists business projects including empty ones and assigns directly to a business project', async () => {
+    const page = await render()
+    page.getComponent(RepositoryCards).vm.$emit('assign-application', application)
+    await flushPromises()
+    expect(editor().open).toBe(true)
+    const options = Array.from(editor().querySelectorAll<HTMLOptionElement>('#workspace-assignment option'))
+    expect(options.map(option => [option.value, option.textContent?.trim()])).toEqual([
+      ['', 'Unassigned'],
+      ['business-1', 'Operations'],
+      ['prod-1', 'Operations / Portal'],
+      ['prod-2', 'Operations / Back office'],
+      ['business-empty', 'Empty business'],
+    ])
+    const input = editor().querySelector<HTMLSelectElement>('#workspace-assignment')!
+    input.value = 'business-empty'
+    input.dispatchEvent(new Event('change'))
+    await flushPromises()
+    await confirmEditor()
+    expect(assignWorkspaceApplication).toHaveBeenCalledOnce()
+    expect(assignWorkspaceApplication).toHaveBeenCalledWith('app-1', 'business-empty', 7, expect.anything())
+    expect(editor().open).toBe(false)
+  })
+
+  it('shows a newly created business project in the assignment dialog', async () => {
+    const page = await render()
+    await page.get('button[aria-label="New business project"]').trigger('click')
+    await flushPromises()
+    expect(editor().open).toBe(true)
+    const nameInput = editor().querySelector<HTMLInputElement>('#workspace-name')!
+    nameInput.value = 'Payments'
+    nameInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+    vi.mocked(createBusinessProject).mockResolvedValue({ id: 'business-new', name: 'Payments', revision: 1, products: [] })
+    vi.mocked(listWorkspace).mockResolvedValue({
+      businessProjects: [...organization.businessProjects, { id: 'business-new', name: 'Payments', revision: 1, products: [] }],
+    })
+    await confirmEditor()
+    await flushPromises()
+    expect(createBusinessProject).toHaveBeenCalledWith('Payments', expect.anything())
+    expect(listWorkspace).toHaveBeenCalledTimes(2)
+    page.getComponent(RepositoryCards).vm.$emit('assign-application', application)
+    await flushPromises()
+    const option = Array.from(editor().querySelectorAll<HTMLOptionElement>('#workspace-assignment option'))
+      .find(item => item.value === 'business-new')
+    expect(option?.textContent?.trim()).toBe('Payments')
+    const input = editor().querySelector<HTMLSelectElement>('#workspace-assignment')!
+    input.value = 'business-new'
+    input.dispatchEvent(new Event('change'))
+    await flushPromises()
+    await confirmEditor()
+    expect(assignWorkspaceApplication).toHaveBeenCalledWith('app-1', 'business-new', 7, expect.anything())
   })
 })

@@ -1,5 +1,6 @@
 export default {
   scope: 'Scope · {scope}',
+  applicationCount: '{n} applications',
   owner: 'Product',
   undeployed: 'Not deployed',
   deployment: 'Production deployment',
