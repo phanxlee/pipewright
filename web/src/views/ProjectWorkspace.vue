@@ -651,11 +651,9 @@ function date(value: string): string {
           <label for="workspace-assignment">{{ t('workspace.assignmentProduct', { name: operation.app.name }) }}</label>
           <select id="workspace-assignment" ref="assignmentInput" v-model="assignmentTarget" class="workspace-input" :disabled="mutationBusy">
             <option value="">{{ t('workspace.unassigned') }}</option>
-            <optgroup v-for="group in groups" :key="group.id" :label="group.name">
-              <PermissionGate v-for="product in group.products" :key="product.id" :query="permission('product.manage', product.id)">
-                <option :value="product.id">{{ product.name }}</option>
-              </PermissionGate>
-            </optgroup>
+            <template v-for="group in groups" :key="group.id">
+              <option v-for="product in group.products" :key="product.id" :value="product.id">{{ group.name }} / {{ product.name }}</option>
+            </template>
           </select>
         </template>
         <template v-else-if="operation.kind === 'attach'">

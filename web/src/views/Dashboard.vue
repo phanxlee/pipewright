@@ -2,7 +2,7 @@
 /**
  * Dashboard — 全局概览首页(container)。
  *
- * 并行(Promise.allSettled,单点失败不拖垮整页)拉取真实数据:运行 / 项目 / 服务器 + 指标 /
+ * 并行(Promise.allSettled,单点失败不拖垮整页)拉取真实数据:运行 / 项目 /
  * DORA / 异常告警 / AI 诊断 / 各项目环境部署,派生 KPI 并以 bento 网格组织各 presentational widget。
  * 无数据各 widget 自行降级到空状态(自托管首启即可用,不白屏)。
  */
@@ -15,7 +15,6 @@ import { usePermission } from "../composables/usePermission";
 import { usePermissionStore } from "../stores/permissions";
 import {
   getDashboardSection,
-  type DashboardServer,
   type DashboardAlert,
   type DashboardDiagnosis,
 } from "../api/dashboard";
@@ -24,11 +23,6 @@ import type { HttpOptions } from "../api/http";
 
 import { listRuns, type RunListItem } from "../api/runs";
 import { listProjects } from "../api/projects";
-import {
-  listServers,
-  getAllServerMetrics,
-  type ServerMetrics,
-} from "../api/servers";
 import { listEnvironmentDeployments } from "../api/environments";
 import {
   getDoraMetrics,
@@ -43,7 +37,6 @@ import { getDiagnosisStats } from "../api/settings";
 import DashDataState from "../components/dashboard/DashDataState.vue";
 import { HttpError } from "../api/http";
 import DashRecentRuns from "../components/dashboard/DashRecentRuns.vue";
-import DashServers from "../components/dashboard/DashServers.vue";
 import DashEnvironments, {
   type DashEnvEntry,
 } from "../components/dashboard/DashEnvironments.vue";
@@ -65,8 +58,6 @@ type ResourceKey =
   | "recent"
   | "running"
   | "projects"
-  | "servers"
-  | "metrics"
   | "dora"
   | "alerts"
   | "diagnosis"
@@ -82,8 +73,6 @@ const keys: ResourceKey[] = [
   "recent",
   "running",
   "projects",
-  "servers",
-  "metrics",
   "dora",
   "alerts",
   "diagnosis",
@@ -132,8 +121,6 @@ const runs = ref<RunListItem[]>([]);
 const runsTotal = ref(0);
 const runningTotal = ref(0);
 const projects = ref<MetricsProject[]>([]);
-const servers = ref<DashboardServer[]>([]);
-const serverMetrics = ref<ServerMetrics[]>([]);
 const dora = ref<DoraMetrics | null>(null);
 const alerts = ref<DashboardAlert[]>([]);
 const diagnosis = ref<DashboardDiagnosis | null>(null);
@@ -192,22 +179,6 @@ const loaders: Record<
       projects.value = v;
     };
   },
-  servers: async (options) => {
-    const v = session.user?.multiTenant
-      ? await getDashboardSection("servers", options)
-      : await listServers();
-    return () => {
-      servers.value = v;
-    };
-  },
-  metrics: async (options) => {
-    const v = session.user?.multiTenant
-      ? await getDashboardSection("metrics", options)
-      : await getAllServerMetrics();
-    return () => {
-      serverMetrics.value = v;
-    };
-  },
   dora: async (options) => {
     const v = session.user?.multiTenant
       ? await getDashboardSection("dora", options)
@@ -251,12 +222,6 @@ const clearers: Record<ResourceKey, () => void> = {
   },
   projects: () => {
     projects.value = [];
-  },
-  servers: () => {
-    servers.value = [];
-  },
-  metrics: () => {
-    serverMetrics.value = [];
   },
   dora: () => {
     dora.value = null;
@@ -380,25 +345,11 @@ const successRate = computed<number | null>(() => {
   const ok = terminal.filter((r) => r.status === "success").length;
   return Math.round((ok / terminal.length) * 100);
 });
-const serversUnknown = computed(
-  () =>
-    servers.value.filter(
-      (s) => !serverMetrics.value.some((m) => m.serverId === s.id),
-    ).length,
-);
-const serversOnline = computed(
-  () =>
-    servers.value.filter((s) =>
-      serverMetrics.value.some((m) => m.serverId === s.id && m.reachable),
-    ).length,
-);
-
 const kpiSources: ResourceKey[][] = [
   ["projects"],
   ["recent"],
   ["recent"],
   ["running"],
-  ["servers", "metrics"],
 ];
 const kpis = computed(() => [
   {
@@ -437,27 +388,6 @@ const kpis = computed(() => [
     value: known("running") ? String(runningTotal.value) : "—",
     to: "/runs",
     accent: runningTotal.value > 0 ? "run" : "neutral",
-  },
-  {
-    label: t("dashboard.kpiServers"),
-    value:
-      !known("servers") || !known("metrics")
-        ? "—"
-        : serversUnknown.value
-          ? `—/${servers.value.length}`
-          : servers.value.length
-            ? `${serversOnline.value}/${servers.value.length}`
-            : "0",
-    to: "/server-status",
-    suffix: serversUnknown.value
-      ? t("runExperience.unknownCount", { n: serversUnknown.value })
-      : "",
-    accent:
-      serversUnknown.value || !known("metrics")
-        ? "neutral"
-        : servers.value.length && serversOnline.value < servers.value.length
-          ? "warn"
-          : "ok",
   },
 ]);
 
@@ -591,21 +521,6 @@ onMounted(() => {
         :label="t('dash.environments')"
         @retry="retry(['environments'])"
         ><DashEnvironments :can-navigate="navigation.allows('/environments')" :entries="envEntries" :loading="false"
-      /></DashDataState>
-      <DashDataState
-        v-if="!forbidden(['servers','metrics'])"
-        class="bento-srv"
-        :state="state(['servers', 'metrics'], !servers.length)"
-        :updated-at="updated(['servers', 'metrics'])"
-        :pending="pending(['servers', 'metrics'])"
-        :forbidden="forbidden(['servers', 'metrics'])"
-        :label="t('dash.servers')"
-        @retry="retry(['servers', 'metrics'])"
-        ><DashServers
-          :can-navigate="navigation.allows('/server-status')"
-          :servers="servers"
-          :metrics="serverMetrics"
-          :loading="false"
       /></DashDataState>
       <div v-if="!forbidden(['alerts']) || !forbidden(['diagnosis'])" class="bento-alerts">
         <DashDataState
@@ -896,11 +811,8 @@ onMounted(() => {
 .bento-env {
   grid-column: 2;
 }
-.bento-srv {
-  grid-column: 1;
-}
 .bento-alerts {
-  grid-column: 2;
+  grid-column: 1 / -1;
 }
 .bento-dora {
   grid-column: 1 / -1;
@@ -949,7 +861,6 @@ onMounted(() => {
   }
   .bento-runs,
   .bento-env,
-  .bento-srv,
   .bento-alerts,
   .bento-dora {
     grid-column: 1;
