@@ -15,7 +15,8 @@ import (
 //
 // AC-SEC-02:命令为固定 argv 数组,不接受任何用户输入拼接。
 
-const stackServicesCmdTimeout = 20 * time.Second
+// 只读列表命令应快速返回;超时压到 8s,避免单台慢/挂起主机拖住该节点回显。
+const stackServicesCmdTimeout = 8 * time.Second
 
 var cmdDockerServiceLS = []string{
 	"docker", "service", "ls",

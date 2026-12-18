@@ -1,15 +1,39 @@
+<script lang="ts">
+import type { Server } from '../api/servers'
+import type { ServerStackServices } from '../api/containers'
+
+interface StacksSnapshot {
+  identity: string
+  nodes: Server[]
+  results: Record<string, ServerStackServices>
+  errors: Record<string, string>
+}
+
+// 保留最近一次 Stack 页结果(仅内存):重新进入页面先展示旧数据,同时后台刷新。
+// 登录身份或团队变化时会被立即清空,不跨身份复用。
+let stacksSnapshot: StacksSnapshot | null = null
+
+function getStacksSnapshot(): StacksSnapshot | null {
+  return stacksSnapshot
+}
+</script>
+
 <script setup lang="ts">
 /*
   Stacks.vue — Stack 节点服务总览。只展示属性为 stack 的服务器;页面加载时为每台节点
   执行一次只读 `docker service ls`(不轮询),手动「刷新」可重新获取。
+  每台节点独立回显;重新进入页面时先展示上次结果再后台刷新。
 */
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { usePermissionStore } from '../stores/permissions'
 import { useSessionStore } from '../stores/session'
-import { listServers, type Server } from '../api/servers'
-import { getServerStackServices, type ServerStackServices } from '../api/containers'
+import { listServers } from '../api/servers'
+import { getServerStackServices } from '../api/containers'
+import type { PermissionQuery } from '../api/access'
 import { HttpError } from '../api/http'
+import PermissionGate from '../components/PermissionGate.vue'
 import AppButton from '../components/ui/AppButton.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 import ErrorState from '../components/ui/ErrorState.vue'
@@ -18,6 +42,7 @@ import { NIcon } from 'naive-ui'
 import { Stack2 } from '@vicons/tabler'
 
 const { t } = useI18n()
+const router = useRouter()
 const permissions = usePermissionStore()
 const session = useSessionStore()
 
@@ -33,13 +58,39 @@ function requestOptions() {
   }
 }
 
+function cacheIdentity(): string {
+  const user = session.user
+  return JSON.stringify([user?.userId ?? user?.username ?? '', user?.multiTenant ?? null, permissions.activeTeam])
+}
+
+function canCache(): boolean {
+  const user = session.user
+  return !!user && !session.isNetworkError && !user.mustChangePassword
+}
+
 type LoadState = 'idle' | 'loading' | 'error'
-const loadState = ref<LoadState>('loading')
+const initialIdentity = cacheIdentity()
+const savedSnapshot = getStacksSnapshot()
+const restorable: StacksSnapshot | null =
+  canCache() && savedSnapshot?.identity === initialIdentity ? savedSnapshot : null
+if (savedSnapshot && (!canCache() || savedSnapshot.identity !== initialIdentity)) stacksSnapshot = null
+const hasSession = !!session.user && !session.isNetworkError
+const loadState = ref<LoadState>(restorable && restorable.nodes.length > 0 ? 'idle' : hasSession ? 'loading' : 'idle')
 const loadError = ref('')
 const refreshing = ref(false)
-const nodes = ref<Server[]>([])
-const results = ref<Record<string, ServerStackServices>>({})
-const errors = ref<Record<string, string>>({})
+const nodes = ref<Server[]>(restorable?.nodes ?? [])
+const results = ref<Record<string, ServerStackServices>>(restorable?.results ?? {})
+const errors = ref<Record<string, string>>(restorable?.errors ?? {})
+
+function persistSnapshot(identity: string): void {
+  if (!canCache() || cacheIdentity() !== identity) return
+  stacksSnapshot = {
+    identity,
+    nodes: nodes.value,
+    results: results.value,
+    errors: errors.value,
+  }
+}
 
 const totalServices = computed(() =>
   Object.values(results.value).reduce((n, r) => n + r.services.length, 0),
@@ -58,6 +109,21 @@ function nodeUnavailable(id: string): boolean {
   return !!r && (!r.reachable || !!r.error)
 }
 
+// 与原「服务器」页一致的终端入口:需 server.terminal + credential.use 权限,
+// 在新标签页打开独立全屏终端(保留当前 Stack 页)。
+function terminalQueries(s: Server): PermissionQuery[] {
+  return [
+    { action: 'server.terminal', resourceId: s.id },
+    { action: 'credential.use', resourceId: s.credentialId },
+  ]
+}
+
+function openTerminal(s: Server): void {
+  if (!terminalQueries(s).every((q) => permissions.allowed(permissions.activeTeam, q))) return
+  const route = router.resolve({ name: 'server-terminal', params: { id: s.id } })
+  window.open(route.href, '_blank', 'noopener')
+}
+
 function requestError(err: unknown, statusKey: string, fallbackKey: string): string {
   if (err instanceof HttpError) {
     return err.status === 0
@@ -71,6 +137,7 @@ async function load(): Promise<void> {
   if (!session.user || session.isNetworkError) return
   const current = ++requestSequence
   const identity = generation
+  const cacheKey = cacheIdentity()
   const opts = requestOptions()
   if (nodes.value.length === 0) loadState.value = 'loading'
   else refreshing.value = true
@@ -79,26 +146,49 @@ async function load(): Promise<void> {
     const servers = await listServers(opts)
     if (current !== requestSequence || identity !== generation) return
     const stackNodes = servers.filter((s) => s.type === 'stack')
+    const keep = new Set(stackNodes.map((s) => s.id))
+    const retained: Record<string, ServerStackServices> = {}
+    for (const [id, value] of Object.entries(results.value)) {
+      if (keep.has(id)) retained[id] = value
+    }
     nodes.value = stackNodes
-    const settled = await Promise.allSettled(
-      stackNodes.map((s) => getServerStackServices(s.id, opts)),
-    )
-    if (current !== requestSequence || identity !== generation) return
-    const nextResults: Record<string, ServerStackServices> = {}
-    const nextErrors: Record<string, string> = {}
-    settled.forEach((r, i) => {
-      const node = stackNodes[i]!
-      if (r.status === 'fulfilled') nextResults[node.id] = r.value
-      else nextErrors[node.id] = requestError(r.reason, 'stacks.errServicesStatus', 'stacks.errLoadRetry')
-    })
-    results.value = nextResults
-    errors.value = nextErrors
+    results.value = retained
+    errors.value = {}
     loadState.value = 'idle'
+    refreshing.value = stackNodes.length > 0
+    persistSnapshot(cacheKey)
+    // 每台节点各自回显:先返回的节点立即展示,不等待其它节点或最慢超时。
+    await Promise.all(
+      stackNodes.map(async (node) => {
+        try {
+          const value = await getServerStackServices(node.id, opts)
+          if (current !== requestSequence || identity !== generation) return
+          results.value = { ...results.value, [node.id]: value }
+          if (errors.value[node.id]) {
+            const nextErrors = { ...errors.value }
+            delete nextErrors[node.id]
+            errors.value = nextErrors
+          }
+          persistSnapshot(cacheKey)
+        } catch (err) {
+          if (current !== requestSequence || identity !== generation) return
+          const nextResults = { ...results.value }
+          delete nextResults[node.id]
+          results.value = nextResults
+          errors.value = {
+            ...errors.value,
+            [node.id]: requestError(err, 'stacks.errServicesStatus', 'stacks.errLoadRetry'),
+          }
+          persistSnapshot(cacheKey)
+        }
+      }),
+    )
   } catch (err) {
     if (current !== requestSequence || identity !== generation) return
     nodes.value = []
     results.value = {}
     errors.value = {}
+    stacksSnapshot = null
     loadError.value = requestError(err, 'stacks.errLoadStatus', 'stacks.errLoadRetry')
     loadState.value = 'error'
   } finally {
@@ -113,12 +203,15 @@ watch(
     controller = new AbortController()
     generation++
     requestSequence++
+    stacksSnapshot = null
     nodes.value = []
     results.value = {}
     errors.value = {}
     refreshing.value = false
+    loadError.value = ''
     loadState.value = 'loading'
     if (session.user && !session.isNetworkError) void load()
+    else loadState.value = 'idle'
   },
   { flush: 'sync' },
 )
@@ -189,6 +282,11 @@ onUnmounted(() => {
             <span v-if="results[node.id]" class="stack-card__count mono">
               {{ t('stacks.serviceCount', { n: nodeServices(node.id).length }) }}
             </span>
+            <PermissionGate :query="terminalQueries(node)">
+              <AppButton variant="default" @click="openTerminal(node)">
+                {{ t('stacks.terminal') }}
+              </AppButton>
+            </PermissionGate>
           </div>
         </header>
 

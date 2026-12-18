@@ -6,12 +6,16 @@ import Stacks from './Stacks.vue'
 import { getServerStackServices, type ServerStackServices } from '../api/containers'
 import { listServers, type Server } from '../api/servers'
 import { HttpError } from '../api/http'
+import { access } from '../api/access'
 import { useSessionStore } from '../stores/session'
 import { usePermissionStore } from '../stores/permissions'
 import zhStacks from '../i18n/locales/zh-CN/stacks'
 
+const { resolve } = vi.hoisted(() => ({ resolve: vi.fn() }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ resolve }) }))
 vi.mock('../api/servers', () => ({ listServers: vi.fn() }))
 vi.mock('../api/containers', () => ({ getServerStackServices: vi.fn() }))
+vi.mock('../api/access', () => ({ access: { decisions: vi.fn() } }))
 
 const node = (id: string, type: Server['type'] = 'stack'): Server => ({
   id,
@@ -36,12 +40,23 @@ const result = (serverId: string, services: ServerStackServices['services']): Se
 })
 
 const wrappers: ReturnType<typeof mount>[] = []
+let teamSeq = 0
 
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
   useSessionStore().setUser({ username: 'member', userId: 'u', multiTenant: true })
-  usePermissionStore().setTeam('a')
+  // 每个用例使用独立团队标识,避免模块级页面缓存串用例。
+  usePermissionStore().setTeam('team-' + ++teamSeq)
+  resolve.mockImplementation((route: { name: string; params: { id: string } }) => ({ href: `/servers/${route.params.id}/terminal` }))
+  vi.mocked(access.decisions).mockImplementation(async (team, queries) => ({
+    teamId: team,
+    userId: 'u',
+    catalogVersion: 1,
+    modeEpoch: 1,
+    revision: 1,
+    allowed: queries.map(() => true),
+  }))
   vi.mocked(listServers).mockResolvedValue([node('s1'), node('s2'), node('c1', 'container'), node('v1', 'vm')])
   vi.mocked(getServerStackServices).mockImplementation(async (id) =>
     id === 's1'
@@ -125,4 +140,77 @@ it('shows per-node errors and an empty state without stack nodes', async () => {
   await flushPromises()
   expect(empty.findAll('.stack-card')).toHaveLength(0)
   expect(empty.text()).toContain('尚无 Docker Stack 部署节点')
+})
+
+it('opens the server terminal for the exact stack node with terminal and credential permissions', async () => {
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  const buttons = w.findAll('.stack-card')[0]!.findAll('button').filter((b) => b.text() === '终端')
+  expect(buttons).toHaveLength(1)
+  await buttons[0]!.trigger('click')
+  expect(resolve).toHaveBeenCalledWith({ name: 'server-terminal', params: { id: 's1' } })
+  expect(open).toHaveBeenCalledWith('/servers/s1/terminal', '_blank', 'noopener')
+
+  vi.mocked(access.decisions).mockImplementation(async (team, queries) => ({
+    teamId: team,
+    userId: 'u',
+    catalogVersion: 1,
+    modeEpoch: 1,
+    revision: 2,
+    allowed: queries.map((q) => q.action !== 'server.terminal'),
+  }))
+  usePermissionStore().invalidate()
+  await flushPromises()
+  await flushPromises()
+  expect(w.findAll('.stack-card')[0]!.findAll('button').some((b) => b.text() === '终端')).toBe(false)
+})
+
+it('renders fast stack nodes immediately without waiting for slow nodes', async () => {
+  let finishSlow!: (value: ServerStackServices) => void
+  vi.mocked(getServerStackServices).mockImplementation((id) => {
+    if (id === 's1') return new Promise((resolve) => { finishSlow = resolve })
+    return Promise.resolve(result('s2', []))
+  })
+  const w = view()
+  await flushPromises()
+  const cards = w.findAll('.stack-card')
+  expect(cards).toHaveLength(2)
+  expect(cards[0]!.text()).toContain('正在获取 Docker Stack 服务')
+  expect(cards[1]!.text()).toContain('该节点暂无 Docker Stack 服务')
+
+  finishSlow(result('s1', [{ id: 'svc-1', name: 'app_app', mode: 'replicated', replicas: '1/1', image: 'img:1', ports: '80:80' }]))
+  await flushPromises()
+  expect(w.findAll('.stack-card')[0]!.text()).toContain('app_app')
+})
+
+it('shows the cached stack result on re-entry and refreshes it in the background', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  vi.mocked(getServerStackServices).mockResolvedValueOnce(
+    result('s1', [{ id: 'old-1', name: 'old_stack', mode: 'replicated', replicas: '1/1', image: 'old:1', ports: '' }]),
+  )
+  const first = view()
+  await flushPromises()
+  expect(first.text()).toContain('old_stack')
+  first.unmount()
+  wrappers.splice(wrappers.indexOf(first), 1)
+
+  let finishRefresh!: (value: ServerStackServices) => void
+  vi.mocked(getServerStackServices).mockImplementationOnce(
+    () => new Promise((resolve) => { finishRefresh = resolve }),
+  )
+  const second = view()
+  // 重进页面同步即可看到上次结果;随后后台刷新。
+  expect(second.text()).toContain('old_stack')
+  await flushPromises()
+  expect(listServers).toHaveBeenCalledTimes(2)
+  expect(second.text()).toContain('old_stack')
+
+  finishRefresh(
+    result('s1', [{ id: 'new-1', name: 'new_stack', mode: 'replicated', replicas: '2/2', image: 'new:1', ports: '' }]),
+  )
+  await flushPromises()
+  expect(second.text()).toContain('new_stack')
+  expect(second.text()).not.toContain('old_stack')
 })

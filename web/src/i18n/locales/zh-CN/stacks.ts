@@ -17,6 +17,7 @@ export default {
   nodeServices: 'Stack 服务',
   serviceCount: '{n} 个服务',
   noServices: '该节点暂无 Docker Stack 服务',
+  terminal: '终端',
 
   colId: 'ID',
   colName: 'NAME',

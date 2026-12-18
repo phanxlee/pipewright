@@ -17,6 +17,7 @@ export default {
   nodeServices: 'Stack services',
   serviceCount: '{n} service(s)',
   noServices: 'No Docker Stack services on this node',
+  terminal: 'Terminal',
 
   colId: 'ID',
   colName: 'NAME',
