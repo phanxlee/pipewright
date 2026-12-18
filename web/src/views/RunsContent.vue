@@ -14,12 +14,14 @@ import {
 } from "../lib/runListContext";
 import {
   listRuns,
+  cleanupRuns,
   triggerManual,
   type RunListItem,
   type RunStatus,
   type RunDetail,
   type ListRunsParams,
   type TriggerManualInput,
+  type CleanupRunsInput,
 } from "../api/runs";
 import RunParamsEditor from "../components/RunParamsEditor.vue";
 import TypedRunParams from "../components/TypedRunParams.vue";
@@ -213,6 +215,7 @@ async function loadRuns(): Promise<void> {
     if (!scope.active() || gen !== requestGeneration || disposed) return;
     runs.value = res.items;
     totalRuns.value = res.total;
+    pruneRunSelection();
     loadState.value = "idle";
     if (currentPage.value > totalPages.value) {
       navigatePage(totalPages.value, true);
@@ -555,11 +558,160 @@ function triggerTypeLabel(type: "webhook" | "manual"): string {
 function isFailedStatus(status: RunStatus): boolean {
   return status === "failed" || status === "partial_failed";
 }
-const scope=useIdentityRequestScope(()=>{disposed=true;requestGeneration++;listAbort?.abort();runs.value=[];totalRuns.value=0;projects.value=[];triggerModalOpen.value=false;triggerParams.value={};triggerDefs.value=[];triggerForm.value={projectId:'',branch:'',commit:'',tag:''};tagOptions.value=[];loadError.value='';loadState.value='idle';triggerBanner.value=''},undefined,()=>{loadState.value='error';loadError.value=t('runs.errLoadFailedCode',{n:403})})
+
+function isDeletableRun(status: RunStatus): boolean {
+  return (
+    status === "success" ||
+    status === "failed" ||
+    status === "partial_failed" ||
+    status === "rolled_back"
+  );
+}
+
+// ─── manual cleanup (instance administrator) ────────────────────────────────
+const cleanupPermission = usePermission({
+  action: "system.manage",
+  resourceId: "instance",
+});
+const canManageCleanup = computed(() => cleanupPermission.allowed.value);
+const selectedRunIds = ref<string[]>([]);
+const selectedSet = computed(() => new Set(selectedRunIds.value));
+const cleanupConfirmOpen = ref(false);
+const cleanupMode = ref<"selected" | "filtered">("selected");
+const cleanupBusy = ref(false);
+const cleanupError = ref("");
+const cleanupMessage = ref("");
+const selectableRuns = computed(() =>
+  runs.value.filter((run) => can("run.read", run.id) && isDeletableRun(run.status)),
+);
+const allSelectableSelected = computed(
+  () =>
+    selectableRuns.value.length > 0 &&
+    selectableRuns.value.every((run) => selectedSet.value.has(run.id)),
+);
+const someSelectableSelected = computed(
+  () =>
+    !allSelectableSelected.value &&
+    selectableRuns.value.some((run) => selectedSet.value.has(run.id)),
+);
+const appliedHasFilters = computed(() =>
+  ["status", "projectId", "q", "after"].some(
+    (key) =>
+      typeof route.query[key] === "string" && route.query[key] !== "",
+  ),
+);
+const canCleanupByFilter = computed(
+  () =>
+    statusFilter.value === "all" ||
+    isDeletableRun(statusFilter.value as RunStatus),
+);
+const cleanupConfirmSummary = computed(() => {
+  if (cleanupMode.value === "selected")
+    return t("runs.cleanupSelectedSummary", {
+      n: selectedRunIds.value.length,
+    });
+  return appliedHasFilters.value
+    ? t("runs.cleanupFilteredSummary")
+    : t("runs.cleanupAllFinishedSummary");
+});
+
+function isSelectableRun(run: RunListItem): boolean {
+  return can("run.read", run.id) && isDeletableRun(run.status);
+}
+
+function pruneRunSelection(): void {
+  if (!selectedRunIds.value.length) return;
+  const allowed = new Set(
+    runs.value.filter(isSelectableRun).map((run) => run.id),
+  );
+  selectedRunIds.value = selectedRunIds.value.filter((id) => allowed.has(id));
+}
+
+function toggleRunSelection(run: RunListItem, event: Event): void {
+  if (!canManageCleanup.value || cleanupBusy.value) return;
+  const checked = (event.target as HTMLInputElement).checked;
+  const next = new Set(selectedRunIds.value);
+  if (checked && isSelectableRun(run)) next.add(run.id);
+  else next.delete(run.id);
+  selectedRunIds.value = Array.from(next);
+  cleanupMessage.value = "";
+}
+
+function toggleSelectAll(event: Event): void {
+  if (!canManageCleanup.value || cleanupBusy.value) return;
+  const checked = (event.target as HTMLInputElement).checked;
+  selectedRunIds.value = checked
+    ? selectableRuns.value.map((run) => run.id)
+    : [];
+  cleanupMessage.value = "";
+}
+
+function openCleanupConfirm(mode: "selected" | "filtered"): void {
+  if (!canManageCleanup.value || cleanupBusy.value) return;
+  if (mode === "selected" && !selectedRunIds.value.length) return;
+  cleanupMode.value = mode;
+  cleanupError.value = "";
+  cleanupConfirmOpen.value = true;
+}
+
+function closeCleanupConfirm(): void {
+  if (!cleanupBusy.value) cleanupConfirmOpen.value = false;
+}
+
+function cleanupFilterPayload(): CleanupRunsInput {
+  const payload: CleanupRunsInput = {};
+  if (appliedQuery.projectId) payload.projectId = appliedQuery.projectId;
+  if (appliedQuery.status && appliedQuery.status !== "all")
+    payload.status = appliedQuery.status as RunStatus;
+  if (appliedQuery.q) payload.q = appliedQuery.q;
+  if (appliedQuery.after) payload.after = appliedQuery.after;
+  return payload;
+}
+
+async function confirmCleanup(): Promise<void> {
+  if (cleanupBusy.value) return;
+  if (cleanupMode.value === "selected" && !selectedRunIds.value.length) return;
+  const payload: CleanupRunsInput =
+    cleanupMode.value === "selected"
+      ? { runIds: [...selectedRunIds.value] }
+      : cleanupFilterPayload();
+  cleanupBusy.value = true;
+  cleanupError.value = "";
+  try {
+    const result = await scope.run(() =>
+      cleanupRuns(payload, scope.requestOptions),
+    );
+    cleanupConfirmOpen.value = false;
+    selectedRunIds.value = [];
+    await loadRuns();
+    cleanupMessage.value =
+      result.skipped > 0
+        ? t("runs.cleanupDoneSkipped", {
+            deleted: result.deleted,
+            skipped: result.skipped,
+          })
+        : t("runs.cleanupDone", { n: result.deleted });
+  } catch (err) {
+    cleanupError.value =
+      err instanceof HttpError
+        ? err.status === 403
+          ? t("runs.cleanupForbidden")
+          : (err.apiError?.message ?? t("runs.cleanupFailed"))
+        : t("runs.cleanupFailed");
+  } finally {
+    cleanupBusy.value = false;
+  }
+}
+
+const scope=useIdentityRequestScope(()=>{disposed=true;requestGeneration++;listAbort?.abort();runs.value=[];totalRuns.value=0;projects.value=[];triggerModalOpen.value=false;cleanupConfirmOpen.value=false;cleanupBusy.value=false;cleanupError.value='';cleanupMessage.value='';selectedRunIds.value=[];triggerParams.value={};triggerDefs.value=[];triggerForm.value={projectId:'',branch:'',commit:'',tag:''};tagOptions.value=[];loadError.value='';loadState.value='idle';triggerBanner.value=''},undefined,()=>{loadState.value='error';loadError.value=t('runs.errLoadFailedCode',{n:403})})
 watch(
   () => route.fullPath,
   () => {
     readQuery();
+    cleanupConfirmOpen.value = false;
+    cleanupError.value = "";
+    cleanupMessage.value = "";
+    selectedRunIds.value = [];
     void loadRuns();
   },
   { immediate: true },
@@ -757,13 +909,63 @@ watch(
         {{ t("runs.resultCount", { n: totalRuns }) }}
       </p>
 
-      <div class="table-wrap">
+      <div v-if="canManageCleanup" class="run-bulk-bar">
+        <span class="run-bulk-count">{{
+          t("runs.selectedCount", { n: selectedRunIds.length })
+        }}</span>
+        <button
+          type="button"
+          class="btn-secondary run-cleanup-btn"
+          :disabled="!selectedRunIds.length || cleanupBusy"
+          @click="openCleanupConfirm('selected')"
+        >
+          {{ t("runs.cleanupSelected") }}
+        </button>
+        <button
+          type="button"
+          class="btn-secondary run-cleanup-btn"
+          :disabled="cleanupBusy || !canCleanupByFilter"
+          :title="
+            canCleanupByFilter ? undefined : t('runs.cannotCleanupRunning')
+          "
+          @click="openCleanupConfirm('filtered')"
+        >
+          {{
+            t(
+              appliedHasFilters
+                ? "runs.cleanupFiltered"
+                : "runs.cleanupAllFinished",
+            )
+          }}
+        </button>
+        <span
+          v-if="cleanupMessage"
+          class="run-cleanup-message"
+          role="status"
+          >{{ cleanupMessage }}</span
+        >
+      </div>
+
+      <div
+        class="table-wrap"
+        :class="{ 'table-wrap--selectable': canManageCleanup }"
+      >
         <!-- Table header -->
         <div
           class="table-head"
           role="row"
           :aria-label="t('runs.tableHeaderAria')"
         >
+          <label v-if="canManageCleanup" class="row-select-all">
+            <input
+              type="checkbox"
+              :checked="allSelectableSelected"
+              :indeterminate.prop="someSelectableSelected"
+              :disabled="!selectableRuns.length || cleanupBusy"
+              :aria-label="t('runs.selectAllAria')"
+              @change="toggleSelectAll"
+            />
+          </label>
           <span class="th">{{ t("runs.colStatus") }}</span>
           <span class="th">{{ t("runs.colProject") }}</span>
           <span class="th">{{ t("runs.colBranchCommit") }}</span>
@@ -784,19 +986,38 @@ watch(
           </div>
 
           <!-- Run rows -->
-          <a
+          <div
             v-for="run in group.items"
-            :href="runHref(run.id)"
             :key="run.id"
-            class="run-row"
-            :data-run-id="run.id"
-            :class="{
-              'run-row--failed': isFailedStatus(run.status),
-              'run-row--running': run.status === 'running',
-            }"
-            :aria-label="`${run.projectName} · ${t('runs.rowAria', { id: shortId(run.id), status: t(`runStatus.${run.status}`) })}`"
-            @click="openRun($event, run.id)"
+            class="run-row-wrap"
           >
+            <input
+              v-if="canManageCleanup"
+              type="checkbox"
+              class="run-select"
+              :checked="selectedSet.has(run.id)"
+              :disabled="cleanupBusy || !isSelectableRun(run)"
+              :title="
+                isDeletableRun(run.status)
+                  ? undefined
+                  : t('runs.cannotCleanupRunning')
+              "
+              :aria-label="
+                t('runs.selectRunAria', { id: shortId(run.id) })
+              "
+              @change="toggleRunSelection(run, $event)"
+            />
+            <a
+              :href="runHref(run.id)"
+              class="run-row"
+              :data-run-id="run.id"
+              :class="{
+                'run-row--failed': isFailedStatus(run.status),
+                'run-row--running': run.status === 'running',
+              }"
+              :aria-label="`${run.projectName} · ${t('runs.rowAria', { id: shortId(run.id), status: t(`runStatus.${run.status}`) })}`"
+              @click="openRun($event, run.id)"
+            >
             <!-- Status pill -->
             <div class="col-status">
               <span
@@ -877,7 +1098,8 @@ watch(
               class="run-row-progress"
               aria-hidden="true"
             />
-          </a>
+            </a>
+          </div>
         </template>
       </div>
 
@@ -1172,6 +1394,90 @@ watch(
       </div>
     </div>
   </Teleport>
+
+  <!-- ─── Cleanup confirmation modal ───────────────────────────────────── -->
+  <Teleport to="body">
+    <div
+      v-if="cleanupConfirmOpen"
+      class="modal-scrim"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="t('runs.cleanupConfirmTitle')"
+      @keydown.esc="closeCleanupConfirm"
+      @click.self="closeCleanupConfirm"
+    >
+      <div class="modal modal--sm">
+        <div class="modal-head">
+          <div class="modal-icon" aria-hidden="true">
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+            >
+              <path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13" />
+            </svg>
+          </div>
+          <div>
+            <h3 class="modal-title">{{ t("runs.cleanupConfirmTitle") }}</h3>
+            <p class="modal-sub">{{ cleanupConfirmSummary }}</p>
+          </div>
+          <button
+            class="modal-close"
+            type="button"
+            :aria-label="t('runs.closeDialog')"
+            :disabled="cleanupBusy"
+            @click="closeCleanupConfirm"
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <div class="modal-form cleanup-confirm-body">
+          <p class="cleanup-confirm-hint">{{ t("runs.cleanupConfirmHint") }}</p>
+          <p v-if="cleanupError" class="field-error" role="alert">
+            {{ cleanupError }}
+          </p>
+          <div class="modal-footer">
+            <button
+              type="button"
+              class="btn-secondary"
+              :disabled="cleanupBusy"
+              @click="closeCleanupConfirm"
+            >
+              {{ t("runs.cancel") }}
+            </button>
+            <button
+              type="button"
+              class="btn-run run-cleanup-confirm"
+              :disabled="
+                cleanupBusy ||
+                (cleanupMode === 'selected' && !selectedRunIds.length)
+              "
+              :aria-busy="cleanupBusy"
+              @click="confirmCleanup"
+            >
+              {{
+                cleanupBusy
+                  ? t("runs.cleaning")
+                  : t("runs.cleanupConfirmButton")
+              }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -1269,6 +1575,7 @@ watch(
 }
 
 .table-head {
+  position: relative;
   display: grid;
   grid-template-columns: 110px 1fr 160px 120px 80px 90px 100px;
   padding: 0 18px;
@@ -1328,7 +1635,11 @@ watch(
   outline: none;
 }
 
-.run-row:last-child {
+.run-row-wrap {
+  position: relative;
+}
+
+.run-row-wrap:last-child .run-row {
   border-bottom: none;
 }
 
@@ -2162,6 +2473,76 @@ watch(
   }
   .run-pagination button {
     min-height: 44px;
+  }
+}
+
+/* ─── manual cleanup selection ───────────────────────────────────────────── */
+.run-bulk-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.run-bulk-count,
+.run-cleanup-message {
+  font-size: 0.78rem;
+  color: var(--color-dim);
+}
+.run-cleanup-btn:not(:disabled) {
+  color: var(--color-red);
+  border-color: var(--color-red-line);
+}
+.run-cleanup-btn:hover:not(:disabled) {
+  background: var(--color-red-soft);
+  border-color: var(--color-red);
+}
+.run-cleanup-confirm:not(:disabled) {
+  background: var(--color-red);
+}
+.row-select-all,
+.run-select {
+  position: absolute;
+  left: 20px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+}
+.row-select-all input,
+.run-select {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+.run-select:disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+}
+.table-wrap--selectable .table-head,
+.table-wrap--selectable .run-row {
+  padding-left: 54px;
+}
+.cleanup-confirm-body {
+  padding: 16px 20px 20px;
+}
+.cleanup-confirm-hint {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--color-dim);
+  line-height: 1.6;
+}
+@media (max-width: 760px) {
+  .table-wrap--selectable .table-head,
+  .table-wrap--selectable .run-row {
+    padding-left: 42px;
+  }
+  .row-select-all,
+  .run-select {
+    left: 14px;
   }
 }
 </style>

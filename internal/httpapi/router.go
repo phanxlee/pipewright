@@ -637,6 +637,8 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		// SSE events 为 GET,豁免 CSRF;cancel 为写方法,过 CSRF。均过 requireAuth。
 		rs := o.runs
 		ar.Get("/runs", makeListRunsHandler(rs))
+		// 手动清理运行历史(认证 + CSRF + 实例管理员;按选中 id 或当前筛选条件)。
+		ar.Post("/runs/cleanup", makeCleanupRunsHandler(rs, o.retention, aud))
 		ar.Get("/runs/{id}", makeGetRunHandler(rs))
 		ar.Get("/runs/{id}/retry-plan", makeRunRetryPlanHandler(rs, o.runRetry))
 		ar.Post("/runs/{id}/retry-plan", makeRunRetryPlanHandler(rs, o.runRetry))

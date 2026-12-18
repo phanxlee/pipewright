@@ -105,8 +105,31 @@ func (s *Service) SetConfig(ctx context.Context, c Config) error {
 	})
 }
 
-// terminalStatuses 是可被清理的终态(success/failed;取消已并入 failed)。
-var terminalStatuses = []string{"success", "failed"}
+// terminalStatuses 是可被清理的终态(与 run.IsTerminal 一致;取消已并入 failed)。
+var terminalStatuses = []string{"success", "failed", "partial_failed", "rolled_back"}
+
+const terminalStatusCondition = "status IN ('success','failed','partial_failed','rolled_back')"
+
+func isDeletableRunStatus(status string) bool {
+	for _, s := range terminalStatuses {
+		if status == s {
+			return true
+		}
+	}
+	return false
+}
+
+// DeleteRuns 手动清理指定的运行 id(实例管理员限定)。只删除终态且无保护占用的
+// 运行,非终态/受保护/不存在的 id 会被跳过;返回实际删除条数。
+func (s *Service) DeleteRuns(ctx context.Context, ids []string) (int, error) {
+	if err := tenancy.RequireInstanceAdministrator(ctx, s.db); err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	return s.deleteRuns(ctx, ids)
+}
 
 // Prune 按当前策略裁剪终态运行,返回删除条数。未启用或无任何条件时返回 0,不删。
 func (s *Service) Prune(ctx context.Context, now time.Time) (int, error) {
@@ -133,7 +156,7 @@ func (s *Service) Prune(ctx context.Context, now time.Time) (int, error) {
 func (s *Service) prunableIDs(ctx context.Context, cfg Config, now time.Time) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, project_id, created_at FROM pipeline_runs
-		 WHERE status IN ('success','failed')
+		 WHERE `+terminalStatusCondition+`
 		 ORDER BY project_id, created_at DESC, id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("retention: list terminal runs: %w", err)
@@ -207,7 +230,7 @@ func (s *Service) deleteChunk(ctx context.Context, ids []string) (int, error) {
 			if err != nil {
 				return err
 			}
-			if status != "success" && status != "failed" {
+			if !isDeletableRunStatus(status) {
 				continue
 			}
 			if _, err := configstate.LockProject(txctx, q, s.db, project); err != nil {
@@ -256,7 +279,7 @@ func (s *Service) deleteChunk(ctx context.Context, ids []string) (int, error) {
 					return err
 				}
 			}
-			result, err := q.ExecContext(txctx, "DELETE FROM pipeline_runs WHERE id=? AND status IN ('success','failed')", id)
+			result, err := q.ExecContext(txctx, "DELETE FROM pipeline_runs WHERE id=? AND "+terminalStatusCondition, id)
 			if err != nil {
 				return err
 			}

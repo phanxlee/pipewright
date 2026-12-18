@@ -724,34 +724,47 @@ func (s *service) List(ctx context.Context, f ListFilter) (*ListResult, error) {
 	})
 	return out, err
 }
-func (s *service) listAuthorized(ctx context.Context, f ListFilter) (*ListResult, error) {
+
+// ListIDs 按与 List 相同的筛选条件返回全部匹配的运行 id(不分页)。
+// 供管理员按当前页面筛选条件清理历史运行使用。
+func (s *service) ListIDs(ctx context.Context, f ListFilter) ([]string, error) {
+	var ids []string
+	err := configstate.WithReadTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
+		clause, args, err := s.listFilterClause(txctx, f)
+		if err != nil {
+			return err
+		}
+		rows, err := q.QueryContext(txctx, `SELECT pr.id FROM pipeline_runs pr`+clause+` ORDER BY pr.created_at DESC, pr.id DESC`, args...)
+		if err != nil {
+			return fmt.Errorf("run: list run ids: %w", err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return fmt.Errorf("run: scan run id: %w", err)
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("run: iterate run ids: %w", err)
+		}
+		return nil
+	})
+	return ids, err
+}
+
+func (s *service) listFilterClause(ctx context.Context, f ListFilter) (string, []any, error) {
 	predicate, authErr := tenancy.QueryPredicate(ctx, s.db, "run.read", "pr.id")
 	if authErr != nil {
-		return nil, authErr
+		return "", nil, authErr
 	}
-
 	if utf8.RuneCountInString(f.Query) > 200 || !utf8.ValidString(f.Query) {
-		return nil, ErrInvalidFilter
+		return "", nil, ErrInvalidFilter
 	}
 	if f.Status != "" && !isValidStatus(f.Status) {
-		return nil, ErrInvalidStatus
+		return "", nil, ErrInvalidStatus
 	}
-	page := f.Page
-	if page < 1 {
-		page = 1
-	}
-	if page > maxListPage {
-		// 钳制上界:防 (page-1)*size 整数溢出为负 OFFSET(防御直接调用方;HTTP 层已先做 400)。
-		page = maxListPage
-	}
-	size := f.PageSize
-	if size < 1 {
-		size = defaultPageSize
-	}
-	if size > maxPageSize {
-		size = maxPageSize
-	}
-
 	where := []string{predicate.SQL}
 	args := append([]any{}, predicate.Args...)
 	if f.ProjectID != "" {
@@ -813,6 +826,30 @@ func (s *service) listAuthorized(ctx context.Context, f ListFilter) (*ListResult
 	clause := ""
 	if len(where) > 0 {
 		clause = " WHERE " + strings.Join(where, " AND ")
+	}
+	return clause, args, nil
+
+}
+
+func (s *service) listAuthorized(ctx context.Context, f ListFilter) (*ListResult, error) {
+	page := f.Page
+	if page < 1 {
+		page = 1
+	}
+	if page > maxListPage {
+		// 钳制上界:防 (page-1)*size 整数溢出为负 OFFSET(防御直接调用方;HTTP 层已先做 400)。
+		page = maxListPage
+	}
+	size := f.PageSize
+	if size < 1 {
+		size = defaultPageSize
+	}
+	if size > maxPageSize {
+		size = maxPageSize
+	}
+	clause, args, err := s.listFilterClause(ctx, f)
+	if err != nil {
+		return nil, err
 	}
 
 	var total int

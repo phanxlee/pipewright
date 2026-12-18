@@ -235,6 +235,26 @@ export function listRuns(
   );
 }
 
+export interface CleanupRunsInput {
+  runIds?: string[];
+  projectId?: string;
+  status?: RunStatus;
+  q?: string;
+  after?: string;
+}
+
+export interface CleanupRunsResponse {
+  deleted: number;
+  skipped: number;
+}
+
+export function cleanupRuns(
+  input: CleanupRunsInput,
+  options?: HttpOptions,
+): Promise<CleanupRunsResponse> {
+  return http.post<CleanupRunsResponse>("/api/runs/cleanup", input, options);
+}
+
 export function getRun(id: string, options?: HttpOptions): Promise<RunDetail> {
   return http.get<RunDetail>(`/api/runs/${id}`, options);
 }
