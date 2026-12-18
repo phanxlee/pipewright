@@ -112,6 +112,9 @@ func TestCRUD(t *testing.T) {
 	if srv.Port != DefaultPort {
 		t.Fatalf("port = %d, want default %d", srv.Port, DefaultPort)
 	}
+	if srv.Type != ServerTypeVM {
+		t.Fatalf("type = %q, want default %q", srv.Type, ServerTypeVM)
+	}
 	if srv.CredentialName != "ssh key" {
 		t.Fatalf("credentialName = %q, want join 出 ssh key", srv.CredentialName)
 	}
@@ -158,6 +161,7 @@ func TestCreateValidation(t *testing.T) {
 		{"no user", CreateInput{Name: "n", Host: "h", CredentialID: "c"}, ErrEmptyUser},
 		{"no cred", CreateInput{Name: "n", Host: "h", User: "u"}, ErrEmptyCredentialID},
 		{"bad port", CreateInput{Name: "n", Host: "h", User: "u", CredentialID: "c", Port: 70000}, ErrInvalidPort},
+		{"bad type", CreateInput{Name: "n", Host: "h", User: "u", CredentialID: "c", Type: "bogus"}, ErrInvalidType},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -165,6 +169,67 @@ func TestCreateValidation(t *testing.T) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+// TestServerType 验证服务器类型持久化、默认值与非法值拒绝。
+func TestServerType(t *testing.T) {
+	db := testDB(t)
+	v := vault.New(db, testMasterKey())
+	credID := newSSHCred(t, v, "secret-pw")
+	svc := New(db, v, &capturingDialer{})
+	ctx := context.Background()
+
+	for _, want := range []string{ServerTypeVM, ServerTypeContainer, ServerTypeStack} {
+		srv, err := svc.Create(ctx, CreateInput{Name: "host-" + want, Host: "10.0.0.9", User: "deploy", CredentialID: credID, Type: want})
+		if err != nil {
+			t.Fatalf("Create(%s): %v", want, err)
+		}
+		if srv.Type != want {
+			t.Fatalf("created type = %q, want %q", srv.Type, want)
+		}
+		got, err := svc.Get(ctx, srv.ID)
+		if err != nil {
+			t.Fatalf("Get(%s): %v", want, err)
+		}
+		if got.Type != want {
+			t.Fatalf("Get(%s): type=%q, want %q", want, got.Type, want)
+		}
+		list, err := svc.List(ctx)
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		seen := false
+		for _, item := range list {
+			if item.ID == srv.ID && item.Type == want {
+				seen = true
+			}
+		}
+		if !seen {
+			t.Fatalf("List missing server %s with type %q", srv.ID, want)
+		}
+	}
+
+	srv, err := svc.Create(ctx, CreateInput{Name: "typed", Host: "10.0.0.9", User: "deploy", CredentialID: credID, Type: ServerTypeStack})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	bad := "bogus"
+	if _, err := svc.Update(ctx, srv.ID, UpdateInput{Type: &bad}); err != ErrInvalidType {
+		t.Fatalf("Update(bad type) = %v, want ErrInvalidType", err)
+	}
+	if got, err := svc.Get(ctx, srv.ID); err != nil {
+		t.Fatalf("Get after rejected update: %v", err)
+	} else if got.Type != ServerTypeStack {
+		t.Fatalf("type changed after rejected update: %q", got.Type)
+	}
+	container := ServerTypeContainer
+	upd, err := svc.Update(ctx, srv.ID, UpdateInput{Type: &container})
+	if err != nil {
+		t.Fatalf("Update(type): %v", err)
+	}
+	if upd.Type != ServerTypeContainer {
+		t.Fatalf("updated type = %q, want %q", upd.Type, ServerTypeContainer)
 	}
 }
 

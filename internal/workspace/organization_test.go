@@ -367,9 +367,10 @@ func TestWorkspaceRecentRunAndProductionDeploymentRemainIndependent(t *testing.T
 		if x.LatestRun == nil || x.LatestRun.RunID != "pending" || x.LatestRun.Status != "waiting_approval" {
 			t.Fatal("recent run", x.LatestRun)
 		}
-		if x.ProductionDeployment == nil || x.ProductionDeployment.RunID != "deployed" || x.ProductionDeployment.Environment != "production" || x.ProductionDeployment.Commit != deployedCommit {
-			t.Fatal("production deployment", x.ProductionDeployment)
-		}
+	}
+	production, err := s.ProductionDeployment(ctx, app.Project.ID)
+	if err != nil || production == nil || production.RunID != "deployed" || production.Environment != "production" || production.Commit != deployedCommit {
+		t.Fatal("production deployment", production, err)
 	}
 	apps, err := s.ListApplications(ctx, ApplicationFilter{ProductID: p.ID, Status: "成功"})
 	if err != nil || apps.Total != 0 {

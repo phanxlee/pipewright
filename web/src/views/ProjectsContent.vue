@@ -233,11 +233,6 @@ function visibleStatus(project: Project): RunStatus | null {
   const runId = workspaceItems.value[project.id]?.latestRun?.runId
   return !props.workspace || (runId && can('run.read', runId)) ? project.lastRunStatus : null
 }
-function visibleDeployment(id: string): WorkspaceApplication['productionDeployment'] {
-  const deployment = workspaceItems.value[id]?.productionDeployment
-  return deployment && can('run.read', deployment.runId) ? deployment : undefined
-}
-
 onMounted(async () => {
   await Promise.all([loadProjects(), loadCredentials()])
 })
@@ -894,7 +889,6 @@ watchEffect(onCleanup => {
   const retained: Array<() => void> = []
   for (const item of Object.values(workspaceItems.value)) {
     if (item.latestRun) retained.push(permissions.retain(team, query('run.read', item.latestRun.runId)))
-    if (item.productionDeployment) retained.push(permissions.retain(team, query('run.read', item.productionDeployment.runId)))
     if (item.productId) retained.push(permissions.retain(team, query('product.read', item.productId)))
     if (item.businessProjectId) retained.push(permissions.retain(team, query('business_project.read', item.businessProjectId)))
   }
@@ -1119,18 +1113,6 @@ defineExpose({ openCreateModal, openTriggerModal, loadProjects })
             >{{ runStatusLabel(visibleStatus(project)!) }}</span>
           </div>
 
-          <!-- Target servers: empty placeholder or list -->
-          <div class="card-meta-row">
-            <span class="meta-label">{{ t('projects.targetServers') }}</span>
-            <span
-              v-if="!project.targetServers || project.targetServers.length === 0"
-              class="meta-empty"
-            >{{ t('projects.notBound') }}</span>
-            <span v-else class="meta-value">
-              {{ project.targetServers.join(', ') }}
-            </span>
-          </div>
-
           <!-- Credential reference: display name + masked, never plaintext -->
           <div class="card-meta-row">
             <span class="meta-label">{{ t('projects.credential') }}</span>
@@ -1145,13 +1127,6 @@ defineExpose({ openCreateModal, openTriggerModal, loadProjects })
               <button v-if="ownerName(project.id) && workspaceItems[project.id].productId" type="button" class="workspace-card-link" :title="ownerName(project.id)" @click="emit('open-product', workspaceItems[project.id].productId!)">{{ ownerName(project.id) }}</button>
               <span v-else-if="ownerName(project.id)" class="workspace-card-link">{{ ownerName(project.id) }}</span>
               <span v-else class="meta-empty">{{ t('workspace.unassigned') }}</span>
-            </div>
-            <div class="card-meta-row">
-              <span class="meta-label">{{ t('workspace.deployment') }}</span>
-              <span v-if="visibleDeployment(project.id)" class="meta-value mono" :title="visibleDeployment(project.id)?.commit">
-                {{ visibleDeployment(project.id)?.commit.slice(0, 12) || visibleDeployment(project.id)?.environment }}
-              </span>
-              <span v-else class="meta-empty">{{ t('workspace.undeployed') }}</span>
             </div>
           </template>
 

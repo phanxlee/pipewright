@@ -18,7 +18,7 @@ function environment(): Environment {
 }
 
 function server(id: string, name = 'Production', host = '192.0.2.10'): Server {
-  return { id, name, host, port: 22, user: 'deploy', credentialId: 'ssh-1', credentialName: 'SSH', createdAt: '', updatedAt: '' }
+  return { id, name, type: 'vm', host, port: 22, user: 'deploy', credentialId: 'ssh-1', credentialName: 'SSH', createdAt: '', updatedAt: '' }
 }
 
 function credential(id: string, type: Credential['type']): Credential {

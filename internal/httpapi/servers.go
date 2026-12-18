@@ -16,6 +16,7 @@ type serverDTO struct {
 	MetricsAuthorizationState string `json:"metricsAuthorizationState,omitempty"`
 	ID                        string `json:"id"`
 	Name                      string `json:"name"`
+	Type                      string `json:"type"`
 	Host                      string `json:"host"`
 	Port                      int    `json:"port"`
 	User                      string `json:"user"`
@@ -30,6 +31,7 @@ func toServerDTO(s *target.Server) serverDTO {
 	return serverDTO{
 		ID:             s.ID,
 		Name:           s.Name,
+		Type:           s.Type,
 		Host:           s.Host,
 		Port:           s.Port,
 		User:           s.User,
@@ -89,6 +91,8 @@ func writeServerError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_server", "请选择 SSH 凭据")
 	case errors.Is(err, target.ErrInvalidPort):
 		writeError(w, http.StatusBadRequest, "invalid_server", "端口必须在 1..65535 之间")
+	case errors.Is(err, target.ErrInvalidType):
+		writeError(w, http.StatusBadRequest, "invalid_server", "服务器类型必须是 vm、container 或 stack 之一")
 	default:
 		// 内部错误:不泄漏细节。
 		writeError(w, http.StatusInternalServerError, "internal", "服务器内部错误")
@@ -151,6 +155,7 @@ func makeCreateServerHandler(svc target.Service) http.HandlerFunc {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 		var req struct {
 			Name         string `json:"name"`
+			Type         string `json:"type"`
 			Host         string `json:"host"`
 			Port         int    `json:"port"`
 			User         string `json:"user"`
@@ -166,6 +171,7 @@ func makeCreateServerHandler(svc target.Service) http.HandlerFunc {
 			Port:         req.Port,
 			User:         req.User,
 			CredentialID: req.CredentialID,
+			Type:         req.Type,
 		})
 		if err != nil {
 			writeServerError(w, err)
@@ -191,6 +197,7 @@ func makeUpdateServerHandler(svc target.Service) http.HandlerFunc {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 		var req struct {
 			Name         *string `json:"name"`
+			Type         *string `json:"type"`
 			Host         *string `json:"host"`
 			Port         *int    `json:"port"`
 			User         *string `json:"user"`
@@ -206,6 +213,7 @@ func makeUpdateServerHandler(svc target.Service) http.HandlerFunc {
 			Port:         req.Port,
 			User:         req.User,
 			CredentialID: req.CredentialID,
+			Type:         req.Type,
 		})
 		if err != nil {
 			writeServerError(w, err)

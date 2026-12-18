@@ -23,6 +23,7 @@ func mountWorkspace(r chi.Router, svc *workspace.Service, aud audit.Recorder) {
 	r.Patch("/workspace/products/{productID}", makeRenameProductHandler(svc, aud))
 	r.Delete("/workspace/products/{productID}", makeDeleteProductHandler(svc, aud))
 	r.Get("/workspace/applications", makeListWorkspaceApplicationsHandler(svc))
+	r.Get("/workspace/applications/{applicationID}/production-deployment", makeGetWorkspaceProductionDeploymentHandler(svc))
 	r.Post("/workspace/products/{productID}/applications", makeCreateWorkspaceApplicationHandler(svc, aud))
 	r.Put("/workspace/applications/{applicationID}/assignment", makeAssignWorkspaceApplicationHandler(svc, aud))
 }

@@ -21,11 +21,10 @@ type workspaceNameRequest struct {
 
 type workspaceApplicationDTO struct {
 	projectDTO
-	ProductID            string                          `json:"productId,omitempty"`
-	BusinessProjectID    string                          `json:"businessProjectId,omitempty"`
-	AssignmentRevision   int64                           `json:"assignmentRevision"`
-	LatestRun            *workspace.LatestRun            `json:"latestRun,omitempty"`
-	ProductionDeployment *workspace.ProductionDeployment `json:"productionDeployment,omitempty"`
+	ProductID          string               `json:"productId,omitempty"`
+	BusinessProjectID  string               `json:"businessProjectId,omitempty"`
+	AssignmentRevision int64                `json:"assignmentRevision"`
+	LatestRun          *workspace.LatestRun `json:"latestRun,omitempty"`
 }
 
 func toWorkspaceApplicationDTO(item workspace.Application) workspaceApplicationDTO {
@@ -37,7 +36,7 @@ func toWorkspaceApplicationDTO(item workspace.Application) workspaceApplicationD
 	}
 	return workspaceApplicationDTO{
 		projectDTO: dto, ProductID: item.ProductID, BusinessProjectID: item.BusinessProjectID,
-		AssignmentRevision: item.Revision, LatestRun: item.LatestRun, ProductionDeployment: item.ProductionDeployment,
+		AssignmentRevision: item.Revision, LatestRun: item.LatestRun,
 	}
 }
 
@@ -249,6 +248,24 @@ func makeListWorkspaceApplicationsHandler(svc *workspace.Service) http.HandlerFu
 			Page     int                       `json:"page"`
 			PageSize int                       `json:"pageSize"`
 		}{items, result.Total, result.Page, result.PageSize})
+	}
+}
+
+func makeGetWorkspaceProductionDeploymentHandler(svc *workspace.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !workspaceReady(w, svc) {
+			return
+		}
+		result, err := svc.ProductionDeployment(r.Context(), chi.URLParam(r, "applicationID"))
+		if err != nil {
+			writeWorkspaceError(w, err)
+			return
+		}
+		if result == nil {
+			writeJSON(w, http.StatusOK, nil)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
 	}
 }
 

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServer, deleteServer, listServers, testServer, updateServer } from './servers'
 
-const server = { name: 'Synthetic host', host: '127.0.0.1', port: 22, user: 'user', credentialId: 'fixture-credential' }
+const server = { name: 'Synthetic host', type: 'vm' as const, host: '127.0.0.1', port: 22, user: 'user', credentialId: 'fixture-credential' }
 
 afterEach(() => vi.unstubAllGlobals())
 

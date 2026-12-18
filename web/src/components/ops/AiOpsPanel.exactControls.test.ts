@@ -55,7 +55,7 @@ describe('assistant panel and per-call exact DOM controls', () => {
         runId: call.runId, callId: call.callId, createdAt: call.collectedAt }] },
     })
     vi.mocked(listServers).mockResolvedValue([{
-      id: 'server-a', name: 'Fixture target', host: 'fixture.invalid', port: 22, user: 'fixture',
+      id: 'server-a', name: 'Fixture target', type: 'vm', host: 'fixture.invalid', port: 22, user: 'fixture',
       credentialId: 'credential-a', credentialName: 'Fixture credential', createdAt: '', updatedAt: '',
     }])
   }

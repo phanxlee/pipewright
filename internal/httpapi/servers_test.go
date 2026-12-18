@@ -82,7 +82,7 @@ func TestServerCRUDAndNoLeak(t *testing.T) {
 	credID := newSSHCredAPI(t, client, srv.URL, csrf, "LEAKMARKER_priv_key")
 
 	// Create
-	body := `{"name":"web-prod-1","host":"10.0.0.5","port":22,"user":"deploy","credentialId":"` + credID + `"}`
+	body := `{"name":"web-prod-1","type":"container","host":"10.0.0.5","port":22,"user":"deploy","credentialId":"` + credID + `"}`
 	resp := doJSON(t, client, http.MethodPost, srv.URL+"/api/servers", csrf, body)
 	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -100,6 +100,9 @@ func TestServerCRUDAndNoLeak(t *testing.T) {
 	}
 	if s["credentialName"] != "ssh" {
 		t.Fatalf("credentialName = %v, want join 出 ssh", s["credentialName"])
+	}
+	if s["type"] != "container" {
+		t.Fatalf("type = %v, want container", s["type"])
 	}
 	// 响应绝无私钥字段。
 	for _, banned := range []string{"privateKey", "password", "secret", "ciphertext"} {
@@ -122,7 +125,7 @@ func TestServerCRUDAndNoLeak(t *testing.T) {
 
 	// Update (PUT)
 	uresp := doJSON(t, client, http.MethodPut, srv.URL+"/api/servers/"+id, csrf,
-		`{"name":"renamed","port":2222}`)
+		`{"name":"renamed","port":2222,"type":"stack"}`)
 	uraw, _ := io.ReadAll(uresp.Body)
 	uresp.Body.Close()
 	if uresp.StatusCode != http.StatusOK {
@@ -130,7 +133,7 @@ func TestServerCRUDAndNoLeak(t *testing.T) {
 	}
 	var u map[string]any
 	_ = json.Unmarshal(uraw, &u)
-	if u["name"] != "renamed" || u["port"].(float64) != 2222 {
+	if u["name"] != "renamed" || u["port"].(float64) != 2222 || u["type"] != "stack" {
 		t.Fatalf("update mismatch: %s", uraw)
 	}
 
@@ -167,6 +170,57 @@ func TestServerCRUDAndNoLeak(t *testing.T) {
 	gresp.Body.Close()
 	if gresp.StatusCode != http.StatusNotFound {
 		t.Fatalf("get after delete = %d, want 404", gresp.StatusCode)
+	}
+}
+
+// TestServerTypeValidationAndDefault 验证类型默认 vm、非法值 400 且不改数据。
+func TestServerTypeValidationAndDefault(t *testing.T) {
+	srv, client, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, client, srv.URL, csrf, "LEAKMARKER_priv_key")
+
+	post := func(body string) (int, map[string]any) {
+		t.Helper()
+		resp := doJSON(t, client, http.MethodPost, srv.URL+"/api/servers", csrf, body)
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var out map[string]any
+		_ = json.Unmarshal(raw, &out)
+		return resp.StatusCode, out
+	}
+	base := `"host":"10.0.0.5","port":22,"user":"deploy","credentialId":"` + credID + `"`
+	errCode := func(m map[string]any) any {
+		if detail, ok := m["error"].(map[string]any); ok {
+			return detail["code"]
+		}
+		return nil
+	}
+
+	status, created := post(`{"name":"legacy",` + base + `}`)
+	if status != http.StatusCreated || created["type"] != "vm" {
+		t.Fatalf("default type: status=%d body=%v", status, created)
+	}
+	id := created["id"].(string)
+	status, bad := post(`{"name":"bad","type":"bogus",` + base + `}`)
+	if status != http.StatusBadRequest || errCode(bad) != "invalid_server" {
+		t.Fatalf("invalid create type: status=%d body=%v", status, bad)
+	}
+
+	put := func(body string) (int, map[string]any) {
+		t.Helper()
+		resp := doJSON(t, client, http.MethodPut, srv.URL+"/api/servers/"+id, csrf, body)
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var out map[string]any
+		_ = json.Unmarshal(raw, &out)
+		return resp.StatusCode, out
+	}
+	status, bad = put(`{"type":"bogus"}`)
+	if status != http.StatusBadRequest || errCode(bad) != "invalid_server" {
+		t.Fatalf("invalid update type: status=%d body=%v", status, bad)
+	}
+	status, updated := put(`{"type":"stack"}`)
+	if status != http.StatusOK || updated["type"] != "stack" {
+		t.Fatalf("valid update type: status=%d body=%v", status, updated)
 	}
 }
 

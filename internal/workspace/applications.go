@@ -30,8 +30,7 @@ type ApplicationFilter struct {
 type Application struct {
 	Project project.Project
 	Assignment
-	LatestRun            *LatestRun
-	ProductionDeployment *ProductionDeployment
+	LatestRun *LatestRun
 }
 
 type Assignment struct {
@@ -175,16 +174,8 @@ func (s *Service) ListApplications(ctx context.Context, in ApplicationFilter) (A
 		}
 		return nil
 	})
-	if err != nil || in.IdentityOnly {
+	if err != nil {
 		return out, err
-	}
-	// The Kubernetes history reader may open its own read transaction. Use the
-	// same request authority but no enclosing transaction for environment views.
-	for i := range out.Items {
-		out.Items[i].ProductionDeployment, err = s.productionDeployment(ctx, out.Items[i].Project.ID)
-		if err != nil {
-			return ApplicationList{}, err
-		}
 	}
 	return out, nil
 }
@@ -244,6 +235,14 @@ func (s *Service) latestRun(ctx context.Context, q configstate.DBTX, id string, 
 		return nil, nil
 	}
 	return &x, err
+}
+
+// ProductionDeployment 是应用详情按需查询生产部署的接口(不再由列表接口逐应用预取)。
+func (s *Service) ProductionDeployment(ctx context.Context, app string) (*ProductionDeployment, error) {
+	if err := tenancy.Check(ctx, s.db, "project.read", "project", app); err != nil {
+		return nil, err
+	}
+	return s.productionDeployment(ctx, app)
 }
 
 func (s *Service) productionDeployment(ctx context.Context, app string) (*ProductionDeployment, error) {

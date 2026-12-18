@@ -7,6 +7,7 @@ const servers: Server[] = [
   {
     id: 'a',
     name: 'A',
+    type: 'vm' as const,
     host: 'host',
     port: 22,
     user: 'fixture',

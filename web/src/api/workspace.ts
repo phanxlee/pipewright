@@ -22,7 +22,13 @@ export interface WorkspaceApplication extends Project {
   businessProjectId?: string
   assignmentRevision: number
   latestRun?: { runId: string; status: string; commit: string; createdAt: string }
-  productionDeployment?: { runId: string; environment: string; commit: string; deployedAt: string }
+}
+
+export interface WorkspaceProductionDeployment {
+  runId: string
+  environment: string
+  commit: string
+  deployedAt: string
 }
 
 export interface WorkspaceCardScope {
@@ -65,6 +71,9 @@ export function listWorkspaceApplications(scope: WorkspaceCardScope, page: numbe
   if (status !== 'all') params.set('status', runStatus[status])
   return http.get<ApplicationPage>(root + '/applications?' + params, { ...options, throwOnUnauthorized: true })
 }
+
+export const getWorkspaceProductionDeployment = (appId: string, options?: HttpOptions) =>
+  http.get<WorkspaceProductionDeployment | null>(root + '/applications/' + encodeURIComponent(appId) + '/production-deployment', options)
 
 export const createBusinessProject = (name: string, options?: HttpOptions) =>
   http.post<WorkspaceBusinessProject>(root + '/business-projects', { name }, options)

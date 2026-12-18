@@ -3,14 +3,14 @@ import { createPinia, disposePinia, setActivePinia, type Pinia } from 'pinia'
 import { defineComponent, type PropType } from 'vue'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { assignWorkspaceApplication, createBusinessProject, listWorkspace, listWorkspaceApplications, type WorkspaceApplication, type WorkspaceCardScope } from '../api/workspace'
+import { assignWorkspaceApplication, createBusinessProject, getWorkspaceProductionDeployment, listWorkspace, listWorkspaceApplications, type WorkspaceApplication, type WorkspaceCardScope, type WorkspaceProductionDeployment } from '../api/workspace'
 import { HttpError } from '../api/http'
 import { setLocale } from '../i18n'
 import { useSessionStore } from '../stores/session'
 import ProjectWorkspace from './ProjectWorkspace.vue'
 
 vi.mock('../api/workspace', () => ({
-  assignWorkspaceApplication: vi.fn(), listWorkspace: vi.fn(), listWorkspaceApplications: vi.fn(),
+  assignWorkspaceApplication: vi.fn(), getWorkspaceProductionDeployment: vi.fn(), listWorkspace: vi.fn(), listWorkspaceApplications: vi.fn(),
   createBusinessProject: vi.fn(), createWorkspaceProduct: vi.fn(), createWorkspaceApplication: vi.fn(), deleteBusinessProject: vi.fn(),
   deleteWorkspaceProduct: vi.fn(), updateBusinessProject: vi.fn(), updateWorkspaceProduct: vi.fn(),
 }))
@@ -21,8 +21,8 @@ const application: WorkspaceApplication = {
   prStatusEnabled: false, lastRunStatus: '失败', targetServers: [], createdAt: '', updatedAt: '',
   assignmentRevision: 7,
   latestRun: { runId: 'latest', status: 'failed', commit: 'failed-commit', createdAt: '2026-11-20T06:00:00Z' },
-  productionDeployment: { runId: 'deployed', environment: 'production', commit: 'production-version', deployedAt: '2026-11-19T06:00:00Z' },
 }
+const productionDeployment: WorkspaceProductionDeployment = { runId: 'deployed', environment: 'production', commit: 'production-version', deployedAt: '2026-11-19T06:00:00Z' }
 const RepositoryCards = defineComponent({
   props: { workspace: { type: Object as PropType<WorkspaceCardScope>, required: true } },
   emits: ['open-application', 'open-product', 'assign-application', 'workspace-changed'],
@@ -69,6 +69,8 @@ beforeEach(() => {
   vi.mocked(listWorkspace).mockReset()
   vi.mocked(listWorkspaceApplications).mockReset()
   vi.mocked(assignWorkspaceApplication).mockReset()
+  vi.mocked(getWorkspaceProductionDeployment).mockReset()
+  vi.mocked(getWorkspaceProductionDeployment).mockResolvedValue(productionDeployment)
   vi.mocked(createBusinessProject).mockReset()
   setLocale('en')
   pinia = createPinia()
@@ -134,6 +136,8 @@ describe('multi-project workspace', () => {
     expect(page.get('.workspace-fact').text()).toContain('failed-commit')
     expect(page.get('.workspace-fact a').attributes('href')).toBe('/runs/latest')
     await buttons[2]!.trigger('click')
+    await flushPromises()
+    expect(getWorkspaceProductionDeployment).toHaveBeenCalledWith('app-1', expect.anything())
     expect(page.get('.workspace-fact').text()).toContain('production-version')
     expect(page.get('.workspace-fact a').attributes('href')).toBe('/runs/deployed')
   })

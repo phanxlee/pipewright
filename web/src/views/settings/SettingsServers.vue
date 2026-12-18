@@ -2,6 +2,8 @@
 import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import PermissionGate from '../../components/PermissionGate.vue'
 import AppSelect from '../../components/ui/AppSelect.vue'
+import { NIcon } from 'naive-ui'
+import { Server as ServerIcon, BrandDocker, Stack2 } from '@vicons/tabler'
 import { usePermissionStore } from '../../stores/permissions'
 import { useSessionStore } from '../../stores/session'
 import {
@@ -14,6 +16,7 @@ import {
 } from '../../api/servers'
 import type {
   Server,
+  ServerType,
   CreateServerInput,
   UpdateServerInput,
   ServerTestResult,
@@ -88,11 +91,26 @@ const editingId = ref<string | null>(null)
 
 const form = ref({
   name: '',
+  type: 'vm' as ServerType,
   host: '',
   port: 22,
   user: '',
   credentialId: '',
 })
+
+const serverTypeOptions = [
+  { value: 'vm' as const, labelKey: 'settingsServers.typeVm', icon: ServerIcon },
+  { value: 'container' as const, labelKey: 'settingsServers.typeContainer', icon: BrandDocker },
+  { value: 'stack' as const, labelKey: 'settingsServers.typeStack', icon: Stack2 },
+]
+
+function normalizeServerType(type: string | undefined): ServerType {
+  return type === 'container' || type === 'stack' ? type : 'vm'
+}
+
+function serverTypeLabel(type: string | undefined): string {
+  return t(serverTypeOptions.find((opt) => opt.value === normalizeServerType(type))!.labelKey)
+}
 
 const formErrors = ref({
   name: '',
@@ -225,6 +243,7 @@ function openAddModal(): void {
   editingId.value = null
   form.value = {
     name: '',
+    type: 'vm',
     host: '',
     port: 22,
     user: '',
@@ -241,6 +260,7 @@ function openEditModal(s: Server): void {
   editingId.value = s.id
   form.value = {
     name: s.name,
+    type: normalizeServerType(s.type),
     host: s.host,
     port: s.port,
     user: s.user,
@@ -299,6 +319,7 @@ async function handleFormSubmit(): Promise<void> {
     if (modalMode.value === 'add') {
       const payload: CreateServerInput = {
         name: form.value.name.trim(),
+        type: form.value.type,
         host: form.value.host.trim(),
         port: form.value.port,
         user: form.value.user.trim(),
@@ -311,6 +332,7 @@ async function handleFormSubmit(): Promise<void> {
     } else if (editingId.value) {
       const payload: UpdateServerInput = {
         name: form.value.name.trim(),
+        type: form.value.type,
         host: form.value.host.trim(),
         port: form.value.port,
         user: form.value.user.trim(),
@@ -476,6 +498,18 @@ async function handleTest(s: Server): Promise<void> {
             <div class="server-name-line">
               <div class="server-name">{{ s.name }}</div>
               <span
+                class="type-badge"
+                :class="'type-badge--' + normalizeServerType(s.type)"
+                :title="serverTypeLabel(s.type)"
+              >
+                <NIcon :size="15" class="type-badge__icon" aria-hidden="true">
+                  <BrandDocker v-if="normalizeServerType(s.type) === 'container'" />
+                  <Stack2 v-else-if="normalizeServerType(s.type) === 'stack'" />
+                  <ServerIcon v-else />
+                </NIcon>
+                {{ serverTypeLabel(s.type) }}
+              </span>
+              <span
                 v-if="probeState[s.id]"
                 class="reach-badge"
                 :class="probeState[s.id] === 'online' ? 'reach-badge--ok' : 'reach-badge--down'"
@@ -558,6 +592,24 @@ async function handleTest(s: Server): Promise<void> {
             <AppSelect v-model="form.credentialId" :options="credentialOptions" :placeholder="t('settingsServers.selectCredential')" portal />
             <span v-if="formErrors.credentialId" class="field-error">{{ formErrors.credentialId }}</span>
           </label>
+
+          <div class="field type-field">
+            <span id="server-type-label" class="field-label">{{ t('settingsServers.fieldType') }}</span>
+            <div class="type-options" role="radiogroup" aria-labelledby="server-type-label">
+              <label
+                v-for="opt in serverTypeOptions"
+                :key="opt.value"
+                class="type-option"
+                :class="{ 'type-option--active': form.type === opt.value }"
+              >
+                <input v-model="form.type" class="type-option__input" type="radio" name="server-type" :value="opt.value" />
+                <NIcon :size="15" class="type-option__icon" aria-hidden="true">
+                  <component :is="opt.icon" />
+                </NIcon>
+                <span>{{ t(opt.labelKey) }}</span>
+              </label>
+            </div>
+          </div>
 
           <div class="modal-actions">
             <button type="button" class="btn-ghost" :disabled="formSubmitting" @click="closeModal">{{ t('settingsServers.cancel') }}</button>
@@ -791,6 +843,33 @@ async function handleTest(s: Server): Promise<void> {
   font-weight: 600;
   color: var(--color-text);
 }
+/* Type badge — same pill geometry/typography as the container page Docker badge. */
+.type-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-size: var(--text-label);
+  font-weight: 700;
+  padding: 4px 11px 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-dim);
+  white-space: nowrap;
+}
+.type-badge__icon {
+  display: inline-flex;
+}
+.type-badge--vm {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  border-color: color-mix(in oklch, var(--color-primary) 35%, transparent);
+}
+.type-badge--container {
+  color: var(--color-green);
+  background: var(--color-green-soft);
+  border-color: var(--color-green-line);
+}
 /* reachability badge — same semantics/style as the former server status overview */
 .reach-badge {
   display: inline-flex;
@@ -883,10 +962,10 @@ async function handleTest(s: Server): Promise<void> {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  padding: var(--settings-dialog-padding);
+  padding: 28px 28px 26px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
   box-shadow: var(--shadow-lg, 0 24px 60px rgba(0, 0, 0, 0.24));
 }
 .modal--wide {
@@ -916,15 +995,67 @@ async function handleTest(s: Server): Promise<void> {
 .modal-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
-  margin-top: 4px;
+  gap: 12px;
+  margin-top: 12px;
 }
 
 .field {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
+}
+.type-field {
+  min-inline-size: 0;
+}
+.type-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.type-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 10px;
+  font-size: var(--settings-label-size);
+  color: var(--color-dim);
+  background: var(--color-inset);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition:
+    color var(--duration-fast),
+    border-color var(--duration-fast),
+    background var(--duration-fast);
+}
+.type-option:hover {
+  color: var(--color-text);
+  border-color: var(--color-border-strong);
+}
+.type-option--active {
+  color: var(--color-text);
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+.type-option__input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--color-primary);
+}
+.type-option__icon {
+  display: inline-flex;
+}
+
+@media (max-width: 480px) {
+  .modal-backdrop {
+    padding: 14px;
+  }
+  .modal {
+    padding: 20px 18px;
+  }
 }
 .field-row {
   display: flex;

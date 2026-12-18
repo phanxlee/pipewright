@@ -18,9 +18,13 @@ import { http, HttpError, type HttpOptions } from './http'
 import { sseParser } from './opsChat'
 import { t, currentLocale } from '../i18n'
 
+/** Server role stored on the server record. */
+export type ServerType = 'vm' | 'container' | 'stack'
+
 export interface Server {
   id: string
   name: string
+  type: ServerType
   host: string
   port: number
   user: string
@@ -35,6 +39,7 @@ export interface Server {
 
 export interface CreateServerInput {
   name: string
+  type: ServerType
   host: string
   port: number
   user: string
@@ -43,6 +48,7 @@ export interface CreateServerInput {
 
 export interface UpdateServerInput {
   name?: string
+  type?: ServerType
   host?: string
   port?: number
   user?: string

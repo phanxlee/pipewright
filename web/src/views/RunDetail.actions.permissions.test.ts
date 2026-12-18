@@ -193,7 +193,7 @@ it('uses the load error retry button only for the current readable run', async (
 })
 
 const deployServer = {
-  id: 'server-selected', name: 'Selected test server', host: 'test.example', port: 22,
+  id: 'server-selected', name: 'Selected test server', type: 'vm' as const, host: 'test.example', port: 22,
   user: 'deploy', credentialId: 'fixture-key', credentialName: 'Fixture key',
   createdAt: '2026-01-01', updatedAt: '2026-01-01',
 }

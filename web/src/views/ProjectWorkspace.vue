@@ -16,12 +16,14 @@ import {
   createWorkspaceProduct,
   deleteBusinessProject,
   deleteWorkspaceProduct,
+  getWorkspaceProductionDeployment,
   listWorkspace,
   listWorkspaceApplications,
   updateBusinessProject,
   updateWorkspaceProduct,
   type WorkspaceApplication,
   type WorkspaceCardScope,
+  type WorkspaceProductionDeployment,
 } from '../api/workspace'
 import ProjectsContent from './ProjectsContent.vue'
 import ProductReleasePanel from './ProductReleasePanel.vue'
@@ -61,6 +63,9 @@ const attachment = computed(() => attachmentList.value.find(application => appli
 const validName = computed(() => Array.from(formName.value.trim()).length <= 128)
 const directorySearch = ref('')
 const currentApplication = shallowRef<WorkspaceApplication>()
+const productionDeployment = shallowRef<WorkspaceProductionDeployment>()
+const productionDeploymentLoading = ref(false)
+let productionDeploymentRequest = 0
 const releasePanel = ref<InstanceType<typeof ProductReleasePanel>>()
 const cards = ref<{
   openCreateModal: () => void
@@ -70,6 +75,9 @@ const cards = ref<{
 const scope = useIdentityRequestScope(() => {
   groups.value = []
   currentApplication.value = undefined
+  productionDeploymentRequest++
+  productionDeployment.value = undefined
+  productionDeploymentLoading.value = false
   operation.value = undefined
   attachmentList.value = []
   attachmentId.value = ''
@@ -118,6 +126,25 @@ const cardScope = computed<WorkspaceCardScope>(() => ({
 const cardKey = computed(() => selection.value.kind + ':' + (selection.value.id ?? ''))
 const detailTab = ref<'pipeline' | 'runs' | 'deployments'>('pipeline')
 const detailTabs = ['pipeline', 'runs', 'deployments'] as const
+watch([() => currentApplication.value?.id, detailTab], ([id, tab]) => {
+  const request = ++productionDeploymentRequest
+  productionDeployment.value = undefined
+  productionDeploymentLoading.value = false
+  const application = currentApplication.value
+  if (!id || !application || tab !== 'deployments' || !scope.active()) return
+  productionDeploymentLoading.value = true
+  void (async () => {
+    try {
+      const result = await scope.run(() => getWorkspaceProductionDeployment(application.id, scope.requestOptions))
+      if (request !== productionDeploymentRequest || currentApplication.value?.id !== application.id || detailTab.value !== 'deployments') return
+      productionDeployment.value = result ?? undefined
+    } catch {
+      if (request === productionDeploymentRequest) productionDeployment.value = undefined
+    } finally {
+      if (request === productionDeploymentRequest) productionDeploymentLoading.value = false
+    }
+  })()
+}, { immediate: true })
 
 function toSelection(kind: Selection['kind'], id?: string): void {
   if (!scope.active()) return
@@ -214,8 +241,8 @@ const { allowed: readApplication } = usePermissions(() => currentApplication.val
   ? [permission('project.read', currentApplication.value.id)] : [])
 const { allowed: readLatestRun } = usePermissions(() => currentApplication.value?.latestRun
   ? [permission('run.read', currentApplication.value.latestRun.runId)] : [])
-const { allowed: readDeploymentRun } = usePermissions(() => currentApplication.value?.productionDeployment
-  ? [permission('run.read', currentApplication.value.productionDeployment.runId)] : [])
+const { allowed: readDeploymentRun } = usePermissions(() => productionDeployment.value
+  ? [permission('run.read', productionDeployment.value.runId)] : [])
 const applicationVisible = computed(() => !!currentApplication.value && scope.active() && readApplication.value)
 const applicationCreatePermissions = computed(() => [
   permission('project.create', '', true),
@@ -587,12 +614,12 @@ function date(value: string): string {
               <p v-else class="workspace-muted">{{ t('workspace.noRuns') }}</p>
             </template>
             <template v-else>
-              <div v-if="currentApplication.productionDeployment && readDeploymentRun" class="workspace-fact">
-                <span>{{ currentApplication.productionDeployment.environment }} · {{ date(currentApplication.productionDeployment.deployedAt) }}</span>
-                <span class="mono">{{ currentApplication.productionDeployment.commit }}</span>
-                <RouterLink class="workspace-crumb" :to="runLink(currentApplication.productionDeployment.runId)">{{ t('workspace.openRun') }}</RouterLink>
+              <div v-if="productionDeployment && readDeploymentRun" class="workspace-fact">
+                <span>{{ productionDeployment.environment }} · {{ date(productionDeployment.deployedAt) }}</span>
+                <span class="mono">{{ productionDeployment.commit }}</span>
+                <RouterLink class="workspace-crumb" :to="runLink(productionDeployment.runId)">{{ t('workspace.openRun') }}</RouterLink>
               </div>
-              <p v-else class="workspace-muted">{{ t('workspace.undeployed') }}</p>
+              <p v-else-if="!productionDeploymentLoading" class="workspace-muted">{{ t('workspace.undeployed') }}</p>
             </template>
           </div>
         </section>

@@ -19,7 +19,7 @@ const inspection: ContainerInspect = {
   env: [], mounts: [], networks: [], ports: [], labels: {},
 }
 const server: Server = {
-  id: 'selected', name: 'Selected fixture', host: 'fixture.example', port: 22, user: 'fixture',
+  id: 'selected', name: 'Selected fixture', type: 'vm', host: 'fixture.example', port: 22, user: 'fixture',
   credentialId: 'synthetic-reference', credentialName: 'Fixture', createdAt: '', updatedAt: '',
 }
 const metrics: ServerMetrics = {

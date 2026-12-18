@@ -77,6 +77,8 @@ describe('workspace application list', () => {
     expect(wrapper.get('.result-count').text()).toContain('7 个应用')
     expect(wrapper.get('.result-count').text()).not.toContain('个项目')
     const productCard = cardFor(wrapper, 'Billing')
+    expect(productCard.text()).not.toContain('目标服务器')
+    expect(productCard.text()).not.toContain('生产部署')
     expect(productCard.text()).toContain('所属产品')
     expect(productCard.get('.card-meta-row .workspace-card-link').text()).toBe('Portal')
     expect(productCard.get('.card-meta-row .workspace-card-link').element.tagName).toBe('BUTTON')
