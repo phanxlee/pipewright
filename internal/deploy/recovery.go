@@ -138,6 +138,18 @@ func (t *recoveryTarget) UploadPinned(ctx context.Context, s target.ConnectionSn
 	return t.Upload(ctx, s.Server.ID, r, p)
 }
 
+func deploymentProofKind(cfg map[string]string, artifactType string) string {
+	if DockerStackEnabled(cfg) {
+		// Docker Stack 部署不启动普通单容器,也没有 image 容器回执;其完成结果
+		// 由外部命令退出码核实,按 command 证明语义记录,避免误判 outcome_unknown。
+		return "command"
+	}
+	if LocalDockerEnabled(cfg) {
+		return "local_image"
+	}
+	return artifactType
+}
+
 func (s *service) deployRecoveryStage(ctx context.Context, runID string, ids []string, cfg map[string]string, strategy string) (results []TargetResult, resultErr error) {
 	reservationStarted := false
 	defer func() {
@@ -222,10 +234,7 @@ func (s *service) deployRecoveryStage(ctx context.Context, runID string, ids []s
 	var selected []string
 	proofs := map[string]runretry.TargetProof{}
 	for _, id := range ids {
-		proof := runretry.TargetProof{Kind: artifact.Type, ConnectionFingerprint: connectionBinding(servers[id]), ConfigHash: configHash, ArtifactID: artifact.ID, ArtifactReference: artifact.Reference}
-		if LocalDockerEnabled(cfg) {
-			proof.Kind = "local_image"
-		}
+		proof := runretry.TargetProof{Kind: deploymentProofKind(cfg, artifact.Type), ConnectionFingerprint: connectionBinding(servers[id]), ConfigHash: configHash, ArtifactID: artifact.ID, ArtifactReference: artifact.Reference}
 		if proof.Kind == "image" || proof.Kind == "local_image" {
 			runtime, err := local.targetRuntime(ctx, id)
 			if err != nil {

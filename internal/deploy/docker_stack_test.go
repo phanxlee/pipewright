@@ -147,6 +147,15 @@ func hasExactCmd(calls [][]string, want []string) bool {
 	return false
 }
 
+func TestDockerStackRecoveryProofKindUsesCommandSemantics(t *testing.T) {
+	if got := deploymentProofKind(map[string]string{DockerStackModeKey: "true"}, run.ArtifactImage); got != "command" {
+		t.Fatalf("docker stack proof kind = %q, want command", got)
+	}
+	if got := deploymentProofKind(map[string]string{}, run.ArtifactImage); got != run.ArtifactImage {
+		t.Fatalf("ordinary image proof kind = %q", got)
+	}
+}
+
 func TestDockerStackDeployDefaultPathUsesTargetUserHome(t *testing.T) {
 	const yamlPath = "/home/alice/stack/app/compose.yaml"
 	tgt := &stubTarget{execFn: func(_ string, cmd []string) (*target.ExecResult, error) {
