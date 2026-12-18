@@ -14,6 +14,7 @@ export interface WorkspaceBusinessProject {
   name: string
   revision: number
   products: WorkspaceProduct[]
+  applicationCount: number
 }
 
 export interface WorkspaceApplication extends Project {

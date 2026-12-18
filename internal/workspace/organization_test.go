@@ -52,6 +52,21 @@ func productFixture(t *testing.T, ctx context.Context, s *Service, name string) 
 	return b, p
 }
 
+func directoryApplicationCount(t *testing.T, ctx context.Context, s *Service, businessID string) int {
+	t.Helper()
+	directory, err := s.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range directory.BusinessProjects {
+		if b.ID == businessID {
+			return b.ApplicationCount
+		}
+	}
+	t.Fatalf("business project %s missing from directory", businessID)
+	return 0
+}
+
 func TestWorkspaceAppLifecyclePreservesLegacyIDAndRevision(t *testing.T) {
 	ctx := t.Context()
 	s, _, _, in := workspaceFixture(t)
@@ -73,6 +88,9 @@ func TestWorkspaceAppLifecyclePreservesLegacyIDAndRevision(t *testing.T) {
 	app, err := s.CreateApplication(ctx, p.ID, in)
 	if err != nil || app.ProductID != p.ID || app.Project.ID != app.ApplicationID {
 		t.Fatal(app, err)
+	}
+	if got := directoryApplicationCount(t, ctx, s, b.ID); got != 2 {
+		t.Fatalf("directory count after product applications = %d, want 2", got)
 	}
 	page, err := s.ListApplications(ctx, ApplicationFilter{ProductID: p.ID, Query: "BACK", Page: 1, PageSize: 1})
 	if err != nil || page.Total != 1 || page.Items[0].Project.ID != app.Project.ID {
@@ -136,9 +154,15 @@ func TestWorkspaceApplicationDirectBusinessProjectAssignment(t *testing.T) {
 	if err != nil || assigned.ProductID != "" || assigned.BusinessProjectID != direct.ID || assigned.Revision != 1 {
 		t.Fatal(assigned, err)
 	}
+	if got := directoryApplicationCount(t, ctx, s, direct.ID); got != 1 {
+		t.Fatalf("directory count after direct assignment = %d, want 1", got)
+	}
 	same, err := s.AssignApplication(ctx, legacy.ID, direct.ID, 1)
 	if err != nil || same.ProductID != "" || same.BusinessProjectID != direct.ID || same.Revision != 1 {
 		t.Fatal(same, err)
+	}
+	if got := directoryApplicationCount(t, ctx, s, direct.ID); got != 1 {
+		t.Fatalf("directory count after repeated assignment = %d, want 1", got)
 	}
 	unassigned, err := s.ListApplications(ctx, ApplicationFilter{Unassigned: true})
 	if err != nil || unassigned.Total != 0 {
@@ -161,13 +185,28 @@ func TestWorkspaceApplicationDirectBusinessProjectAssignment(t *testing.T) {
 	if err != nil || moved.ProductID != product.ID || moved.BusinessProjectID != other.ID || moved.Revision != 2 {
 		t.Fatal(moved, err)
 	}
+	if got := directoryApplicationCount(t, ctx, s, direct.ID); got != 0 {
+		t.Fatalf("directory count after moving away = %d, want 0", got)
+	}
+	if got := directoryApplicationCount(t, ctx, s, other.ID); got != 1 {
+		t.Fatalf("destination directory count after product assignment = %d, want 1", got)
+	}
 	back, err := s.AssignApplication(ctx, legacy.ID, direct.ID, 2)
 	if err != nil || back.ProductID != "" || back.BusinessProjectID != direct.ID || back.Revision != 3 {
 		t.Fatal(back, err)
 	}
+	if got := directoryApplicationCount(t, ctx, s, direct.ID); got != 1 {
+		t.Fatalf("directory count after returning = %d, want 1", got)
+	}
+	if got := directoryApplicationCount(t, ctx, s, other.ID); got != 0 {
+		t.Fatalf("previous directory count after returning = %d, want 0", got)
+	}
 	freed, err := s.AssignApplication(ctx, legacy.ID, "", 3)
 	if err != nil || freed.ProductID != "" || freed.BusinessProjectID != "" || freed.Revision != 4 {
 		t.Fatal(freed, err)
+	}
+	if got := directoryApplicationCount(t, ctx, s, direct.ID); got != 0 {
+		t.Fatalf("directory count after unassignment = %d, want 0", got)
 	}
 	if err = s.DeleteBusinessProject(ctx, direct.ID, direct.Revision); err != nil {
 		t.Fatal(err)
@@ -261,6 +300,9 @@ func TestWorkspaceTenantScopeIntersectsParentProductAndApplication(t *testing.T)
 	}
 	if directory.BusinessProjects[0].Products[0].ID != p.ID {
 		t.Fatal(directory)
+	}
+	if directory.BusinessProjects[0].ApplicationCount != 1 {
+		t.Fatalf("directory count must include only readable applications: %#v", directory.BusinessProjects[0])
 	}
 	visibleApps, err := s.ListApplications(scopedCtx, ApplicationFilter{ProductID: p.ID, PageSize: 1})
 	if err != nil || visibleApps.Total != 1 || visibleApps.Items[0].Project.ID != visible.Project.ID {

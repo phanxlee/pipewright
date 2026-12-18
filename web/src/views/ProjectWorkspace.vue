@@ -428,7 +428,7 @@ function date(value: string): string {
                 <ChevronRight class="workspace-tree-arrow" aria-hidden="true" />
                 <Folder aria-hidden="true" />
                 <span :title="group.name">{{ group.name }}</span>
-                <small>{{ group.products.length }}</small>
+                <small>{{ group.applicationCount }}</small>
               </summary>
               <div class="workspace-tree-children">
                 <button
@@ -840,7 +840,7 @@ details[open] .workspace-tree-arrow {
   transform: rotate(90deg);
 }
 .workspace-tree-children {
-  padding-inline-start: 17px;
+  padding-inline-start: 47px;
 }
 .workspace-crumbs,
 .workspace-actions,

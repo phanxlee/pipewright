@@ -33,11 +33,11 @@ const RepositoryCards = defineComponent({
   template: '<div data-testid="repository-cards" />',
 })
 const organization = { businessProjects: [{
-  id: 'business-1', name: 'Operations', revision: 3, products: [
+  id: 'business-1', name: 'Operations', revision: 3, applicationCount: 2, products: [
     { id: 'prod-1', name: 'Portal', revision: 4, businessProjectId: 'business-1' },
     { id: 'prod-2', name: 'Back office', revision: 5, businessProjectId: 'business-1' },
   ],
-}, { id: 'business-empty', name: 'Empty business', revision: 1, products: [] }] }
+}, { id: 'business-empty', name: 'Empty business', revision: 1, applicationCount: 0, products: [] }] }
 let pinia: Pinia
 let router: Router
 let wrapper: VueWrapper | undefined
@@ -189,10 +189,19 @@ describe('multi-project workspace', () => {
     input.value = 'business-empty'
     input.dispatchEvent(new Event('change'))
     await flushPromises()
+    expect(page.findAll('.workspace-tree-group small').map(count => count.text())).toEqual(['2', '0'])
+    vi.mocked(listWorkspace).mockResolvedValue({
+      businessProjects: [
+        { ...organization.businessProjects[0]!, applicationCount: 1 },
+        { ...organization.businessProjects[1]!, applicationCount: 1 },
+      ],
+    })
     await confirmEditor()
+    await flushPromises()
     expect(assignWorkspaceApplication).toHaveBeenCalledOnce()
     expect(assignWorkspaceApplication).toHaveBeenCalledWith('app-1', 'business-empty', 7, expect.anything())
     expect(editor().open).toBe(false)
+    expect(page.findAll('.workspace-tree-group small').map(count => count.text())).toEqual(['1', '1'])
   })
 
   it('shows a newly created business project in the assignment dialog', async () => {
@@ -204,9 +213,9 @@ describe('multi-project workspace', () => {
     nameInput.value = 'Payments'
     nameInput.dispatchEvent(new Event('input'))
     await flushPromises()
-    vi.mocked(createBusinessProject).mockResolvedValue({ id: 'business-new', name: 'Payments', revision: 1, products: [] })
+    vi.mocked(createBusinessProject).mockResolvedValue({ id: 'business-new', name: 'Payments', revision: 1, products: [], applicationCount: 0 })
     vi.mocked(listWorkspace).mockResolvedValue({
-      businessProjects: [...organization.businessProjects, { id: 'business-new', name: 'Payments', revision: 1, products: [] }],
+      businessProjects: [...organization.businessProjects, { id: 'business-new', name: 'Payments', revision: 1, products: [], applicationCount: 0 }],
     })
     await confirmEditor()
     await flushPromises()

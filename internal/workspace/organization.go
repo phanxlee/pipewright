@@ -23,10 +23,11 @@ var (
 )
 
 type BusinessProject struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Revision int64     `json:"revision"`
-	Products []Product `json:"products"`
+	ID               string    `json:"id"`
+	Name             string    `json:"name"`
+	Revision         int64     `json:"revision"`
+	Products         []Product `json:"products"`
+	ApplicationCount int       `json:"applicationCount"`
 }
 
 type Product struct {
@@ -96,7 +97,58 @@ func (s *Service) List(ctx context.Context) (Directory, error) {
 				})
 			}
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if len(out.BusinessProjects) == 0 {
+			return nil
+		}
+
+		// Count applications in each business project, including applications
+		// assigned directly to the project and those assigned through one of its
+		// visible products. Only applications readable by the current identity
+		// are included, matching the application list behind each project.
+		pr, err := tenancy.QueryPredicate(ctx, s.db, "project.read", "p.id")
+		if err != nil {
+			return err
+		}
+		wpRead, err := tenancy.QueryPredicate(ctx, s.db, "product.read", "wp.id")
+		if err != nil {
+			return err
+		}
+		countRows, err := q.QueryContext(ctx, `SELECT b.id,COUNT(DISTINCT p.id)
+			FROM workspace_business_projects b
+			JOIN workspace_applications wa ON
+				(wa.product_id IS NULL AND wa.business_project_id=b.id)
+				OR EXISTS (SELECT 1 FROM workspace_products wp
+					WHERE wp.id=wa.product_id AND wp.business_project_id=b.id AND (`+wpRead.SQL+`))
+			JOIN projects p ON p.id=wa.application_id AND (`+pr.SQL+`)
+			WHERE (`+bp.SQL+`)
+			GROUP BY b.id`,
+			append(append(append([]any{}, wpRead.Args...), pr.Args...), bp.Args...)...)
+		if err != nil {
+			return err
+		}
+		defer countRows.Close()
+		counts := map[string]int{}
+		for countRows.Next() {
+			var id string
+			var count int
+			if err := countRows.Scan(&id, &count); err != nil {
+				return err
+			}
+			counts[id] = count
+		}
+		if err := countRows.Err(); err != nil {
+			return err
+		}
+		for i := range out.BusinessProjects {
+			out.BusinessProjects[i].ApplicationCount = counts[out.BusinessProjects[i].ID]
+		}
+		return nil
 	})
 	return out, err
 }
