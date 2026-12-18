@@ -90,7 +90,7 @@ func TestDockerStackDeployRunsAsConfiguredUserAndCustomPath(t *testing.T) {
 	s := &service{targets: tgt}
 	res := s.deployDockerStackOne(context.Background(), srv, a, map[string]string{
 		"deployUsername": "alice",
-		"stackYamlPath":  "~/<username>/stacks/<app_path>/compose.yaml",
+		"stackYamlPath":  "/root/alice/stacks/<app_path>/compose.yaml",
 		"restartCommand": "echo switched",
 	}, nil, time.Now().UTC())
 	if res.Status != run.TargetSuccess {
@@ -99,13 +99,13 @@ func TestDockerStackDeployRunsAsConfiguredUserAndCustomPath(t *testing.T) {
 	if _, ok := tgt.uploads[yamlPath]; !ok {
 		t.Fatalf("custom yaml path not used: %+v", tgt.uploads)
 	}
-	deployCmd := []string{"sudo", "-n", "-u", "alice", "--", "docker", "stack", "deploy", "-c", yamlPath, "app"}
+	deployCmd := []string{"sudo", "-n", "-i", "-u", "alice", "--", "docker", "stack", "deploy", "-c", yamlPath, "app"}
 	if !hasExactCmd(tgt.calls, deployCmd) {
-		t.Fatalf("docker stack deploy not executed as alice: %v", tgt.calls)
+		t.Fatalf("docker stack deploy not executed as alice with login environment: %v", tgt.calls)
 	}
 	okSwitch := false
 	for _, cmd := range tgt.calls {
-		if len(cmd) == 9 && strings.Join(cmd[:7], " ") == "sudo -n -u alice -- sh -c" && strings.Contains(cmd[7], "echo switched") && cmd[8] == "/root/alice/stacks/app" {
+		if len(cmd) == 10 && strings.Join(cmd[:8], " ") == "sudo -n -i -u alice -- sh -c" && strings.Contains(cmd[8], "echo switched") && cmd[9] == "/root/alice/stacks/app" {
 			okSwitch = true
 		}
 	}
@@ -131,6 +131,34 @@ func hasExactCmd(calls [][]string, want []string) bool {
 		}
 	}
 	return false
+}
+
+func TestDockerStackDeployDefaultPathUsesTargetUserHome(t *testing.T) {
+	const yamlPath = "/home/alice/alice/stack/app/compose.yaml"
+	tgt := &stubTarget{execFn: func(_ string, cmd []string) (*target.ExecResult, error) {
+		if len(cmd) == 9 && strings.Join(cmd[:8], " ") == "sudo -n -i -u alice -- sh -c" && strings.Contains(cmd[8], "HOME") {
+			return &target.ExecResult{ExitCode: 0, Stdout: "/home/alice\n"}, nil
+		}
+		if len(cmd) == 2 && cmd[0] == "cat" && cmd[1] == yamlPath {
+			return &target.ExecResult{ExitCode: 0, Stdout: strings.ReplaceAll(stackComposeFixture, "reg.invalid/deploy/app", "reg.invalid/alice/app")}, nil
+		}
+		return &target.ExecResult{ExitCode: 0}, nil
+	}}
+	srv := seedServer(t, tgt, "stack-home")
+	srv.User = "root"
+	s := &service{targets: tgt}
+	res := s.deployDockerStackOne(context.Background(), srv, stackArtifact("reg.invalid/alice/app", "alice/app", "v6"), map[string]string{
+		"deployUsername": "alice",
+	}, nil, time.Now().UTC())
+	if res.Status != run.TargetSuccess {
+		t.Fatalf("result = %+v", res)
+	}
+	if _, ok := tgt.uploads[yamlPath]; !ok {
+		t.Fatalf("default path did not use deploy user's HOME: uploads=%v", tgt.uploads)
+	}
+	if !hasExactCmd(tgt.calls, []string{"sudo", "-n", "-i", "-u", "alice", "--", "docker", "stack", "deploy", "-c", yamlPath, "app"}) {
+		t.Fatalf("missing sudo -i stack deploy command: %v", tgt.calls)
+	}
 }
 
 func TestDockerStackDeployRejectsMissingUsernameAndUnknownImageBeforeRemoteWrite(t *testing.T) {

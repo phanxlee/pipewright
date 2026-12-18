@@ -165,6 +165,8 @@ describe('jobConfigSchema', () => {
       expect(fields.find((field) => field.key === 'deployUsername')?.label).toBe('部署用户名')
       const restart = fields.find((field) => field.key === 'restartCommand')
       expect(restart?.kind).toBe('textarea')
+      expect(restart?.hint).toContain('Docker Stack YAML 文件所在目录')
+      expect(restart?.hint).not.toContain('current')
     })
   })
 

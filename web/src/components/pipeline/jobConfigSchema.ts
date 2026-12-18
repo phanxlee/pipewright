@@ -693,7 +693,7 @@ const DEPLOY_DOCKER_STACK_FIELDS: JobField[] = [
     monospace: true,
     placeholder: "docker stack deploy -c compose.yaml app\n# optional post-deploy command",
     get hint() {
-      return t("pipelineJob.fieldRestartCommandHint");
+      return t("pipelineJob.fieldDockerStackRestartCommandHint");
     },
   },
 ];

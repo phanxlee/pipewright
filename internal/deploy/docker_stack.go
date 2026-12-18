@@ -252,8 +252,9 @@ func dockerStackName(appPath string) string {
 	return name
 }
 
-func (s *service) dockerStackRemoteHome(ctx context.Context, srv *target.Server) string {
-	out, err := s.exec(ctx, srv.ID, []string{"sh", "-c", `printf %s "${HOME:-}"`})
+func (s *service) dockerStackRemoteHome(ctx context.Context, srv *target.Server, username string) string {
+	cmd := dockerStackAsUser(srv, username, []string{"sh", "-c", `printf %s "${HOME:-}"`})
+	out, err := s.exec(ctx, srv.ID, cmd)
 	if err == nil && out != nil && out.ExitCode == 0 {
 		home := strings.TrimSpace(out.Stdout)
 		if len(home) <= 1024 && strings.HasPrefix(home, "/") && !strings.ContainsAny(home, "\r\n\x00") {
@@ -263,6 +264,9 @@ func (s *service) dockerStackRemoteHome(ctx context.Context, srv *target.Server)
 			}
 			return home
 		}
+	}
+	if username != "" {
+		return "/home/" + username
 	}
 	if srv != nil && srv.User != "" && srv.User != "root" {
 		return "/home/" + srv.User
@@ -293,9 +297,9 @@ func (s *service) resolveDockerStackYAMLPath(ctx context.Context, srv *target.Se
 	var expanded string
 	switch {
 	case replaced == "~":
-		expanded = s.dockerStackRemoteHome(ctx, srv)
+		expanded = s.dockerStackRemoteHome(ctx, srv, username)
 	case strings.HasPrefix(replaced, "~/"):
-		expanded = s.dockerStackRemoteHome(ctx, srv) + replaced[1:]
+		expanded = s.dockerStackRemoteHome(ctx, srv, username) + replaced[1:]
 	case strings.HasPrefix(replaced, "/"):
 		expanded = replaced
 	default:
@@ -312,7 +316,8 @@ func dockerStackAsUser(srv *target.Server, username string, argv []string) []str
 	if srv == nil || srv.User == "" || srv.User == username {
 		return argv
 	}
-	return append([]string{"sudo", "-n", "-u", username, "--"}, argv...)
+	// -i 让目标用户获得登录环境(尤其是 $HOME),默认路径与 compose.yaml 定位依赖它。
+	return append([]string{"sudo", "-n", "-i", "-u", username, "--"}, argv...)
 }
 
 func (s *service) deployDockerStackOne(ctx context.Context, srv *target.Server, a run.Artifact, cfg map[string]string, hc *HealthCheck, started time.Time) TargetResult {

@@ -163,6 +163,7 @@ export default {
   typeDeploySshTagImageDesc: '通过 SSH 使用检查镜像节点传递的仓库与标签部署镜像',
   typeDeployDockerStackLabel: '部署Docker STACK服务',
   typeDeployDockerStackDesc: '通过 SSH 部署Docker Stack的应用服务',
+  fieldDockerStackRestartCommandHint: '可选，多行（set -e 逐行执行）；部署后在 Docker Stack YAML 文件所在目录执行，用于切换/重载；任意一行失败则本次部署失败',
   fieldDeployUsernameLabel: '部署用户名',
   fieldDeployUsernameHint: '用于定位 Docker Stack YAML 路径（~/<username>/stack/<app_path>/compose.yaml）及执行 docker stack 命令；<app_path> 为镜像名去掉 <username>/ 后的部分',
   fieldStackYamlPathLabel: 'Docker Stack YAML 文件',
