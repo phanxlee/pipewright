@@ -38,6 +38,8 @@ func BuiltinNodeCatalog() []NodeKind {
 			Description: "经 SSH 把产物(jar/dist/image)部署到目标服务器。"},
 		{Type: "deploy_ssh_tag_image", Label: "SSH 部署TAG镜像", Category: "deploy",
 			Description: "经 SSH 按检查镜像节点传递的仓库与标签,以 repo:<tag> 拉取并启动容器。"},
+		{Type: "deploy_docker_stack", Label: "部署Docker STACK服务", Category: "deploy",
+			Description: "经 SSH 用检查镜像节点传递的镜像名和标签更新 Docker Stack YAML,并以部署用户名执行 docker stack deploy。"},
 		{Type: "deploy_frontend", Label: "前端推送部署", Category: "deploy",
 			Description: "把前端 dist 经 SSH 零停机部署到服务器(滚动 + reload)。"},
 		{Type: "health_check", Label: "健康检查", Category: "deploy",

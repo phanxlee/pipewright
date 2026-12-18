@@ -161,6 +161,12 @@ export default {
   typeDeploySshDesc: 'Deploy the artifact to a target server over SSH',
   typeDeploySshTagImageLabel: 'SSH deploy TAG image',
   typeDeploySshTagImageDesc: 'Deploy an image over SSH using the repository and tag passed from the check image node',
+  typeDeployDockerStackLabel: 'Deploy Docker Stack service',
+  typeDeployDockerStackDesc: 'Deploy Docker Stack application services over SSH',
+  fieldDeployUsernameLabel: 'Deployment username',
+  fieldDeployUsernameHint: 'Used to locate the Docker Stack YAML path (~/<username>/stack/<app_path>/compose.yaml) and run docker stack commands; <app_path> is the image name after removing <username>/',
+  fieldStackYamlPathLabel: 'Docker Stack YAML file',
+  fieldStackYamlPathHint: 'Optional; defaults to ~/<username>/stack/<app_path>/compose.yaml; supports <username> and <app_path> placeholders',
 
   // ─── jobConfigSchema · health_check ────────────────────────────────────
   typeHealthCheckLabel: 'Health gate',

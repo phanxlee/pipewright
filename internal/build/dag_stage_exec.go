@@ -92,7 +92,11 @@ func renderTemplate(tpl string, ctx map[string]string) string {
 // deploy_ssh_tag_image 以 TAG 方式部署检查镜像)。
 func isDeployJob(jobType string) bool {
 	t := strings.TrimSpace(jobType)
-	return t == "deploy_ssh" || t == "deploy_frontend" || isTagImageDeployJob(t)
+	return t == "deploy_ssh" || t == "deploy_frontend" || isTagImageDeployJob(t) || isDockerStackDeployJob(t)
+}
+
+func isDockerStackDeployJob(jobType string) bool {
+	return strings.TrimSpace(jobType) == "deploy_docker_stack"
 }
 
 func isTagImageDeployJob(jobType string) bool {
@@ -743,7 +747,21 @@ func (b *Builder) runDeployJobWithEnvironment(ctx context.Context, rep dagrun.St
 			cfg[k] = v
 		}
 	}
-	if isTagImageDeployJob(jb.Type) {
+	if isDockerStackDeployJob(jb.Type) {
+		// “部署Docker STACK服务”固定按 image 产物部署:用检查镜像传来的 <repo>:<tag>
+		// 更新远端 Stack YAML,再以部署用户名执行 docker stack deploy。
+		cfg["artifactType"] = run.ArtifactImage
+		cfg[deploy.DockerStackModeKey] = "true"
+		cfg[deploy.ImageTagModeKey] = "true"
+		delete(cfg, "containerName")
+		delete(cfg, "ports")
+		delete(cfg, "runArgs")
+		for _, k := range []string{"deployUsername", "deployUser", "deployUserName", "username", "stackYamlPath", "stackFilePath", "composePath", "stackPath", "dockerStackPath", "yamlPath", "deployPath"} {
+			if v := cfgString(jb.Config, k); v != "" {
+				cfg[k] = renderTemplate(v, params)
+			}
+		}
+	} else if isTagImageDeployJob(jb.Type) {
 		// “SSH 部署TAG镜像”固定按 image 产物、repo:<tag> 方式部署(标签来自检查镜像产物元数据)。
 		cfg["artifactType"] = run.ArtifactImage
 		cfg[deploy.ImageTagModeKey] = "true"

@@ -321,8 +321,9 @@ const imageSource = computed(() =>
 );
 const imageDeployment = computed(
   () =>
-    ["deploy_ssh", "deploy_ssh_tag_image", "deploy_ssh_tag", "deploy_ssh_by_tag", "deploy_frontend"].includes(localType.value) &&
-    fieldValue("artifactType") === "image",
+    localType.value === "deploy_docker_stack" ||
+    (["deploy_ssh", "deploy_ssh_tag_image", "deploy_ssh_tag", "deploy_ssh_by_tag", "deploy_frontend"].includes(localType.value) &&
+      fieldValue("artifactType") === "image"),
 );
 
 const artifactSourceOptions = computed(() => {

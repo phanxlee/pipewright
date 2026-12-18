@@ -52,7 +52,7 @@ func TestCheckImageRegistryExistence(t *testing.T) {
 	if art.Type != run.ArtifactImage || art.Reference != strings.TrimPrefix(server.URL, "http://")+"/team/app:prod" {
 		t.Fatalf("artifact=%+v", art)
 	}
-	if metadataString(art, "digest") != digest || metadataString(art, "digestRepository") != strings.TrimPrefix(server.URL, "http://")+"/team/app" || metadataString(art, "tag") != "prod" || art.Metadata["pushed"] != true || art.Metadata[registryCheckedKey] != true {
+	if metadataString(art, "digest") != digest || metadataString(art, "digestRepository") != strings.TrimPrefix(server.URL, "http://")+"/team/app" || metadataString(art, "tag") != "prod" || metadataString(art, "imageName") != "team/app" || art.Metadata["pushed"] != true || art.Metadata[registryCheckedKey] != true {
 		t.Fatalf("metadata=%v", art.Metadata)
 	}
 	if metadataString(art, "sourceStageId") != "check-stage" || metadataString(art, "sourceJobId") != "check" {

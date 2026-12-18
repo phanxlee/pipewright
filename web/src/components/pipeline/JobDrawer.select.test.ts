@@ -92,6 +92,28 @@ describe('JobDrawer deployment select', () => {
     } finally { wrapper.unmount() }
   })
 
+  it('renders Docker Stack deployment fields without image artifact type or container options', () => {
+    const checkStage: PipelineStage = { id: 'check', name: '检查镜像', kind: 'build', jobs: [{
+      id: 'check-job', name: '检查镜像', type: 'check_image', summary: '',
+      config: { registry: 'https://registry.test', imageName: 'deploy/app', tag: 'v1' },
+    }] }
+    const stackJob: PipelineJob = {
+      id: 'stack-job', name: '部署Docker STACK服务', type: 'deploy_docker_stack', summary: '',
+      config: { deployUsername: 'deploy' },
+    }
+    const stackStage: PipelineStage = { id: 'deploy', name: '部署', kind: 'deploy', needs: ['check'], jobs: [stackJob] }
+    const wrapper = mount(JobDrawer, { props: { job: stackJob, stage: stackStage, stages: [checkStage, stackStage], servers: [] } })
+    try {
+      expect(wrapper.find('[data-config-key="deployUsername"]').exists()).toBe(true)
+      expect(wrapper.find('[data-config-key="restartCommand"] textarea').exists()).toBe(true)
+      expect(wrapper.find('[data-config-key="artifactSource"]').exists()).toBe(true)
+      for (const removed of ['artifactType', 'containerName', 'ports', 'runArgs']) {
+        expect(wrapper.find(`[data-config-key="${removed}"]`).exists()).toBe(false)
+      }
+      expect(wrapper.findComponent(ImageProvenanceSummary).exists()).toBe(true)
+    } finally { wrapper.unmount() }
+  })
+
   it('keeps an unavailable credential reference visible and does not erase it', () => {
     const pushJob = { ...job, type: 'push_image', config: { credentialId: 'deleted-credential' } }
     const wrapper = mount(JobDrawer, { props: { job: pushJob, stage, credentials: [] } })

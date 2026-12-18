@@ -605,6 +605,99 @@ const DEPLOY_SSH_FIELDS: JobField[] = [
   },
 ];
 
+// 部署 Docker Stack 服务节点的字段:产物固定为 image,不展示产物类型/容器名/端口映射/run 参数,
+// 改为部署用户名、可选的 Stack YAML 路径以及多行切换命令。
+const DEPLOY_DOCKER_STACK_FIELDS: JobField[] = [
+  {
+    key: "serverId",
+    get label() {
+      return t("pipelineJob.fieldServerIdLabel");
+    },
+    kind: "server",
+    get hint() {
+      return t("pipelineJob.fieldServerIdHint");
+    },
+  },
+  {
+    key: "deployUsername",
+    get label() {
+      return t("pipelineJob.fieldDeployUsernameLabel");
+    },
+    kind: "text",
+    monospace: true,
+    placeholder: "deploy",
+    get hint() {
+      return t("pipelineJob.fieldDeployUsernameHint");
+    },
+  },
+  {
+    key: "stackYamlPath",
+    get label() {
+      return t("pipelineJob.fieldStackYamlPathLabel");
+    },
+    kind: "text",
+    monospace: true,
+    placeholder: "~/<username>/stack/<app_path>/compose.yaml",
+    get hint() {
+      return t("pipelineJob.fieldStackYamlPathHint");
+    },
+  },
+  {
+    key: "artifactSource",
+    get label() {
+      return t("pipelineJob.artifactSourceLabel");
+    },
+    kind: "select",
+    options: [
+      {
+        value: "",
+        get label() {
+          return t("pipelineJob.artifactSourceAuto");
+        },
+      },
+    ],
+    get hint() {
+      return t("pipelineJob.artifactSourceHint");
+    },
+  },
+  {
+    key: "commandTimeoutSeconds",
+    get label() {
+      return t("pipelineJob.deployCommandTimeout");
+    },
+    kind: "number",
+    placeholder: "60",
+  },
+  {
+    key: "connectTimeoutSeconds",
+    get label() {
+      return t("pipelineJob.deployConnectTimeout");
+    },
+    kind: "number",
+    placeholder: "15",
+  },
+  {
+    key: "strategy",
+    get label() {
+      return t("pipelineJob.fieldStrategyLabel");
+    },
+    kind: "select",
+    options: DEPLOY_STRATEGY_OPTIONS,
+  },
+  {
+    key: "restartCommand",
+    get label() {
+      return t("pipelineJob.fieldRestartCommandLabel");
+    },
+    kind: "textarea",
+    monospace: true,
+    placeholder: "docker stack deploy -c compose.yaml app\n# optional post-deploy command",
+    get hint() {
+      return t("pipelineJob.fieldRestartCommandHint");
+    },
+  },
+];
+
 export const JOB_TYPE_SPECS: Record<string, JobTypeSpec> = {
   deploy_kubernetes: {
     type: "deploy_kubernetes",
@@ -912,6 +1005,19 @@ export const JOB_TYPE_SPECS: Record<string, JobTypeSpec> = {
     accent: "green",
     category: "deploy",
     fields: DEPLOY_SSH_FIELDS,
+  },
+  deploy_docker_stack: {
+    type: "deploy_docker_stack",
+    get label() {
+      return t("pipelineJob.typeDeployDockerStackLabel");
+    },
+    get description() {
+      return t("pipelineJob.typeDeployDockerStackDesc");
+    },
+    accent: "green",
+    category: "deploy",
+    fields: DEPLOY_DOCKER_STACK_FIELDS,
+    defaultConfig: { artifactType: "image", strategy: "rolling" },
   },
   deploy_ssh_tag: {
     type: "deploy_ssh_tag",
@@ -1252,6 +1358,7 @@ export const PICKABLE_TYPES: readonly string[] = [
   "deploy_frontend",
   "deploy_ssh",
   "deploy_ssh_tag_image",
+  "deploy_docker_stack",
   "health_check",
   "notify",
   "script",
@@ -1340,7 +1447,12 @@ export function jobTypeLabel(type: string): string {
 /** The set of config keys owned by a type's schema (used to split out raw extras). */
 export function schemaKeys(type: string): Set<string> {
   const spec = JOB_TYPE_SPECS[type];
-  return new Set(spec ? spec.fields.map((f) => f.key) : []);
+  const keys = new Set(spec ? spec.fields.map((f) => f.key) : []);
+  if (type === "deploy_docker_stack") {
+    // 产物类型恒定为 image;容器名/端口/run 参数不再适用。保留旧配置值但不暴露为可编辑字段。
+    for (const hidden of ["artifactType", "containerName", "ports", "runArgs"]) keys.add(hidden);
+  }
+  return keys;
 }
 
 /**

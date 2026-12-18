@@ -308,13 +308,15 @@ func (s *service) deploy(ctx context.Context, in DeployInput, action string) ([]
 	// 4) 按**部署策略**执行(Story 8-8 / FR-8-8):rolling(默认,= 4-5 并行扇出)| canary | blue_green。
 	// 每机独立 goroutine + recover,有界信号量(cap 4)防同时打爆 N 台;单机 panic/失败不连累其它机;
 	// 结果按输入顺序独立收集。策略仅改机群编排(分批门控 / 统一切换),不改单机执行语义。
-	if err := s.validateLocalDockerRuntime(*artifact, in.Config, in.Strategy); err != nil {
-		return nil, err
-	}
-	if artifact.Type == run.ArtifactImage || LocalDockerEnabled(in.Config) {
-		ctx, err = s.beginAttempt(ctx, in.RunID, "deploy")
-		if err != nil {
+	if !DockerStackEnabled(in.Config) {
+		if err := s.validateLocalDockerRuntime(*artifact, in.Config, in.Strategy); err != nil {
 			return nil, err
+		}
+		if artifact.Type == run.ArtifactImage || LocalDockerEnabled(in.Config) {
+			ctx, err = s.beginAttempt(ctx, in.RunID, "deploy")
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	strategy := NormalizeStrategy(in.Strategy)
@@ -422,14 +424,16 @@ func (s *service) DeployForStage(ctx context.Context, runID string, serverIDs []
 		servers = append(servers, srv)
 	}
 
-	if err := s.validateLocalDockerRuntime(*artifact, cfg, strategy); err != nil {
-		return nil, err
-	}
-	if artifact.Type == run.ArtifactImage || LocalDockerEnabled(cfg) {
-		var err error
-		ctx, err = s.beginAttempt(ctx, runID, "stage")
-		if err != nil {
+	if !DockerStackEnabled(cfg) {
+		if err := s.validateLocalDockerRuntime(*artifact, cfg, strategy); err != nil {
 			return nil, err
+		}
+		if artifact.Type == run.ArtifactImage || LocalDockerEnabled(cfg) {
+			var err error
+			ctx, err = s.beginAttempt(ctx, runID, "stage")
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	results := s.deployWithStrategy(ctx, servers, *artifact, cfg, nil, NormalizeStrategy(strategy))
@@ -639,13 +643,15 @@ func (s *service) RetryFailed(ctx context.Context, in RetryInput) ([]TargetResul
 	}
 
 	// 6) 对这些机并行重跑 deployOne(复用产物 + 配置)。
-	if err := s.validateLocalDockerRuntime(*artifact, in.Config, ""); err != nil {
-		return nil, err
-	}
-	if artifact.Type == run.ArtifactImage || LocalDockerEnabled(in.Config) {
-		ctx, err = s.beginAttempt(ctx, in.RunID, "retry")
-		if err != nil {
+	if !DockerStackEnabled(in.Config) {
+		if err := s.validateLocalDockerRuntime(*artifact, in.Config, ""); err != nil {
 			return nil, err
+		}
+		if artifact.Type == run.ArtifactImage || LocalDockerEnabled(in.Config) {
+			ctx, err = s.beginAttempt(ctx, in.RunID, "retry")
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	retried := s.deployFanout(ctx, servers, *artifact, in.Config, in.HealthCheck)
@@ -737,6 +743,9 @@ func (s *service) deployFanout(ctx context.Context, servers []*target.Server, a 
 // 探测通过 → success(message 含"健康检查通过");重试耗尽仍失败 → failed + 人读 message。
 // 执行错误**不上抛**:映射为 status=failed + 人读 message(绝无明文密钥)。
 func (s *service) deployOne(ctx context.Context, srv *target.Server, a run.Artifact, cfg map[string]string, hc *HealthCheck) TargetResult {
+	if DockerStackEnabled(cfg) {
+		return s.deployDockerStackOne(ctx, srv, a, cfg, hc, time.Now().UTC())
+	}
 	if LocalDockerEnabled(cfg) {
 		return s.deployLocalDockerOne(ctx, srv, a, cfg, hc)
 	}

@@ -142,6 +142,32 @@ describe('jobConfigSchema', () => {
     })
   })
 
+  describe('deploy_docker_stack fields', () => {
+    it('exposes the Docker Stack service node with a fixed image artifact type', () => {
+      const spec = JOB_TYPE_SPECS.deploy_docker_stack
+      expect(spec).toBeDefined()
+      expect(spec.label).toBe('部署Docker STACK服务')
+      expect(spec.description).toBe('通过 SSH 部署Docker Stack的应用服务')
+      expect(spec.category).toBe('deploy')
+      expect(spec.defaultConfig?.artifactType).toBe('image')
+      expect(PICKABLE_TYPES).toContain('deploy_docker_stack')
+    })
+
+    it('replaces artifact type/container fields with deployment username and switch command', () => {
+      const fields = JOB_TYPE_SPECS.deploy_docker_stack.fields
+      const keys = fields.map((field) => field.key)
+      expect(keys).toContain('serverId')
+      expect(keys).toContain('deployUsername')
+      expect(keys).toContain('restartCommand')
+      for (const removed of ['artifactType', 'containerName', 'ports', 'runArgs']) {
+        expect(keys).not.toContain(removed)
+      }
+      expect(fields.find((field) => field.key === 'deployUsername')?.label).toBe('部署用户名')
+      const restart = fields.find((field) => field.key === 'restartCommand')
+      expect(restart?.kind).toBe('textarea')
+    })
+  })
+
   describe('build cache fields (build cache · P0)', () => {
     // 脚本类节点(后端 isScriptJob 路径)都暴露 cachePaths/cacheKey 表单字段。
     const SCRIPT_CLASS = ['script', 'custom', 'build_frontend', 'build_backend', 'templated']

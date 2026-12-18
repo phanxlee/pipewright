@@ -289,7 +289,7 @@ func (s *Service) makePlan(ctx context.Context, l lineage, runID string, targets
 					previousSuccess = err == nil && prior.Status == "success"
 				}
 			}
-			if previousSuccess && (n.Type == "deploy_ssh" || n.Type == "deploy_ssh_tag_image" || n.Type == "deploy_ssh_tag" || n.Type == "deploy_ssh_by_tag" || n.Type == "deploy_frontend" || n.Type == "deploy_kubernetes" || n.Type == "notify" || n.Type == "push_image") {
+			if previousSuccess && (n.Type == "deploy_ssh" || n.Type == "deploy_ssh_tag_image" || n.Type == "deploy_ssh_tag" || n.Type == "deploy_ssh_by_tag" || n.Type == "deploy_docker_stack" || n.Type == "deploy_frontend" || n.Type == "deploy_kubernetes" || n.Type == "notify" || n.Type == "push_image") {
 				p.Warnings = append(p.Warnings, Reason{Code: "side_effect_reexecute", NodeKey: n.Key})
 			}
 		} else if r.status == "success" {

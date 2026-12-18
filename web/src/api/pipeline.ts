@@ -19,7 +19,7 @@ export type StageKind = 'source' | 'build' | 'deploy' | 'notify' | 'custom'
 export interface PipelineJob {
   id: string
   name: string
-  /** Free-form token; e.g. git_source | build_image | push_image | check_image | deploy_ssh | deploy_ssh_tag_image | health_check | notify | custom */
+  /** Free-form token; e.g. git_source | build_image | push_image | check_image | deploy_ssh | deploy_ssh_tag_image | deploy_docker_stack | health_check | notify | custom */
   type: string
   /** Card subtitle — may be empty */
   summary: string

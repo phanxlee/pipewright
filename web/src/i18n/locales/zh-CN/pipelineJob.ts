@@ -161,6 +161,12 @@ export default {
   typeDeploySshDesc: '通过 SSH 把产物部署到目标服务器',
   typeDeploySshTagImageLabel: 'SSH 部署TAG镜像',
   typeDeploySshTagImageDesc: '通过 SSH 使用检查镜像节点传递的仓库与标签部署镜像',
+  typeDeployDockerStackLabel: '部署Docker STACK服务',
+  typeDeployDockerStackDesc: '通过 SSH 部署Docker Stack的应用服务',
+  fieldDeployUsernameLabel: '部署用户名',
+  fieldDeployUsernameHint: '用于定位 Docker Stack YAML 路径（~/<username>/stack/<app_path>/compose.yaml）及执行 docker stack 命令；<app_path> 为镜像名去掉 <username>/ 后的部分',
+  fieldStackYamlPathLabel: 'Docker Stack YAML 文件',
+  fieldStackYamlPathHint: '可选，默认 ~/<username>/stack/<app_path>/compose.yaml；支持 <username>、<app_path> 占位符',
 
   // ─── jobConfigSchema · health_check ────────────────────────────────────
   typeHealthCheckLabel: '健康门控',

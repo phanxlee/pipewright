@@ -354,7 +354,7 @@ func (s *Service) exists(ctx context.Context, table, id string) (bool, error) {
 
 func isManagedDeployType(typ string) bool {
 	switch strings.TrimSpace(typ) {
-	case "deploy_ssh", "deploy_ssh_tag_image", "deploy_ssh_tag", "deploy_ssh_by_tag", "deploy_frontend":
+	case "deploy_ssh", "deploy_ssh_tag_image", "deploy_ssh_tag", "deploy_ssh_by_tag", "deploy_docker_stack", "deploy_frontend":
 		return true
 	default:
 		return false

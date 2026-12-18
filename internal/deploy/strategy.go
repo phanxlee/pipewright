@@ -57,6 +57,9 @@ func NormalizeStrategy(s string) string {
 
 // deployWithStrategy 按策略调度多机部署。结果按 servers 输入顺序对齐(稳定可断言)。
 func (s *service) deployWithStrategy(ctx context.Context, servers []*target.Server, a run.Artifact, cfg map[string]string, hc *HealthCheck, strategy string) []TargetResult {
+	if DockerStackEnabled(cfg) {
+		return s.deployFanout(ctx, servers, a, cfg, hc)
+	}
 	if err := s.validateLocalDockerRuntime(a, cfg, strategy); err != nil {
 		results := make([]TargetResult, len(servers))
 		for i, srv := range servers {

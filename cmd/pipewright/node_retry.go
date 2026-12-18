@@ -321,7 +321,7 @@ func (b *nodeRetryBindings) preflight(ctx context.Context, snap runretry.Snapsho
 			continue
 		}
 		active = true
-		if n.Node.Type == "deploy_ssh" || n.Node.Type == "deploy_frontend" {
+		if n.Node.Type == "deploy_ssh" || n.Node.Type == "deploy_frontend" || n.Node.Type == "deploy_docker_stack" {
 			deploying = true
 		}
 		if snap.Compiled == nil {

@@ -116,6 +116,7 @@ func (b *Builder) runCheckImageJob(ctx context.Context, r *run.Run, stage pipeli
 			"digestRepository": repository,
 			"digest":           digest,
 			"tag":              target.tag,
+			"imageName":        target.imageName,
 		},
 	}
 	if err := rep.EmitArtifact(ctx, art); err != nil {
