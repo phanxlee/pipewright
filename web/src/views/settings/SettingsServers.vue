@@ -554,7 +554,7 @@ async function handleTest(s: Server): Promise<void> {
     <Teleport to="body">
     <!-- ─── add / edit modal ──────────────────────────────────────────────────── -->
     <div v-if="modalOpen && (modalMode==='add'?permissions.allowed(permissions.activeTeam,createQuery):permits('server.edit',editingId??''))" class="modal-backdrop settings-dialog" @click.self="closeModal">
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="server-modal-title">
+      <div class="modal modal--server-form" role="dialog" aria-modal="true" aria-labelledby="server-modal-title">
         <h3 id="server-modal-title" class="modal-title">
           {{ modalMode === 'add' ? t('settingsServers.addServer') : t('settingsServers.editServer') }}
         </h3>
@@ -865,7 +865,8 @@ async function handleTest(s: Server): Promise<void> {
   background: var(--color-primary-soft);
   border-color: color-mix(in oklch, var(--color-primary) 35%, transparent);
 }
-.type-badge--container {
+.type-badge--container,
+.type-badge--stack {
   color: var(--color-green);
   background: var(--color-green-soft);
   border-color: var(--color-green-line);
@@ -970,6 +971,9 @@ async function handleTest(s: Server): Promise<void> {
 }
 .modal--wide {
   max-width: min(960px, 92vw);
+}
+.modal--server-form {
+  max-width: 660px;
 }
 .logs-modal-head {
   display: flex;

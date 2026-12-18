@@ -30,7 +30,7 @@ func TestTenantTerminalHTTPRevokesBufferedOutputAndInput(t *testing.T) {
 	}
 	dialer := &permissionContainerDialer{}
 	targets := target.New(db, v, dialer)
-	server, e := targets.Create(ctx, target.CreateInput{Name: "dedicated fixture", Host: "127.0.0.1", User: "fixture", CredentialID: credential.ID})
+	server, e := targets.Create(ctx, target.CreateInput{Name: "dedicated fixture", Type: target.ServerTypeContainer, Host: "127.0.0.1", User: "fixture", CredentialID: credential.ID})
 	if e != nil {
 		t.Fatal(e)
 	}

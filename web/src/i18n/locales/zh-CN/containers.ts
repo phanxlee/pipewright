@@ -3,6 +3,7 @@ export default {
   subtitle: '跨所有已登记服务器,按主机管理容器与镜像',
   countSummary: '· 共 {total} 个容器 · {running} 运行中',
   autoRefresh: '· 每 {n} 秒自动刷新',
+  autoRefreshToggle: '自动刷新',
 
   aiAssistant: '✦ AI 助手',
   prune: '🧹 清理',

@@ -3,6 +3,7 @@ export default {
   subtitle: 'Manage containers and images per host across all registered servers',
   countSummary: '· {total} containers total · {running} running',
   autoRefresh: '· Auto-refreshes every {n}s',
+  autoRefreshToggle: 'Auto refresh',
 
   aiAssistant: '✦ AI Assistant',
   prune: '🧹 Prune',

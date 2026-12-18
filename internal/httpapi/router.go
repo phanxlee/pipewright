@@ -859,6 +859,8 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		// Compose/Stacks —— 列表(只读)+ 部署(贴 yaml → up)+ start/stop/restart/down。
 		// 项目名严格白名单 + array 化;compose 内容经 Upload 落文件(非 shell 注入面)。写过 CSRF + 审计。
 		ar.Get("/servers/{id}/stacks", makeServerStacksHandler(target.ForContainerAction(sv, "container.inspect")))
+		// Stack 页节点服务清单:固定只读命令 `docker service ls`,不接受用户输入。
+		ar.Get("/servers/{id}/stack-services", makeServerStackServicesHandler(target.ForContainerAction(sv, "container.inspect")))
 		ar.Get("/servers/{id}/stacks/{name}", makeServerStackDetailHandler(target.ForContainerAction(sv, "container.inspect")))
 		ar.Post("/servers/{id}/stacks/deploy", makeStackDeployHandler(target.ForContainerAction(sv, "container.operate"), aud))
 		ar.Post("/servers/{id}/stacks/action", makeStackActionHandler(target.ForContainerAction(sv, "container.operate"), aud))

@@ -259,7 +259,7 @@ func TestServerLogsStreamSSE(t *testing.T) {
 // createServerAPI 经 API 建一台服务器,返回 id。
 func createServerAPI(t *testing.T, client *http.Client, srvURL, csrf, credID string) string {
 	t.Helper()
-	body := `{"name":"s1","host":"127.0.0.1","port":22,"user":"deploy","credentialId":"` + credID + `"}`
+	body := `{"name":"s1","type":"container","host":"127.0.0.1","port":22,"user":"deploy","credentialId":"` + credID + `"}`
 	resp := doJSON(t, client, http.MethodPost, srvURL+"/api/servers", csrf, body)
 	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()

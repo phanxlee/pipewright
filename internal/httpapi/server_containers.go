@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -237,6 +238,8 @@ func makeAllServerContainersHandler(svc target.Service) http.HandlerFunc {
 			return
 		}
 
+		// 只采集属性为 container 的服务器(容器页只展示容器主机;stack/vm 跳过)。
+		servers = slices.DeleteFunc(servers, func(s *target.Server) bool { return s.Type != target.ServerTypeContainer })
 		items := make([]serverContainersDTO, len(servers))
 		sem := make(chan struct{}, containersConcurrency)
 		var wg sync.WaitGroup

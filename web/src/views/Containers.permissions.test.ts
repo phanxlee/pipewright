@@ -17,9 +17,10 @@ vi.mock('../composables/useConfirm',()=>({useConfirm:()=>({open:confirmation})})
 const releases:Array<()=>void>=[]
 let wrapper:ReturnType<typeof mount>|undefined
 const group=(id:string):ServerContainers=>({serverId:id,reachable:true,runtime:'docker',error:'',total:1,running:1,collectedAt:'',containers:[{id:'cid',names:'private-'+id,image:'img',state:'running',status:'running',ports:'',createdAt:''}]})
+const containerServer=(id:string)=>({id,name:'Host '+id,type:'container' as const,host:'host',port:22,user:'u',credentialId:'c',credentialName:'C',createdAt:'',updatedAt:''})
 beforeEach(()=>{
  setActivePinia(createPinia());vi.clearAllMocks();useSessionStore().setUser({username:'member',userId:'u',multiTenant:true});usePermissionStore().setTeam('a')
- vi.mocked(listServers).mockResolvedValue([])
+ vi.mocked(listServers).mockResolvedValue([containerServer('a'),containerServer('b')])
  vi.mocked(access.decisions).mockImplementation(async(team,queries)=>({teamId:team,userId:'u',catalogVersion:1,modeEpoch:1,revision:1,allowed:queries.map(q=>q.action==='container.inspect' && q.resourceId===team)}))
 })
 afterEach(()=>{releases.splice(0).forEach(release=>release());wrapper?.unmount();wrapper=undefined})

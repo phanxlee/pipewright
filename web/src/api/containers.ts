@@ -161,6 +161,30 @@ export async function removeImage(id: string, image: string, force = false, opti
   return http.post<ImageActionResult>(`/api/servers/${id}/images/remove`, { image, force }, options)
 }
 
+/** Stack node service as reported by `docker service ls` (swarm services). */
+export interface DockerStackService {
+  id: string
+  name: string
+  mode: string
+  replicas: string
+  image: string
+  ports: string
+}
+
+export interface ServerStackServices {
+  serverId: string
+  reachable: boolean
+  runtime: string
+  error: string
+  services: DockerStackService[]
+  collectedAt: string
+}
+
+/** List swarm services on one stack node (`docker service ls`, read-only). */
+export async function getServerStackServices(id: string, options?: HttpOptions): Promise<ServerStackServices> {
+  return http.get<ServerStackServices>(`/api/servers/${id}/stack-services`, options)
+}
+
 // ─── Compose / Stacks ────────────────────────────────────────────────────────
 
 /** One compose project as reported by `docker compose ls`. */

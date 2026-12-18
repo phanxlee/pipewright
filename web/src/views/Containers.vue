@@ -55,6 +55,20 @@ const refreshing = ref(false)
 
 const POLL_MS = 12_000
 let timer: ReturnType<typeof setInterval> | null = null
+const autoRefresh = ref(false)
+
+function syncAutoRefreshTimer(): void {
+  if (timer) {
+    clearInterval(timer)
+    timer = null
+  }
+  if (autoRefresh.value && session.user && !session.isNetworkError) {
+    timer = setInterval(() => {
+      if (!document.hidden) void load()
+    }, POLL_MS)
+  }
+}
+watch(autoRefresh, syncAutoRefreshTimer)
 
 const authorizedGroups=computed(()=>groups.value.filter(g=>can('container.inspect',g.serverId)))
 
@@ -264,7 +278,8 @@ async function load(): Promise<void> {
     const m = new Map<string, Server>()
     for (const s of servers) m.set(s.id, s)
     serverById.value = m
-    groups.value = items
+    const containerIds = new Set(servers.filter((s) => s.type === 'container').map((s) => s.id))
+    groups.value = items.filter((g) => containerIds.has(g.serverId))
     loadState.value = 'idle'
   } catch (err) {
     if(current!==requestSequence || identity!==generation) return
@@ -288,6 +303,7 @@ watch([()=>permissions.activeTeam,()=>session.user,()=>session.isNetworkError],(
  generation++;requestSequence++
  groups.value=[];serverById.value=new Map();clearSelection();bulkMode.value=false
  logsTarget.value=null;inspectTarget.value=null;diagnoseTarget.value=null;showCreate.value=false;showPrune.value=false;showAi.value=false
+ syncAutoRefreshTimer()
  if(session.user && !session.isNetworkError) void load()
 },{flush:'sync'})
 watch(()=>[logsTarget.value && can('container.inspect',logsTarget.value.serverId),inspectTarget.value && can('container.inspect',inspectTarget.value.serverId),diagnoseTarget.value && can('container.diagnose',diagnoseTarget.value.serverId)],([logs,inspect,diagnose])=>{
@@ -297,10 +313,14 @@ watch(()=>[logsTarget.value && can('container.inspect',logsTarget.value.serverId
 })
 onMounted(() => {
   void load()
-  timer = setInterval(() => void load(), POLL_MS)
+  syncAutoRefreshTimer()
 })
 onUnmounted(() => {
-  lifeController.abort();generation++;requestSequence++; if (timer) clearInterval(timer)
+  lifeController.abort();generation++;requestSequence++
+  if (timer) {
+    clearInterval(timer)
+    timer = null
+  }
 })
 </script>
 
@@ -314,10 +334,14 @@ onUnmounted(() => {
           <span v-if="totalContainers > 0" class="view-sub__count">
             {{ t('containers.countSummary', { total: totalContainers, running: runningContainers }) }}
           </span>
-          <span class="view-sub__count">{{ t('containers.autoRefresh', { n: POLL_MS / 1000 }) }}</span>
+          <span v-if="autoRefresh" class="view-sub__count">{{ t('containers.autoRefresh', { n: POLL_MS / 1000 }) }}</span>
         </p>
       </div>
       <div class="header-actions">
+        <label class="auto-refresh-toggle">
+          <input v-model="autoRefresh" type="checkbox" class="auto-refresh-toggle__input" />
+          <span>{{ t('containers.autoRefreshToggle') }}</span>
+        </label>
         <AppButton variant="ai" @click="showAi = true">{{ t('containers.aiAssistant') }}</AppButton>
         <PermissionGate :query="firstOperationQuery"><AppButton variant="default" :disabled="creatableServers.length === 0" @click="showPrune = true">
           {{ t('containers.prune') }}
@@ -513,6 +537,24 @@ onUnmounted(() => {
   gap: 10px;
   flex-wrap: wrap;
   max-inline-size: 100%;
+}
+.auto-refresh-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  font-size: var(--text-label);
+  color: var(--color-dim);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.auto-refresh-toggle__input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--color-primary);
+  cursor: pointer;
 }
 .view-title {
   margin: 0;
