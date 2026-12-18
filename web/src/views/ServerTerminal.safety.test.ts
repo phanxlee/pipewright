@@ -588,13 +588,13 @@ it('only accepts the currently displayed local suggestion into the same terminal
 
 
 describe('remaining standalone terminal surface controls',()=>{
-  it('clicks close to release the current mocked transport and return to server settings',async()=>{
+  it('clicks close to release the current mocked transport and fall back to the server status page',async()=>{
     const w=await open()
     const current=m.connections.at(-1)!
     await w.findAll('.top button').find(item=>item.text()==='Close')!.trigger('click')
     await flushPromises()
     expect(current.close).toHaveBeenCalledOnce()
-    expect(m.push).toHaveBeenCalledExactlyOnceWith({name:'settings-servers'})
+    expect(m.push).toHaveBeenCalledExactlyOnceWith({name:'server-status'})
     m.input('ls')
     expect(m.send).not.toHaveBeenCalled()
     expect(previewTerminal).not.toHaveBeenCalled()
@@ -622,6 +622,18 @@ describe('remaining standalone terminal surface controls',()=>{
     expect(m.send).not.toHaveBeenCalled()
     expect(previewTerminal).not.toHaveBeenCalled()
     expect(completeCommand).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['stacks', 'stacks'],
+    ['containers', 'containers'],
+    ['', 'server-status'],
+    ['unknown', 'server-status'],
+  ] as const)('closes back to the originating page for from=%j', async (from, target) => {
+    route.query = from ? { from } : {}
+    await open()
+    await button('Close').trigger('click')
+    expect(m.push).toHaveBeenCalledExactlyOnceWith({ name: target })
   })
 
   it('copies the current selection from the surface and context menu and keeps all menu actions local',async()=>{

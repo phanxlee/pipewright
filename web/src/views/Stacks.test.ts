@@ -150,7 +150,7 @@ it('opens the server terminal for the exact stack node with terminal and credent
   const buttons = w.findAll('.stack-card')[0]!.findAll('button').filter((b) => b.text() === '终端')
   expect(buttons).toHaveLength(1)
   await buttons[0]!.trigger('click')
-  expect(resolve).toHaveBeenCalledWith({ name: 'server-terminal', params: { id: 's1' } })
+  expect(resolve).toHaveBeenCalledWith({ name: 'server-terminal', params: { id: 's1' }, query: { from: 'stacks' } })
   expect(open).toHaveBeenCalledWith('/servers/s1/terminal', '_blank', 'noopener')
 
   vi.mocked(access.decisions).mockImplementation(async (team, queries) => ({

@@ -120,7 +120,7 @@ function terminalQueries(s: Server): PermissionQuery[] {
 
 function openTerminal(s: Server): void {
   if (!terminalQueries(s).every((q) => permissions.allowed(permissions.activeTeam, q))) return
-  const route = router.resolve({ name: 'server-terminal', params: { id: s.id } })
+  const route = router.resolve({ name: 'server-terminal', params: { id: s.id }, query: { from: 'stacks' } })
   window.open(route.href, '_blank', 'noopener')
 }
 

@@ -848,7 +848,11 @@ function disconnect(): void {
 
 function closePage(): void {
   disconnect()
-  router.push({ name: 'server-status' })
+  // 关闭后回到打开终端前的来源页面(仅接受明确白名单,避免任意跳转)。
+  const from = String(route.query.from ?? '')
+  if (from === 'stacks') router.push({ name: 'stacks' })
+  else if (from === 'containers') router.push({ name: 'containers' })
+  else router.push({ name: 'server-status' })
 }
 
 // ─── 剪贴板 / 选中复制 / 右键菜单 ─────────────────────────────────────────────────
