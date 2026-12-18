@@ -2,7 +2,7 @@ package deploy
 
 // docker_stack.go 实现流水线「部署Docker STACK服务」节点:
 //   1. 取检查镜像节点传递的 image 产物,解析 <repo>:<tag>;
-//   2. 经 SSH 读取目标机上的 Docker Stack YAML(默认 ~/<username>/stack/<app_path>/compose.yaml),
+//   2. 经 SSH 读取目标机上的 Docker Stack YAML(默认 ~/stack/<app_path>/compose.yaml),
 //      将引用该仓库的 image 更新为本次 <repo>:<tag>,再写回原路径;
 //   3. 以部署用户名执行 `docker stack deploy -c <yaml> <stack>`;
 //   4. 可选执行任务配置的切换命令(多行,set -e 逐行执行,工作目录为 YAML 所在目录)。
@@ -27,7 +27,7 @@ const (
 	DockerStackModeKey = "deployDockerStackMode"
 
 	dockerStackMaxFileBytes = 512 << 10
-	dockerStackDefaultPath  = "~/<username>/stack/<app_path>/compose.yaml"
+	dockerStackDefaultPath  = "~/stack/<app_path>/compose.yaml"
 )
 
 var (

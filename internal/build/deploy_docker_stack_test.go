@@ -19,7 +19,7 @@ func TestRunDeployJobDockerStackForcesImageModeAndPassesStackConfig(t *testing.T
 		"ports":          "8080:80",
 		"runArgs":        "-e SECRET=ignored",
 		"deployUsername": "alice",
-		"stackYamlPath":  "~/<username>/stack/<app_path>/compose.yaml",
+		"stackYamlPath":  "~/stack/<app_path>/compose.yaml",
 		"restartCommand": "docker stack ps app\nfree -m",
 	}}
 	if err := b.runDeployJob(context.Background(), rep, job, "run", nil); err != nil {
@@ -28,7 +28,7 @@ func TestRunDeployJobDockerStackForcesImageModeAndPassesStackConfig(t *testing.T
 	if dep.gotCfg["artifactType"] != "image" || dep.gotCfg[deploy.DockerStackModeKey] != "true" {
 		t.Fatalf("stack mode not injected: %+v", dep.gotCfg)
 	}
-	if dep.gotCfg["deployUsername"] != "alice" || dep.gotCfg["stackYamlPath"] != "~/<username>/stack/<app_path>/compose.yaml" {
+	if dep.gotCfg["deployUsername"] != "alice" || dep.gotCfg["stackYamlPath"] != "~/stack/<app_path>/compose.yaml" {
 		t.Fatalf("stack config lost: %+v", dep.gotCfg)
 	}
 	if dep.gotCfg["restartCommand"] != "docker stack ps app\nfree -m" {

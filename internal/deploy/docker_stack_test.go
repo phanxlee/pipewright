@@ -44,7 +44,7 @@ func stackClosure(home string, yamlPath string) func(string, []string) (*target.
 }
 
 func TestDockerStackDeployUpdatesYAMLDeploysAndRunsSwitchCommand(t *testing.T) {
-	const yamlPath = "/home/deploy/deploy/stack/app/compose.yaml"
+	const yamlPath = "/home/deploy/stack/app/compose.yaml"
 	tgt := &stubTarget{execFn: stackClosure("/home/deploy", yamlPath)}
 	srv := seedServer(t, tgt, "stack-1")
 	a := stackArtifact("reg.invalid/deploy/app", "deploy/app", "v2")
@@ -72,7 +72,7 @@ func TestDockerStackDeployUpdatesYAMLDeploysAndRunsSwitchCommand(t *testing.T) {
 	}
 	foundSwitch := false
 	for _, cmd := range tgt.calls {
-		if len(cmd) == 4 && cmd[0] == "sh" && cmd[1] == "-c" && strings.Contains(cmd[2], "set -e") && strings.Contains(cmd[2], "docker stack ps app") && cmd[3] == "/home/deploy/deploy/stack/app" {
+		if len(cmd) == 4 && cmd[0] == "sh" && cmd[1] == "-c" && strings.Contains(cmd[2], "set -e") && strings.Contains(cmd[2], "docker stack ps app") && cmd[3] == "/home/deploy/stack/app" {
 			foundSwitch = true
 		}
 	}
@@ -134,7 +134,7 @@ func hasExactCmd(calls [][]string, want []string) bool {
 }
 
 func TestDockerStackDeployDefaultPathUsesTargetUserHome(t *testing.T) {
-	const yamlPath = "/home/alice/alice/stack/app/compose.yaml"
+	const yamlPath = "/home/alice/stack/app/compose.yaml"
 	tgt := &stubTarget{execFn: func(_ string, cmd []string) (*target.ExecResult, error) {
 		if len(cmd) == 9 && strings.Join(cmd[:8], " ") == "sudo -n -i -u alice -- sh -c" && strings.Contains(cmd[8], "HOME") {
 			return &target.ExecResult{ExitCode: 0, Stdout: "/home/alice\n"}, nil
@@ -170,7 +170,7 @@ func TestDockerStackDeployRejectsMissingUsernameAndUnknownImageBeforeRemoteWrite
 		t.Fatalf("missing username reached remote: %+v calls=%v", res, tgt.calls)
 	}
 	// No matching service image and more than one service image -> fail without overwriting yaml.
-	const yamlPath = "/home/deploy/deploy/stack/app/compose.yaml"
+	const yamlPath = "/home/deploy/stack/app/compose.yaml"
 	tgt = &stubTarget{execFn: stackClosure("/home/deploy", yamlPath)}
 	srv = seedServer(t, tgt, "stack-2")
 	if res := s.deployDockerStackOne(context.Background(), srv, stackArtifact("other.invalid/repo", "deploy/app", "v2"), map[string]string{"deployUsername": "deploy"}, nil, time.Now().UTC()); res.Status != run.TargetFailed || len(tgt.uploads) != 0 {
@@ -181,7 +181,7 @@ func TestDockerStackDeployRejectsMissingUsernameAndUnknownImageBeforeRemoteWrite
 func TestDeployForStageDockerStackUsesCheckedImageWithoutPullOrRun(t *testing.T) {
 	db := testDB(t)
 	rsvc := run.New(db)
-	const yamlPath = "/home/deploy/deploy/stack/app/compose.yaml"
+	const yamlPath = "/home/deploy/stack/app/compose.yaml"
 	tgt := &stubTarget{execFn: stackClosure("/home/deploy", yamlPath)}
 	srv := seedServer(t, tgt, "stack-stage")
 	runID, _ := seedSuccessRunWithArtifact(t, db, rsvc, run.ArtifactImage, "reg.invalid/deploy/app:v5")

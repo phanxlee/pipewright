@@ -165,9 +165,9 @@ export default {
   typeDeployDockerStackDesc: 'Deploy Docker Stack application services over SSH',
   fieldDockerStackRestartCommandHint: 'Optional, multi-line (set -e, line by line); runs in the directory containing the Docker Stack YAML file after deployment, for switching/reloading; the deployment fails if any command fails',
   fieldDeployUsernameLabel: 'Deployment username',
-  fieldDeployUsernameHint: 'Used to locate the Docker Stack YAML path (~/<username>/stack/<app_path>/compose.yaml) and run docker stack commands; <app_path> is the image name after removing <username>/',
+  fieldDeployUsernameHint: 'Deployment username; used to locate the Docker Stack YAML path under its home directory (default ~/stack/<app_path>/compose.yaml) and run docker stack commands; <app_path> is the image name after removing <username>/',
   fieldStackYamlPathLabel: 'Docker Stack YAML file',
-  fieldStackYamlPathHint: 'Optional; defaults to ~/<username>/stack/<app_path>/compose.yaml; supports <username> and <app_path> placeholders',
+  fieldStackYamlPathHint: 'Optional; defaults to ~/stack/<app_path>/compose.yaml; supports <username> and <app_path> placeholders',
 
   // ─── jobConfigSchema · health_check ────────────────────────────────────
   typeHealthCheckLabel: 'Health gate',

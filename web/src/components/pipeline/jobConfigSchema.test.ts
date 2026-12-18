@@ -150,6 +150,7 @@ describe('jobConfigSchema', () => {
       expect(spec.description).toBe('通过 SSH 部署Docker Stack的应用服务')
       expect(spec.category).toBe('deploy')
       expect(spec.defaultConfig?.artifactType).toBe('image')
+      expect(spec.defaultConfig?.stackYamlPath).toBe('~/stack/<app_path>/compose.yaml')
       expect(PICKABLE_TYPES).toContain('deploy_docker_stack')
     })
 
@@ -163,6 +164,9 @@ describe('jobConfigSchema', () => {
         expect(keys).not.toContain(removed)
       }
       expect(fields.find((field) => field.key === 'deployUsername')?.label).toBe('部署用户名')
+      const yamlPath = fields.find((field) => field.key === 'stackYamlPath')
+      expect(yamlPath?.placeholder).toBe('~/stack/<app_path>/compose.yaml')
+      expect(yamlPath?.hint).toContain('默认 ~/stack/<app_path>/compose.yaml')
       const restart = fields.find((field) => field.key === 'restartCommand')
       expect(restart?.kind).toBe('textarea')
       expect(restart?.hint).toContain('Docker Stack YAML 文件所在目录')

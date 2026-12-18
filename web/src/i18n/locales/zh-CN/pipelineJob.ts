@@ -165,9 +165,9 @@ export default {
   typeDeployDockerStackDesc: '通过 SSH 部署Docker Stack的应用服务',
   fieldDockerStackRestartCommandHint: '可选，多行（set -e 逐行执行）；部署后在 Docker Stack YAML 文件所在目录执行，用于切换/重载；任意一行失败则本次部署失败',
   fieldDeployUsernameLabel: '部署用户名',
-  fieldDeployUsernameHint: '用于定位 Docker Stack YAML 路径（~/<username>/stack/<app_path>/compose.yaml）及执行 docker stack 命令；<app_path> 为镜像名去掉 <username>/ 后的部分',
+  fieldDeployUsernameHint: '部署用户名，用于定位其主目录下的 Docker Stack YAML 路径（默认 ~/stack/<app_path>/compose.yaml）并执行 docker stack 命令；<app_path> 为镜像名去掉 <username>/ 后的部分',
   fieldStackYamlPathLabel: 'Docker Stack YAML 文件',
-  fieldStackYamlPathHint: '可选，默认 ~/<username>/stack/<app_path>/compose.yaml；支持 <username>、<app_path> 占位符',
+  fieldStackYamlPathHint: '可选，默认 ~/stack/<app_path>/compose.yaml；支持 <username>、<app_path> 占位符',
 
   // ─── jobConfigSchema · health_check ────────────────────────────────────
   typeHealthCheckLabel: '健康门控',

@@ -637,7 +637,7 @@ const DEPLOY_DOCKER_STACK_FIELDS: JobField[] = [
     },
     kind: "text",
     monospace: true,
-    placeholder: "~/<username>/stack/<app_path>/compose.yaml",
+    placeholder: "~/stack/<app_path>/compose.yaml",
     get hint() {
       return t("pipelineJob.fieldStackYamlPathHint");
     },
@@ -1017,7 +1017,11 @@ export const JOB_TYPE_SPECS: Record<string, JobTypeSpec> = {
     accent: "green",
     category: "deploy",
     fields: DEPLOY_DOCKER_STACK_FIELDS,
-    defaultConfig: { artifactType: "image", strategy: "rolling" },
+    defaultConfig: {
+      artifactType: "image",
+      strategy: "rolling",
+      stackYamlPath: "~/stack/<app_path>/compose.yaml",
+    },
   },
   deploy_ssh_tag: {
     type: "deploy_ssh_tag",
