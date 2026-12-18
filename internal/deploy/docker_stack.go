@@ -368,26 +368,8 @@ func (s *service) deployDockerStackOne(ctx context.Context, srv *target.Server, 
 	}
 
 	stackName := dockerStackName(appPath)
-	deployArgv := dockerStackAsUser(srv, username, []string{"docker", "stack", "deploy", "-c", yamlPath, stackName})
-	out, err = s.exec(ctx, srv.ID, deployArgv)
-	if err != nil {
-		return fail("docker stack deploy 失败:" + humanExecError(err))
-	}
-	if out == nil || out.ExitCode != 0 {
-		msg := "docker stack deploy 失败"
-		if out != nil {
-			detail := strings.TrimSpace(out.Stderr)
-			if detail == "" {
-				detail = strings.TrimSpace(out.Stdout)
-			}
-			if detail != "" {
-				msg += ":" + truncate(detail)
-			}
-		}
-		return fail(msg)
-	}
-
 	if rc := strings.TrimSpace(cfg["restartCommand"]); rc != "" {
+		// 配置了切换脚本时,不再执行默认的 docker stack deploy;在 compose 文件所在目录执行脚本。
 		script := "cd \"$0\" && set -e\n" + rc
 		cmd := dockerStackAsUser(srv, username, []string{"sh", "-c", script, path.Dir(yamlPath)})
 		out, err = s.exec(ctx, srv.ID, cmd)
@@ -400,6 +382,26 @@ func (s *service) deployDockerStackOne(ctx context.Context, srv *target.Server, 
 				code = out.ExitCode
 			}
 			return fail(fmt.Sprintf("切换命令执行失败(退出码 %d)", code))
+		}
+	} else {
+		// 未配置切换脚本时,使用 docker stack deploy 部署更新后的 compose 文件。
+		deployArgv := dockerStackAsUser(srv, username, []string{"docker", "stack", "deploy", "-c", yamlPath, stackName})
+		out, err = s.exec(ctx, srv.ID, deployArgv)
+		if err != nil {
+			return fail("docker stack deploy 失败:" + humanExecError(err))
+		}
+		if out == nil || out.ExitCode != 0 {
+			msg := "docker stack deploy 失败"
+			if out != nil {
+				detail := strings.TrimSpace(out.Stderr)
+				if detail == "" {
+					detail = strings.TrimSpace(out.Stdout)
+				}
+				if detail != "" {
+					msg += ":" + truncate(detail)
+				}
+			}
+			return fail(msg)
 		}
 	}
 	if hc.enabled() {

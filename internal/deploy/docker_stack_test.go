@@ -43,7 +43,7 @@ func stackClosure(home string, yamlPath string) func(string, []string) (*target.
 	}
 }
 
-func TestDockerStackDeployUpdatesYAMLDeploysAndRunsSwitchCommand(t *testing.T) {
+func TestDockerStackDeployUpdatesYAMLAndRunsSwitchScriptInsteadOfDefaultDeploy(t *testing.T) {
 	const yamlPath = "/home/deploy/stack/app/compose.yaml"
 	tgt := &stubTarget{execFn: stackClosure("/home/deploy", yamlPath)}
 	srv := seedServer(t, tgt, "stack-1")
@@ -64,8 +64,8 @@ func TestDockerStackDeployUpdatesYAMLDeploysAndRunsSwitchCommand(t *testing.T) {
 	if !strings.Contains(text, "image: reg.invalid/deploy/app:v2") || !strings.Contains(text, "image: redis:7") || strings.Contains(text, "reg.invalid/deploy/app:old") {
 		t.Fatalf("updated yaml wrong:\n%s", text)
 	}
-	if !hasCmd(tgt.calls, "docker", "stack", "deploy", "-c", yamlPath, "app") {
-		t.Fatalf("missing docker stack deploy: %v", tgt.calls)
+	if hasCmd(tgt.calls, "docker", "stack", "deploy") {
+		t.Fatalf("switch script must replace default docker stack deploy: %v", tgt.calls)
 	}
 	if hasCmd(tgt.calls, "docker", "pull") || hasCmd(tgt.calls, "docker", "run") {
 		t.Fatalf("stack deploy must not use pull/run: %v", tgt.calls)
@@ -99,9 +99,8 @@ func TestDockerStackDeployRunsAsConfiguredUserAndCustomPath(t *testing.T) {
 	if _, ok := tgt.uploads[yamlPath]; !ok {
 		t.Fatalf("custom yaml path not used: %+v", tgt.uploads)
 	}
-	deployCmd := []string{"sudo", "-n", "-i", "-u", "alice", "--", "docker", "stack", "deploy", "-c", yamlPath, "app"}
-	if !hasExactCmd(tgt.calls, deployCmd) {
-		t.Fatalf("docker stack deploy not executed as alice with login environment: %v", tgt.calls)
+	if hasCmd(tgt.calls, "docker", "stack", "deploy") {
+		t.Fatalf("switch script must replace default docker stack deploy: %v", tgt.calls)
 	}
 	okSwitch := false
 	for _, cmd := range tgt.calls {

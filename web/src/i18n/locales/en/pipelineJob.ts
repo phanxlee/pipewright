@@ -163,7 +163,7 @@ export default {
   typeDeploySshTagImageDesc: 'Deploy an image over SSH using the repository and tag passed from the check image node',
   typeDeployDockerStackLabel: 'Deploy Docker Stack service',
   typeDeployDockerStackDesc: 'Deploy Docker Stack application services over SSH',
-  fieldDockerStackRestartCommandHint: 'Optional, multi-line (set -e, line by line); runs in the directory containing the Docker Stack YAML file after deployment, for switching/reloading; the deployment fails if any command fails',
+  fieldDockerStackRestartCommandHint: 'Optional, multi-line (set -e, line by line); when set, runs this script in the directory containing the Docker Stack YAML file instead of the default docker stack deploy; the deployment fails if any command fails',
   fieldDeployUsernameLabel: 'Deployment username',
   fieldDeployUsernameHint: 'Deployment username; used to locate the Docker Stack YAML path under its home directory (default ~/stack/<app_path>/compose.yaml) and run docker stack commands; <app_path> is the image name after removing <username>/',
   fieldStackYamlPathLabel: 'Docker Stack YAML file',
