@@ -70,14 +70,22 @@ func TestDockerStackDeployUpdatesYAMLAndRunsSwitchScriptInsteadOfDefaultDeploy(t
 	if hasCmd(tgt.calls, "docker", "pull") || hasCmd(tgt.calls, "docker", "run") {
 		t.Fatalf("stack deploy must not use pull/run: %v", tgt.calls)
 	}
-	foundSwitch := false
+	if len(tgt.uploads) != 1 {
+		t.Fatalf("switch script must not be uploaded as temp file: %v", tgt.uploads)
+	}
+	foundPipe := false
 	for _, cmd := range tgt.calls {
-		if len(cmd) == 4 && cmd[0] == "sh" && cmd[1] == "-c" && strings.Contains(cmd[2], "set -e") && strings.Contains(cmd[2], "docker stack ps app") && cmd[3] == "/home/deploy/stack/app" {
-			foundSwitch = true
+		if len(cmd) == 3 && cmd[0] == "sh" && cmd[1] == "-c" &&
+			strings.Contains(cmd[2], "/home/deploy/stack/app") &&
+			strings.Contains(cmd[2], " || exit 1") &&
+			strings.Contains(cmd[2], "docker stack ps app") &&
+			strings.Contains(cmd[2], "free -m") &&
+			strings.HasSuffix(cmd[2], "| sh -s") {
+			foundPipe = true
 		}
 	}
-	if !foundSwitch {
-		t.Fatalf("multi-line switch command not executed in stack dir: %v", tgt.calls)
+	if !foundPipe {
+		t.Fatalf("multi-line switch script not piped to target shell: %v", tgt.calls)
 	}
 }
 
@@ -102,14 +110,21 @@ func TestDockerStackDeployRunsAsConfiguredUserAndCustomPath(t *testing.T) {
 	if hasCmd(tgt.calls, "docker", "stack", "deploy") {
 		t.Fatalf("switch script must replace default docker stack deploy: %v", tgt.calls)
 	}
-	okSwitch := false
+	if len(tgt.uploads) != 1 {
+		t.Fatalf("switch script must not be uploaded as temp file: %v", tgt.uploads)
+	}
+	foundPipe := false
 	for _, cmd := range tgt.calls {
-		if len(cmd) == 10 && strings.Join(cmd[:8], " ") == "sudo -n -i -u alice -- sh -c" && strings.Contains(cmd[8], "echo switched") && cmd[9] == "/root/alice/stacks/app" {
-			okSwitch = true
+		if len(cmd) == 3 && cmd[0] == "sh" && cmd[1] == "-c" &&
+			strings.Contains(cmd[2], "/root/alice/stacks/app") &&
+			strings.Contains(cmd[2], " || exit 1") &&
+			strings.Contains(cmd[2], "echo switched") &&
+			strings.HasSuffix(cmd[2], "| sudo -n -i -u alice -- sh -s") {
+			foundPipe = true
 		}
 	}
-	if !okSwitch {
-		t.Fatalf("switch command not executed as alice: %v", tgt.calls)
+	if !foundPipe {
+		t.Fatalf("switch script not piped to target user shell: %v", tgt.calls)
 	}
 }
 

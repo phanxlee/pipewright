@@ -312,6 +312,10 @@ func (s *service) resolveDockerStackYAMLPath(ctx context.Context, srv *target.Se
 	return clean, nil
 }
 
+func dockerStackShellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 func dockerStackAsUser(srv *target.Server, username string, argv []string) []string {
 	if srv == nil || srv.User == "" || srv.User == username {
 		return argv
@@ -370,9 +374,12 @@ func (s *service) deployDockerStackOne(ctx context.Context, srv *target.Server, 
 	stackName := dockerStackName(appPath)
 	if rc := strings.TrimSpace(cfg["restartCommand"]); rc != "" {
 		// 配置了切换脚本时,不再执行默认的 docker stack deploy;在 compose 文件所在目录执行脚本。
-		script := "cd \"$0\" && set -e\n" + rc
-		cmd := dockerStackAsUser(srv, username, []string{"sh", "-c", script, path.Dir(yamlPath)})
-		out, err = s.exec(ctx, srv.ID, cmd)
+		// sudo -i 会把参数重新拼接给登录 shell,多行/引号脚本不能直接作为 sudo 参数传递;
+		// 因此由登录用户在本地 shell 中把脚本通过 stdin 管道交给目标用户的 sh -s,
+		// 不落临时文件,也避免引号/换行被 sudo -i 破坏。
+		script := "cd " + dockerStackShellQuote(path.Dir(yamlPath)) + " || exit 1\nset -e\n" + rc + "\n"
+		pipeCmd := "printf '%s' " + dockerStackShellQuote(script) + " | " + strings.Join(dockerStackAsUser(srv, username, []string{"sh", "-s"}), " ")
+		out, err = s.exec(ctx, srv.ID, []string{"sh", "-c", pipeCmd})
 		if err != nil {
 			return fail("切换命令执行失败:" + humanExecError(err))
 		}
