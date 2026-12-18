@@ -15,6 +15,7 @@ import {
 import {
   listRuns,
   cleanupRuns,
+  forceCleanupRuns,
   triggerManual,
   type RunListItem,
   type RunStatus,
@@ -578,6 +579,7 @@ const selectedRunIds = ref<string[]>([]);
 const selectedSet = computed(() => new Set(selectedRunIds.value));
 const cleanupConfirmOpen = ref(false);
 const cleanupMode = ref<"selected" | "filtered">("selected");
+const cleanupForce = ref(false);
 const cleanupBusy = ref(false);
 const cleanupError = ref("");
 const cleanupMessage = ref("");
@@ -606,6 +608,15 @@ const canCleanupByFilter = computed(
     isDeletableRun(statusFilter.value as RunStatus),
 );
 const cleanupConfirmSummary = computed(() => {
+  if (cleanupForce.value) {
+    if (cleanupMode.value === "selected")
+      return t("runs.forceCleanupSelectedSummary", {
+        n: selectedRunIds.value.length,
+      });
+    return appliedHasFilters.value
+      ? t("runs.forceCleanupFilteredSummary")
+      : t("runs.forceCleanupAllSummary");
+  }
   if (cleanupMode.value === "selected")
     return t("runs.cleanupSelectedSummary", {
       n: selectedRunIds.value.length,
@@ -646,12 +657,26 @@ function toggleSelectAll(event: Event): void {
   cleanupMessage.value = "";
 }
 
-function openCleanupConfirm(mode: "selected" | "filtered"): void {
+function openCleanupConfirm(
+  mode: "selected" | "filtered",
+  force = false,
+): void {
   if (!canManageCleanup.value || cleanupBusy.value) return;
   if (mode === "selected" && !selectedRunIds.value.length) return;
+  if (mode === "filtered" && force && !canCleanupByFilter.value) return;
   cleanupMode.value = mode;
+  cleanupForce.value = force;
   cleanupError.value = "";
   cleanupConfirmOpen.value = true;
+}
+
+function openForceCleanupConfirm(): void {
+  if (!canManageCleanup.value || cleanupBusy.value) return;
+  if (selectedRunIds.value.length > 0) {
+    openCleanupConfirm("selected", true);
+    return;
+  }
+  openCleanupConfirm("filtered", true);
 }
 
 function closeCleanupConfirm(): void {
@@ -678,14 +703,23 @@ async function confirmCleanup(): Promise<void> {
   cleanupBusy.value = true;
   cleanupError.value = "";
   try {
+    const force = cleanupForce.value;
     const result = await scope.run(() =>
-      cleanupRuns(payload, scope.requestOptions),
+      force
+        ? forceCleanupRuns(payload, scope.requestOptions)
+        : cleanupRuns(payload, scope.requestOptions),
     );
     cleanupConfirmOpen.value = false;
     selectedRunIds.value = [];
     await loadRuns();
-    cleanupMessage.value =
-      result.skipped > 0
+    cleanupMessage.value = force
+      ? result.skipped > 0
+        ? t("runs.forceCleanupDoneSkipped", {
+            deleted: result.deleted,
+            skipped: result.skipped,
+          })
+        : t("runs.forceCleanupDone", { n: result.deleted })
+      : result.skipped > 0
         ? t("runs.cleanupDoneSkipped", {
             deleted: result.deleted,
             skipped: result.skipped,
@@ -703,7 +737,7 @@ async function confirmCleanup(): Promise<void> {
   }
 }
 
-const scope=useIdentityRequestScope(()=>{disposed=true;requestGeneration++;listAbort?.abort();runs.value=[];totalRuns.value=0;projects.value=[];triggerModalOpen.value=false;cleanupConfirmOpen.value=false;cleanupBusy.value=false;cleanupError.value='';cleanupMessage.value='';selectedRunIds.value=[];triggerParams.value={};triggerDefs.value=[];triggerForm.value={projectId:'',branch:'',commit:'',tag:''};tagOptions.value=[];loadError.value='';loadState.value='idle';triggerBanner.value=''},undefined,()=>{loadState.value='error';loadError.value=t('runs.errLoadFailedCode',{n:403})})
+const scope=useIdentityRequestScope(()=>{disposed=true;requestGeneration++;listAbort?.abort();runs.value=[];totalRuns.value=0;projects.value=[];triggerModalOpen.value=false;cleanupConfirmOpen.value=false;cleanupForce.value=false;cleanupBusy.value=false;cleanupError.value='';cleanupMessage.value='';selectedRunIds.value=[];triggerParams.value={};triggerDefs.value=[];triggerForm.value={projectId:'',branch:'',commit:'',tag:''};tagOptions.value=[];loadError.value='';loadState.value='idle';triggerBanner.value=''},undefined,()=>{loadState.value='error';loadError.value=t('runs.errLoadFailedCode',{n:403})})
 watch(
   () => route.fullPath,
   () => {
@@ -937,6 +971,18 @@ watch(
                 : "runs.cleanupAllFinished",
             )
           }}
+        </button>
+        <button
+          type="button"
+          class="btn-secondary run-cleanup-btn run-force-cleanup-btn"
+          :disabled="
+            cleanupBusy ||
+            (!selectedRunIds.length && !canCleanupByFilter)
+          "
+          :title="t('runs.forceCleanupHint')"
+          @click="openForceCleanupConfirm"
+        >
+          {{ t("runs.forceCleanup") }}
         </button>
         <span
           v-if="cleanupMessage"
@@ -1421,7 +1467,13 @@ watch(
             </svg>
           </div>
           <div>
-            <h3 class="modal-title">{{ t("runs.cleanupConfirmTitle") }}</h3>
+            <h3 class="modal-title">{{
+              t(
+                cleanupForce
+                  ? "runs.forceCleanupConfirmTitle"
+                  : "runs.cleanupConfirmTitle",
+              )
+            }}</h3>
             <p class="modal-sub">{{ cleanupConfirmSummary }}</p>
           </div>
           <button
@@ -1444,7 +1496,13 @@ watch(
           </button>
         </div>
         <div class="modal-form cleanup-confirm-body">
-          <p class="cleanup-confirm-hint">{{ t("runs.cleanupConfirmHint") }}</p>
+          <p class="cleanup-confirm-hint">{{
+            t(
+              cleanupForce
+                ? "runs.forceCleanupConfirmHint"
+                : "runs.cleanupConfirmHint",
+            )
+          }}</p>
           <p v-if="cleanupError" class="field-error" role="alert">
             {{ cleanupError }}
           </p>
@@ -1470,7 +1528,11 @@ watch(
               {{
                 cleanupBusy
                   ? t("runs.cleaning")
-                  : t("runs.cleanupConfirmButton")
+                  : t(
+                      cleanupForce
+                        ? "runs.forceCleanupConfirmButton"
+                        : "runs.cleanupConfirmButton",
+                    )
               }}
             </button>
           </div>
@@ -2544,5 +2606,9 @@ watch(
   .run-select {
     left: 14px;
   }
+}
+.run-force-cleanup-btn:not(:disabled) {
+  background: var(--color-red-soft);
+  font-weight: 600;
 }
 </style>

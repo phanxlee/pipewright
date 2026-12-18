@@ -5,7 +5,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import Runs from "./Runs.vue";
 const api = vi.hoisted(() => ({ list: vi.fn(), projects: vi.fn(), trigger: vi.fn() }));
-vi.mock("../api/runs", () => ({ listRuns: api.list, cleanupRuns: vi.fn(), triggerManual: api.trigger }));
+vi.mock("../api/runs", () => ({ listRuns: api.list, cleanupRuns: vi.fn(), forceCleanupRuns: vi.fn(), triggerManual: api.trigger }));
 vi.mock("../api/projects", () => ({ listProjects: api.projects }));
 vi.mock('../api/parameters', async original => ({ ...(await original<typeof import('../api/parameters')>()), getParameters: vi.fn().mockResolvedValue([]) }))
 const row = (id: string) => ({

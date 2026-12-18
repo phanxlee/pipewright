@@ -255,6 +255,18 @@ export function cleanupRuns(
   return http.post<CleanupRunsResponse>("/api/runs/cleanup", input, options);
 }
 
+/** Explicit instance-admin force cleanup for unverified terminal runs. */
+export function forceCleanupRuns(
+  input: CleanupRunsInput,
+  options?: HttpOptions,
+): Promise<CleanupRunsResponse> {
+  return http.post<CleanupRunsResponse>(
+    "/api/runs/cleanup/force",
+    input,
+    options,
+  );
+}
+
 export function getRun(id: string, options?: HttpOptions): Promise<RunDetail> {
   return http.get<RunDetail>(`/api/runs/${id}`, options);
 }

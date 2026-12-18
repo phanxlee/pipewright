@@ -9,7 +9,7 @@ import Runs from './Runs.vue'
 
 const api=vi.hoisted(()=>({list:vi.fn(),projects:vi.fn(),trigger:vi.fn()}))
 vi.mock('../api/access',()=>({access:{decisions:vi.fn()}}))
-vi.mock('../api/runs',()=>({listRuns:api.list,cleanupRuns:vi.fn(),triggerManual:api.trigger}))
+vi.mock('../api/runs',()=>({listRuns:api.list,cleanupRuns:vi.fn(),forceCleanupRuns:vi.fn(),triggerManual:api.trigger}))
 vi.mock('../api/projects',()=>({listProjects:api.projects}))
 vi.mock('../api/parameters',async original=>({...await original<typeof import('../api/parameters')>(),getParameters:vi.fn().mockResolvedValue([])}))
 const row={id:'r1',projectId:'p1',projectName:'Project A',status:'failed',trigger:{type:'manual',branch:'trunk',commit:'abc',actor:'fixture'},createdAt:'2026-10-30T00:00:00Z',durationMs:1000}

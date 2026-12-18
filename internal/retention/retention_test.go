@@ -213,3 +213,56 @@ func TestConfigRoundTripNormalizesNegatives(t *testing.T) {
 		t.Fatalf("负值应归零, got %+v", got)
 	}
 }
+
+func TestForceDeleteUnverifiedTerminalRunClearsRetryLedgerOnly(t *testing.T) {
+	db := storetest.OpenDB(t)
+	svc := NewService(db)
+	proj := seedProject(t, db)
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	runID := insertRun(t, db, proj, "failed", now)
+	ts := now.UnixMilli()
+	mustExec(t, db, `INSERT INTO run_retry_lineages(root_id,project_id,head_attempt_id,revision,active_attempt_id,updated_at) VALUES(?,?,?,1,?,?)`, runID, proj, runID, runID, ts)
+	mustExec(t, db, `INSERT INTO run_retry_attempts(run_id,root_id,parent_id,revision,execution_kind,status,created_at) VALUES(?,?,'',1,'original','failed',?)`, runID, runID, ts)
+	mustExec(t, db, `INSERT INTO run_retry_nodes(attempt_id,node_key,status,origin,source_attempt_id,source_node_key,updated_at) VALUES(?,'deploy','outcome_unknown','executed',?,'deploy',?)`, runID, runID, ts)
+	mustExec(t, db, `INSERT INTO run_retry_external_targets(id,root_id,node_key,attempt_id,server_id,state,created_at,updated_at) VALUES('t1',?,'deploy',?,'server-1','outcome_unknown',?,?)`, runID, runID, ts, ts)
+	mustExec(t, db, `INSERT INTO run_retry_resources(id,root_id,attempt_id,node_key,state,ciphertext,updated_at) VALUES('res1',?,?,'svc','claimed',X'00',?)`, runID, runID, ts)
+	mustExec(t, db, `INSERT INTO run_retry_dispatch(attempt_id,state,owner_epoch,updated_at) VALUES(?,'outcome_unknown','owner',?)`, runID, ts)
+	mustExec(t, db, `INSERT INTO project_activity(activity_id,project_id,run_id,owner_epoch,kind,phase,created_at,heartbeat_at) VALUES('act1',?,?,'owner','run','cleanup_unknown',?,?)`, proj, runID, ts, ts)
+	mustExec(t, db, `INSERT INTO run_logs(id,run_id,seq,ts,stream,step_ordinal,text) VALUES('l1',?,1,?,'stdout',0,'log')`, runID, now.Format(time.RFC3339))
+	mustExec(t, db, `INSERT INTO deploy_targets(id,run_id,server_id,server_name,status,started_at) VALUES('d1',?,'srv','srv','failed',?)`, runID, now.Format(time.RFC3339))
+
+	// Normal cleanup must skip this unverified terminal run.
+	if n, err := svc.DeleteRuns(context.Background(), []string{runID}); err != nil || n != 0 || !runExists(t, db, runID) {
+		t.Fatalf("normal delete must skip endorsed run: n=%d err=%v exists=%v", n, err, runExists(t, db, runID))
+	}
+	deleted, skipped, err := svc.ForceDeleteRuns(context.Background(), []string{runID})
+	if err != nil || deleted != 1 || skipped != 0 || runExists(t, db, runID) {
+		t.Fatalf("force delete failed: deleted=%d skipped=%d err=%v exists=%v", deleted, skipped, err, runExists(t, db, runID))
+	}
+	var activityReleased sql.NullInt64
+	if err := db.QueryRow(`SELECT released_at FROM project_activity WHERE activity_id='act1'`).Scan(&activityReleased); err != nil || !activityReleased.Valid {
+		t.Fatalf("cleanup_unknown activity was not released: %v %v", activityReleased, err)
+	}
+	for _, table := range []string{"run_retry_lineages", "run_retry_attempts", "run_retry_nodes", "run_retry_external_targets", "run_retry_resources", "run_retry_dispatch", "run_logs", "deploy_targets"} {
+		var n int
+		if err := db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s rows left after force delete: %d %v", table, n, err)
+		}
+	}
+}
+
+func TestForceDeleteRejectsRunningAndActiveProjectActivity(t *testing.T) {
+	db := storetest.OpenDB(t)
+	svc := NewService(db)
+	proj := seedProject(t, db)
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	running := insertRun(t, db, proj, "running", now)
+	activeFailed := insertRun(t, db, proj, "failed", now)
+	ts := now.UnixMilli()
+	mustExec(t, db, `INSERT INTO project_activity(activity_id,project_id,run_id,owner_epoch,kind,phase,created_at,heartbeat_at) VALUES('act-active',?,?,'owner','run','executing',?,?)`, proj, activeFailed, ts, ts)
+
+	deleted, skipped, err := svc.ForceDeleteRuns(context.Background(), []string{running, activeFailed})
+	if err != nil || deleted != 0 || skipped != 2 || !runExists(t, db, running) || !runExists(t, db, activeFailed) {
+		t.Fatalf("force delete must protect active runs: deleted=%d skipped=%d err=%v", deleted, skipped, err)
+	}
+}

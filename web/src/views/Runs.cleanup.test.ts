@@ -11,10 +11,12 @@ const api = vi.hoisted(() => ({
   projects: vi.fn(),
   trigger: vi.fn(),
   cleanup: vi.fn(),
+  force: vi.fn(),
 }));
 vi.mock("../api/runs", () => ({
   listRuns: api.list,
   cleanupRuns: api.cleanup,
+  forceCleanupRuns: api.force,
   triggerManual: api.trigger,
 }));
 vi.mock("../api/projects", () => ({ listProjects: api.projects }));
@@ -77,6 +79,7 @@ beforeEach(() => {
     page: 1,
   });
   api.cleanup.mockResolvedValue({ deleted: 2, skipped: 0 });
+  api.force.mockResolvedValue({ deleted: 1, skipped: 0 });
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
 });
 
@@ -161,5 +164,54 @@ describe("run history manual cleanup", () => {
     // The running row is not selectable; nothing becomes available to clean.
     expect(view.get(".run-bulk-count").text()).toContain("0");
     expect(view.findAll(".run-cleanup-btn")[0]!.attributes("disabled")).toBeDefined();
+    expect(
+      view.get(".run-force-cleanup-btn").attributes("disabled"),
+    ).toBeDefined();
+  });
+
+  it("offers a separate force-cleanup entry for selected unverified runs", async () => {
+    const { view } = await open("/runs");
+    await view.findAll(".run-select")[1]!.setValue(true);
+    await flushPromises();
+    expect(
+      view.get(".run-force-cleanup-btn").attributes("disabled"),
+    ).toBeUndefined();
+    await view.get(".run-force-cleanup-btn").trigger("click");
+    await flushPromises();
+    expect(view.get(".modal-title").text()).toContain(
+      "forced cleanup of unverified runs",
+    );
+    expect(view.get(".cleanup-confirm-hint").text()).toContain(
+      "unresolved deployment/retry ledger",
+    );
+    await view.get(".run-cleanup-confirm").trigger("click");
+    await flushPromises();
+    expect(api.force).toHaveBeenCalledOnce();
+    expect(api.force.mock.calls[0]![0]).toEqual({ runIds: ["r2"] });
+    expect(api.cleanup).not.toHaveBeenCalled();
+    expect(view.get(".run-cleanup-message").text()).toContain(
+      "Force-cleaned 1",
+    );
+  });
+
+  it("forces cleanup by current filters when nothing is selected", async () => {
+    const { view } = await open(
+      "/runs?projectId=p1&status=failed&q=release&after=2026-10-01T00:00:00Z",
+    );
+    await view.get(".run-force-cleanup-btn").trigger("click");
+    await flushPromises();
+    expect(view.get(".modal-sub").text()).toContain(
+      "matching the current filters",
+    );
+    await view.get(".run-cleanup-confirm").trigger("click");
+    await flushPromises();
+    expect(api.force).toHaveBeenCalledOnce();
+    expect(api.force.mock.calls[0]![0]).toEqual({
+      projectId: "p1",
+      status: "failed",
+      q: "release",
+      after: "2026-10-01T00:00:00.000Z",
+    });
+    expect(api.cleanup).not.toHaveBeenCalled();
   });
 });

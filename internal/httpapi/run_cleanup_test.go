@@ -163,3 +163,47 @@ func TestCleanupRunsRejectsMixedSelectors(t *testing.T) {
 		t.Fatal("invalid cleanup must not delete runs")
 	}
 }
+
+func TestForceCleanupRunsUnverifiedTerminalAndAudit(t *testing.T) {
+	srv, client, csrf, db, projID := setupCleanupServer(t)
+	now := time.Now().UTC()
+	failed := seedCleanupRun(t, db, projID, "failed", "main", "def456", now)
+	running := seedCleanupRun(t, db, projID, "running", "main", "def457", now)
+	ts := now.UnixMilli()
+	if _, err := db.Exec(`INSERT INTO run_retry_lineages(root_id,project_id,head_attempt_id,revision,active_attempt_id,updated_at) VALUES(?,?,?,1,?,?)`, failed, projID, failed, failed, ts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO run_retry_attempts(run_id,root_id,parent_id,revision,execution_kind,status,created_at) VALUES(?,?,'',1,'original','failed',?)`, failed, failed, ts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO run_retry_nodes(attempt_id,node_key,status,origin,source_attempt_id,source_node_key,updated_at) VALUES(?,'deploy','outcome_unknown','executed',?,'deploy',?)`, failed, failed, ts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO run_retry_external_targets(id,root_id,node_key,attempt_id,server_id,state,created_at,updated_at) VALUES('t-force',?,'deploy',?,'server','outcome_unknown',?,?)`, failed, failed, ts, ts); err != nil {
+		t.Fatal(err)
+	}
+
+	// Normal cleanup refuses the unverified terminal run.
+	out := decodeCleanup(t, doJSON(t, client, http.MethodPost, srv.URL+"/api/runs/cleanup", csrf, `{"runIds":["`+failed+`"]}`))
+	if out.Deleted != 0 || out.Skipped != 1 || !runCleanupExists(t, db, failed) {
+		t.Fatalf("normal cleanup = %+v", out)
+	}
+	// The dedicated force endpoint cleans it and its retry ledger.
+	out = decodeCleanup(t, doJSON(t, client, http.MethodPost, srv.URL+"/api/runs/cleanup/force", csrf, `{"runIds":["`+failed+`","`+running+`"]}`))
+	if out.Deleted != 1 || out.Skipped != 1 {
+		t.Fatalf("force cleanup = %+v, want deleted=1 skipped=1", out)
+	}
+	if runCleanupExists(t, db, failed) || !runCleanupExists(t, db, running) {
+		t.Fatal("force cleanup removed wrong runs")
+	}
+	for _, table := range []string{"run_retry_lineages", "run_retry_attempts", "run_retry_nodes", "run_retry_external_targets"} {
+		var n int
+		if err := db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s rows left: %d %v", table, n, err)
+		}
+	}
+	var audits int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action='run_cleanup_force'`).Scan(&audits); err != nil || audits != 1 {
+		t.Fatalf("force cleanup audit = %d, %v", audits, err)
+	}
+}

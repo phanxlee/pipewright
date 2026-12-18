@@ -10,7 +10,7 @@ import {useSessionStore} from '../stores/session'
 import {usePermissionStore} from '../stores/permissions'
 const api=vi.hoisted(()=>({decisions:vi.fn(),runs:vi.fn(),projects:vi.fn(),trigger:vi.fn(),parameters:vi.fn(),servers:vi.fn(),metrics:vi.fn(),stats:vi.fn()}))
 vi.mock('../api/access',()=>({access:{decisions:api.decisions}}))
-vi.mock('../api/runs',()=>({listRuns:api.runs,cleanupRuns:vi.fn(),triggerManual:api.trigger}))
+vi.mock('../api/runs',()=>({listRuns:api.runs,cleanupRuns:vi.fn(),forceCleanupRuns:vi.fn(),triggerManual:api.trigger}))
 vi.mock('../api/projects',()=>({listProjects:api.projects}))
 vi.mock('../api/parameters',()=>({getParameters:api.parameters,validateParamValues:()=>null}))
 vi.mock('../api/servers',()=>({listServers:api.servers,getAllServerMetrics:api.metrics}))

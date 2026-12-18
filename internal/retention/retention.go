@@ -20,6 +20,7 @@ import (
 	"github.com/huangchengsir/pipewright/internal/productrelease"
 	"github.com/huangchengsir/pipewright/internal/store"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
+	"strings"
 	"time"
 )
 
@@ -129,6 +130,174 @@ func (s *Service) DeleteRuns(ctx context.Context, ids []string) (int, error) {
 		return 0, nil
 	}
 	return s.deleteRuns(ctx, ids)
+}
+
+// ForceDeleteRuns 是实例管理员显式强制清理终态运行的独立入口:仅对 status 已是终态
+// 的运行生效,在事务内清理阻止删除的未核实恢复/重试账本后再删运行。
+// 仍保护:进行中状态、活跃 activity/正在执行的 retry 节点或 dispatch、产品发布占用、
+// 同一 retry lineage 中的其他运行、Kubernetes 未清理记录。返回 (deleted, skipped, err)。
+func (s *Service) ForceDeleteRuns(ctx context.Context, ids []string) (int, int, error) {
+	if err := tenancy.RequireInstanceAdministrator(ctx, s.db); err != nil {
+		return 0, 0, err
+	}
+	if len(ids) == 0 {
+		return 0, 0, nil
+	}
+	deleted, skipped := 0, 0
+	const batch = 200
+	for start := 0; start < len(ids); start += batch {
+		end := start + batch
+		if end > len(ids) {
+			end = len(ids)
+		}
+		d, sk, err := s.forceDeleteChunk(ctx, ids[start:end])
+		deleted += d
+		skipped += sk
+		if err != nil {
+			return deleted, skipped + len(ids) - end, err
+		}
+	}
+	return deleted, skipped, nil
+}
+
+func (s *Service) forceDeleteChunk(ctx context.Context, ids []string) (deleted, skipped int, err error) {
+	err = configstate.WithWriteTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
+		if err := configstate.LockEpochs(txctx, q, s.db, configstate.EpochPolicy, configstate.EpochSecrets, configstate.EpochExecutor); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			var project, status string
+			err := q.QueryRowContext(txctx, "SELECT project_id,status FROM pipeline_runs WHERE id=?", id).Scan(&project, &status)
+			if err == sql.ErrNoRows {
+				skipped++
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !isDeletableRunStatus(status) {
+				skipped++
+				continue
+			}
+			if _, err := configstate.LockProject(txctx, q, s.db, project); err != nil {
+				return err
+			}
+			held, err := productrelease.HoldsRun(txctx, q, id)
+			if err != nil {
+				return err
+			}
+			if held {
+				skipped++
+				continue
+			}
+			// Only terminal runs with no live execution/resource boundary can be force-cleaned.
+			var active int
+			err = q.QueryRowContext(txctx, `SELECT
+			 (SELECT COUNT(*) FROM project_activity WHERE run_id=? AND released_at IS NULL AND phase<>'cleanup_unknown')+
+			 (SELECT COUNT(*) FROM run_retry_nodes WHERE attempt_id=? AND status='running')+
+			 (SELECT COUNT(*) FROM run_retry_dispatch WHERE attempt_id=? AND state IN ('pending','dispatching','accepted','running'))+
+			 (SELECT COUNT(*) FROM run_retry_external_targets WHERE attempt_id=? AND state='running')+
+			 (SELECT COUNT(*) FROM run_retry_refs WHERE producer_attempt_id=? AND owner_attempt_id<>? AND released_at IS NULL)+
+			 (SELECT COUNT(*) FROM k8s_operations WHERE run_id=?)+
+			 (SELECT COUNT(*) FROM k8s_releases WHERE run_id=?)+
+			 (SELECT COUNT(*) FROM k8s_release_continuations WHERE run_id=?)+
+			 (SELECT COUNT(*) FROM k8s_release_rollback_requests WHERE run_id=?)`,
+				id, id, id, id, id, id, id, id, id, id).Scan(&active)
+			if err != nil {
+				return err
+			}
+			if active > 0 {
+				skipped++
+				continue
+			}
+			root := id
+			err = q.QueryRowContext(txctx, "SELECT root_id FROM run_retry_attempts WHERE run_id=?", id).Scan(&root)
+			if err != nil && err != sql.ErrNoRows {
+				return err
+			}
+			if err == sql.ErrNoRows {
+				root = id
+			}
+			// Deleting a run whose lineage still has other runs would silently corrupt
+			// their retry/recovery evidence; require those runs to be cleaned as well.
+			var siblings int
+			if err = q.QueryRowContext(txctx, `SELECT COUNT(*) FROM pipeline_runs p JOIN run_retry_attempts a ON a.run_id=p.id WHERE a.root_id=? AND p.id<>?`, root, id).Scan(&siblings); err != nil {
+				return err
+			}
+			if siblings > 0 {
+				skipped++
+				continue
+			}
+			if err = forceDeleteRetryLedger(txctx, q, root, id); err != nil {
+				return err
+			}
+			for _, table := range nonCascadeChildTables {
+				if _, err = q.ExecContext(txctx, "DELETE FROM "+table+" WHERE run_id=?", id); err != nil {
+					return err
+				}
+			}
+			result, err := q.ExecContext(txctx, "DELETE FROM pipeline_runs WHERE id=? AND "+terminalStatusCondition, id)
+			if err != nil {
+				return err
+			}
+			n, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				skipped++
+				continue
+			}
+			// A terminal run may still hold an unverified cleanup activity; release it
+			// so project configuration writes (CheckIdle) are not blocked forever.
+			nowMs := time.Now().UnixMilli()
+			if _, err = q.ExecContext(txctx, "UPDATE project_activity SET phase='released',released_at=?,heartbeat_at=? WHERE run_id=? AND released_at IS NULL AND phase='cleanup_unknown'", nowMs, nowMs, id); err != nil {
+				return err
+			}
+			deleted++
+			if _, err = q.ExecContext(txctx, `DELETE FROM access_ownership WHERE resource_kind='run' AND resource_id=?`, id); err != nil {
+				return err
+			}
+			if _, err = q.ExecContext(txctx, "UPDATE run_retry_refs SET released_at=? WHERE owner_attempt_id=? AND released_at IS NULL", time.Now().UnixMilli(), id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return deleted, skipped, err
+}
+
+func forceDeleteRetryLedger(txctx context.Context, q configstate.DBTX, root, runID string) error {
+	byAttempt := func(table string, attemptExprs ...string) error {
+		clauses := make([]string, 0, len(attemptExprs))
+		args := []any{root, runID}
+		for _, col := range attemptExprs {
+			clauses = append(clauses, col+" IN (SELECT run_id FROM run_retry_attempts WHERE root_id=?) OR "+col+"=?")
+		}
+		_, err := q.ExecContext(txctx, "DELETE FROM "+table+" WHERE "+strings.Join(clauses, " OR "), args...)
+		return err
+	}
+	for _, table := range []string{"run_retry_reader_exits", "run_retry_nodes", "run_retry_dispatch"} {
+		if err := byAttempt(table, "attempt_id"); err != nil {
+			return err
+		}
+	}
+	if _, err := q.ExecContext(txctx, `DELETE FROM run_retry_refs
+		WHERE owner_attempt_id IN (SELECT run_id FROM run_retry_attempts WHERE root_id=?)
+		   OR producer_attempt_id IN (SELECT run_id FROM run_retry_attempts WHERE root_id=?)
+		   OR owner_attempt_id=? OR producer_attempt_id=?`, root, root, runID, runID); err != nil {
+		return err
+	}
+	for _, table := range []string{"run_retry_resources", "run_retry_external_targets", "run_retry_effects", "run_retry_requests", "run_retry_sources", "run_retry_manifests"} {
+		if _, err := q.ExecContext(txctx, "DELETE FROM "+table+" WHERE root_id=?", root); err != nil {
+			return err
+		}
+	}
+	if _, err := q.ExecContext(txctx, "DELETE FROM run_retry_attempts WHERE root_id=? OR run_id=?", root, runID); err != nil {
+		return err
+	}
+	_, err := q.ExecContext(txctx, "DELETE FROM run_retry_lineages WHERE root_id=?", root)
+	return err
 }
 
 // Prune 按当前策略裁剪终态运行,返回删除条数。未启用或无任何条件时返回 0,不删。

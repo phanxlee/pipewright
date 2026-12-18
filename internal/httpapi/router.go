@@ -639,6 +639,8 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		ar.Get("/runs", makeListRunsHandler(rs))
 		// 手动清理运行历史(认证 + CSRF + 实例管理员;按选中 id 或当前筛选条件)。
 		ar.Post("/runs/cleanup", makeCleanupRunsHandler(rs, o.retention, aud))
+		// 显式强制清理未核实终态运行(独立入口;认证 + CSRF + 实例管理员)。
+		ar.Post("/runs/cleanup/force", makeForceCleanupRunsHandler(rs, o.retention, aud))
 		ar.Get("/runs/{id}", makeGetRunHandler(rs))
 		ar.Get("/runs/{id}/retry-plan", makeRunRetryPlanHandler(rs, o.runRetry))
 		ar.Post("/runs/{id}/retry-plan", makeRunRetryPlanHandler(rs, o.runRetry))

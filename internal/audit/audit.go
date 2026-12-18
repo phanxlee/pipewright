@@ -42,6 +42,7 @@ const (
 	ActionProjectDelete      = "project_delete"
 	ActionRunTriggerManual   = "run_trigger_manual"
 	ActionRunCleanup         = "run_cleanup"
+	ActionRunCleanupForce    = "run_cleanup_force"
 	ActionPasswordChange     = "password_change"
 	ActionSessionRevoke      = "session_revoke"
 	ActionServiceOp          = "service_op"
