@@ -18,6 +18,11 @@ export default {
   serviceCount: '{n} 个服务',
   noServices: '该节点暂无 Docker Stack 服务',
   terminal: '终端',
+  colExpand: '展开 Stack 节点',
+  expandStack: '展开 Stack 节点',
+  collapseStack: '收起 Stack 节点',
+  noTasks: '该 Stack 暂无 service 节点',
+  subTableAria: '{name} 的 service 节点',
 
   colId: 'ID',
   colName: 'NAME',
@@ -25,5 +30,9 @@ export default {
   colReplicas: 'REPLICAS',
   colImage: 'IMAGE',
   colPorts: 'PORTS',
+  colNode: 'NODE',
+  colDesiredState: 'DESIRED STATE',
+  colCurrentState: 'CURRENT STATE',
+  colError: 'ERROR',
   emptyPorts: '—',
 }

@@ -112,7 +112,8 @@ it('loads docker service ls only for stack-type servers on page load and does no
   expect(w.text()).not.toContain('Node v1')
 
   const headers = w.get('.stack-table thead').findAll('th').map((th) => th.text())
-  expect(headers).toEqual(['ID', 'NAME', 'MODE', 'REPLICAS', 'IMAGE', 'PORTS'])
+  expect(headers[0]).toBe('')
+  expect(headers.slice(1)).toEqual(['ID', 'NAME', 'MODE', 'REPLICAS', 'IMAGE', 'PORTS'])
   const row = w.get('.stack-table tbody tr')
   expect(row.text()).toContain('rdbi7gl61jp3')
   expect(row.text()).toContain('comm-app_app')
@@ -213,4 +214,100 @@ it('shows the cached stack result on re-entry and refreshes it in the background
   await flushPromises()
   expect(second.text()).toContain('new_stack')
   expect(second.text()).not.toContain('old_stack')
+})
+
+it('expands prefetched docker stack ps task nodes from the row button without extra requests', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  vi.mocked(getServerStackServices).mockResolvedValue(
+    result('s1', [
+      {
+        id: 'rdbi7gl61jp3',
+        name: 'comm-app_app',
+        mode: 'replicated',
+        replicas: '1/1 (max 1 per node)',
+        image: 'sit.foo.com/plat/comm/app:d20261218-01',
+        ports: '',
+        tasks: [
+          {
+            id: 't5sn3ufeakn6',
+            name: 'env4-comm-app_app-comm-app.1',
+            image: 'foo.com/buiz/comm/app-comm-app:d20260911-01',
+            node: '0-newcore-env4-022.foo.com',
+            desiredState: 'Running',
+            currentState: 'Running 8 hours ago',
+            error: '',
+            ports: '',
+          },
+          {
+            id: 'tth7ix7mjaly',
+            name: '\\_ env4-comm-app_app-comm-app.1',
+            image: 'foo.com/buiz/comm/app-comm-app:d20260911-01',
+            node: '0-newcore-env05-002.foo.com',
+            desiredState: 'Shutdown',
+            currentState: 'Shutdown 8 hours ago',
+            error: 'failed fixture',
+            ports: '8080:80',
+          },
+        ],
+      },
+    ]),
+  )
+  const w = view()
+  await flushPromises()
+  expect(getServerStackServices).toHaveBeenCalledTimes(1)
+  const toggle = w.get('.stack-expand')
+  expect(toggle.text()).toBe('>')
+  expect(toggle.attributes('aria-expanded')).toBe('false')
+  expect(w.find('.stack-table--sub').exists()).toBe(false)
+
+  await toggle.trigger('click')
+  const sub = w.get('.stack-table--sub')
+  expect(sub.findAll('thead th').map((th) => th.text())).toEqual([
+    'ID',
+    'NAME',
+    'IMAGE',
+    'NODE',
+    'DESIRED STATE',
+    'CURRENT STATE',
+    'ERROR',
+    'PORTS',
+  ])
+  const rows = sub.get('tbody').findAll('tr')
+  expect(rows).toHaveLength(2)
+  expect(rows[0]!.text()).toContain('t5sn3ufeakn6')
+  expect(rows[0]!.text()).toContain('env4-comm-app_app-comm-app.1')
+  expect(rows[0]!.text()).toContain('0-newcore-env4-022.foo.com')
+  expect(rows[0]!.text()).toContain('Running 8 hours ago')
+  expect(rows[1]!.text()).toContain('0-newcore-env05-002.foo.com')
+  expect(rows[1]!.text()).toContain('Shutdown 8 hours ago')
+  expect(rows[1]!.text()).toContain('failed fixture')
+  expect(toggle.attributes('aria-expanded')).toBe('true')
+  expect(getServerStackServices).toHaveBeenCalledTimes(1)
+
+  await toggle.trigger('click')
+  expect(w.find('.stack-table--sub').exists()).toBe(false)
+  expect(toggle.attributes('aria-expanded')).toBe('false')
+})
+
+it('shows prefetched task errors inside the expanded stack row', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  vi.mocked(getServerStackServices).mockResolvedValue(
+    result('s1', [
+      {
+        id: 'svc-1',
+        name: 'comm-app_app',
+        mode: 'replicated',
+        replicas: '0/1',
+        image: 'img:1',
+        ports: '',
+        tasks: [],
+        tasksError: 'Nothing found in stack: comm-app_app',
+      },
+    ]),
+  )
+  const w = view()
+  await flushPromises()
+  await w.get('.stack-expand').trigger('click')
+  expect(w.get('.stack-subhint--down').text()).toContain('Nothing found in stack: comm-app_app')
+  expect(getServerStackServices).toHaveBeenCalledTimes(1)
 })

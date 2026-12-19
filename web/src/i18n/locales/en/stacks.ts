@@ -18,6 +18,11 @@ export default {
   serviceCount: '{n} service(s)',
   noServices: 'No Docker Stack services on this node',
   terminal: 'Terminal',
+  colExpand: 'Expand stack tasks',
+  expandStack: 'Expand stack tasks',
+  collapseStack: 'Collapse stack tasks',
+  noTasks: 'No task nodes for this stack',
+  subTableAria: 'Task nodes for {name}',
 
   colId: 'ID',
   colName: 'NAME',
@@ -25,5 +30,9 @@ export default {
   colReplicas: 'REPLICAS',
   colImage: 'IMAGE',
   colPorts: 'PORTS',
+  colNode: 'NODE',
+  colDesiredState: 'DESIRED STATE',
+  colCurrentState: 'CURRENT STATE',
+  colError: 'ERROR',
   emptyPorts: '—',
 }

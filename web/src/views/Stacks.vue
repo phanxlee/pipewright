@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { Server } from '../api/servers'
-import type { ServerStackServices } from '../api/containers'
+import type { DockerStackService, DockerStackTask, ServerStackServices } from '../api/containers'
 
 interface StacksSnapshot {
   identity: string
@@ -81,6 +81,31 @@ const refreshing = ref(false)
 const nodes = ref<Server[]>(restorable?.nodes ?? [])
 const results = ref<Record<string, ServerStackServices>>(restorable?.results ?? {})
 const errors = ref<Record<string, string>>(restorable?.errors ?? {})
+// 展开的子表格(service 节点清单)完全来自已预取的 tasks,点击不触发额外请求。
+const expandedStacks = ref<Set<string>>(new Set())
+
+function stackRowKey(nodeId: string, svc: DockerStackService): string {
+  return `${nodeId}::${svc.id || svc.name}`
+}
+
+function stackTasksId(nodeId: string, svc: DockerStackService): string {
+  return `stack-tasks-${stackRowKey(nodeId, svc).replace(/[^A-Za-z0-9_-]/g, '-')}`
+}
+
+function isStackExpanded(key: string): boolean {
+  return expandedStacks.value.has(key)
+}
+
+function toggleStack(key: string): void {
+  const next = new Set(expandedStacks.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedStacks.value = next
+}
+
+function stackTasks(svc: DockerStackService): DockerStackTask[] {
+  return svc.tasks ?? []
+}
 
 function persistSnapshot(identity: string): void {
   if (!canCache() || cacheIdentity() !== identity) return
@@ -207,6 +232,7 @@ watch(
     nodes.value = []
     results.value = {}
     errors.value = {}
+    expandedStacks.value = new Set()
     refreshing.value = false
     loadError.value = ''
     loadState.value = 'loading'
@@ -300,6 +326,7 @@ onUnmounted(() => {
           <table class="stack-table">
             <thead>
               <tr>
+                <th class="stack-table__ctrl" scope="col" :aria-label="t('stacks.colExpand')" />
                 <th>{{ t('stacks.colId') }}</th>
                 <th>{{ t('stacks.colName') }}</th>
                 <th>{{ t('stacks.colMode') }}</th>
@@ -309,14 +336,71 @@ onUnmounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="svc in nodeServices(node.id)" :key="svc.id || svc.name">
-                <td class="mono">{{ svc.id }}</td>
-                <td class="mono stack-table__name">{{ svc.name }}</td>
-                <td>{{ svc.mode }}</td>
-                <td class="mono">{{ svc.replicas }}</td>
-                <td class="mono stack-table__image" :title="svc.image">{{ svc.image }}</td>
-                <td class="mono">{{ svc.ports || t('stacks.emptyPorts') }}</td>
-              </tr>
+              <template v-for="svc in nodeServices(node.id)" :key="svc.id || svc.name">
+                <tr class="stack-table__row">
+                  <td class="stack-table__ctrl">
+                    <button
+                      type="button"
+                      class="stack-expand"
+                      :aria-expanded="isStackExpanded(stackRowKey(node.id, svc))"
+                      :aria-controls="stackTasksId(node.id, svc)"
+                      :aria-label="t(isStackExpanded(stackRowKey(node.id, svc)) ? 'stacks.collapseStack' : 'stacks.expandStack')"
+                      :title="t(isStackExpanded(stackRowKey(node.id, svc)) ? 'stacks.collapseStack' : 'stacks.expandStack')"
+                      @click="toggleStack(stackRowKey(node.id, svc))"
+                    >
+                      <span
+                        class="stack-expand__icon"
+                        :class="{ 'stack-expand__icon--open': isStackExpanded(stackRowKey(node.id, svc)) }"
+                        aria-hidden="true"
+                      >&gt;</span>
+                    </button>
+                  </td>
+                  <td class="mono">{{ svc.id }}</td>
+                  <td class="mono stack-table__name">{{ svc.name }}</td>
+                  <td>{{ svc.mode }}</td>
+                  <td class="mono">{{ svc.replicas }}</td>
+                  <td class="mono stack-table__image" :title="svc.image">{{ svc.image }}</td>
+                  <td class="mono">{{ svc.ports || t('stacks.emptyPorts') }}</td>
+                </tr>
+                <tr v-if="isStackExpanded(stackRowKey(node.id, svc))" class="stack-subrow">
+                  <td :colspan="7">
+                    <div :id="stackTasksId(node.id, svc)" class="stack-subtable-wrap">
+                      <p v-if="svc.tasksError" class="stack-subhint stack-subhint--down" role="alert">⚠ {{ svc.tasksError }}</p>
+                      <p v-else-if="stackTasks(svc).length === 0" class="stack-subhint">{{ t('stacks.noTasks') }}</p>
+                      <table
+                        v-else
+                        class="stack-table stack-table--sub"
+                        :aria-label="t('stacks.subTableAria', { name: svc.name })"
+                      >
+                        <thead>
+                          <tr>
+                            <th>{{ t('stacks.colId') }}</th>
+                            <th>{{ t('stacks.colName') }}</th>
+                            <th>{{ t('stacks.colImage') }}</th>
+                            <th>{{ t('stacks.colNode') }}</th>
+                            <th>{{ t('stacks.colDesiredState') }}</th>
+                            <th>{{ t('stacks.colCurrentState') }}</th>
+                            <th>{{ t('stacks.colError') }}</th>
+                            <th>{{ t('stacks.colPorts') }}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr v-for="task in stackTasks(svc)" :key="task.id || task.name">
+                            <td class="mono">{{ task.id }}</td>
+                            <td class="mono stack-table__name">{{ task.name }}</td>
+                            <td class="mono stack-table__image" :title="task.image">{{ task.image }}</td>
+                            <td class="mono">{{ task.node }}</td>
+                            <td>{{ task.desiredState }}</td>
+                            <td>{{ task.currentState }}</td>
+                            <td class="mono stack-table__err">{{ task.error || t('stacks.emptyPorts') }}</td>
+                            <td class="mono">{{ task.ports || t('stacks.emptyPorts') }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </td>
+                </tr>
+              </template>
             </tbody>
           </table>
         </div>
@@ -488,11 +572,83 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--color-border);
   vertical-align: top;
 }
+.stack-table__ctrl {
+  width: 36px;
+  padding-right: 4px;
+  text-align: center;
+}
+.stack-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--color-dim);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition:
+    color var(--duration-fast),
+    border-color var(--duration-fast),
+    background var(--duration-fast);
+}
+.stack-expand:hover {
+  color: var(--color-text);
+  border-color: var(--color-border-strong);
+  background: var(--color-card-2);
+}
+.stack-expand:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+.stack-expand__icon {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  transform: rotate(90deg);
+  transition: transform var(--duration-fast) var(--ease-out-expo);
+}
+.stack-expand__icon--open {
+  transform: rotate(-90deg);
+}
 .stack-table tbody tr:last-child td {
   border-bottom: none;
 }
-.stack-table tbody tr:hover td {
+.stack-table tbody tr:not(.stack-subrow):hover > td {
   background: var(--color-card-2);
+}
+.stack-subrow > td {
+  padding: 0;
+  background: var(--color-inset);
+  border-bottom: 1px solid var(--color-border);
+}
+.stack-subtable-wrap {
+  padding: 10px 12px 12px 40px;
+  overflow-x: auto;
+}
+.stack-subhint {
+  margin: 0;
+  padding: 8px 4px;
+  font-size: var(--text-label);
+  color: var(--color-faint);
+}
+.stack-subhint--down {
+  color: var(--color-danger, #d4503e);
+}
+.stack-table--sub {
+  border: 1px solid var(--color-border);
+  border-radius: var(--rounded-md);
+  background: var(--color-card);
+}
+.stack-table--sub th {
+  padding: 8px 10px;
+  background: var(--color-card-2);
+}
+.stack-table--sub td {
+  padding: 8px 10px;
 }
 .stack-table__name {
   color: var(--color-text);
