@@ -109,13 +109,13 @@ function stackTasks(svc: DockerStackService): DockerStackTask[] {
   return svc.tasks ?? []
 }
 
-// 仅 DESIRED STATE 为 Running 的 service 才展示 Restart/Stop;动作作用于首个 Running task。
-function runningTask(svc: DockerStackService): DockerStackTask | undefined {
-  return stackTasks(svc).find((task) => task.desiredState === 'Running')
+// 仅在展开后的 task 行内操作;仅该行 DESIRED STATE 为 Running 时展示 Restart/Stop。
+function canActOnTask(task: DockerStackTask): boolean {
+  return task.desiredState === 'Running'
 }
 
-function canActOnService(svc: DockerStackService): boolean {
-  return !!runningTask(svc)
+function stackTaskKey(nodeId: string, svc: DockerStackService, task: DockerStackTask): string {
+  return `${stackRowKey(nodeId, svc)}::${task.id || task.name}`
 }
 
 function operateQuery(node: Server): PermissionQuery {
@@ -124,10 +124,14 @@ function operateQuery(node: Server): PermissionQuery {
 
 const busyStackAction = ref('')
 
-async function runStackAction(node: Server, svc: DockerStackService, action: StackServiceAction): Promise<void> {
-  const task = runningTask(svc)
-  const key = stackRowKey(node.id, svc)
-  if (!task || busyStackAction.value || !permissions.allowed(permissions.activeTeam, operateQuery(node))) return
+async function runStackAction(
+  node: Server,
+  svc: DockerStackService,
+  task: DockerStackTask,
+  action: StackServiceAction,
+): Promise<void> {
+  const key = stackTaskKey(node.id, svc, task)
+  if (!canActOnTask(task) || busyStackAction.value || !permissions.allowed(permissions.activeTeam, operateQuery(node))) return
   if (action === 'restart' ? !task.id : !task.node) return
   const identity = generation
   const input =
@@ -387,7 +391,6 @@ onUnmounted(() => {
                 <th>{{ t('stacks.colReplicas') }}</th>
                 <th>{{ t('stacks.colImage') }}</th>
                 <th>{{ t('stacks.colPorts') }}</th>
-                <th>{{ t('stacks.colActions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -416,68 +419,9 @@ onUnmounted(() => {
                   <td class="mono">{{ svc.replicas }}</td>
                   <td class="mono stack-table__image" :title="svc.image">{{ svc.image }}</td>
                   <td class="mono">{{ svc.ports || t('stacks.emptyPorts') }}</td>
-                  <td class="stack-table__actions">
-                    <PermissionGate :query="operateQuery(node)">
-                      <div v-if="canActOnService(svc)" class="stack-actions">
-                        <button
-                          type="button"
-                          class="stack-action stack-action--restart"
-                          :disabled="busyStackAction === stackRowKey(node.id, svc)"
-                          :aria-label="t('stacks.restart')"
-                          :title="t('stacks.restart')"
-                          @click="runStackAction(node, svc, 'restart')"
-                        >
-                          <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            width="16"
-                            height="16"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            aria-hidden="true"
-                            focusable="false"
-                          >
-                            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
-                            <path d="M21 3v5h-5" />
-                            <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
-                            <path d="M8 16H3v5" />
-                          </svg>
-                          <span class="sr-only">{{ t('stacks.restart') }}</span>
-                        </button>
-                        <button
-                          type="button"
-                          class="stack-action stack-action--stop"
-                          :disabled="busyStackAction === stackRowKey(node.id, svc)"
-                          :aria-label="t('stacks.stop')"
-                          :title="t('stacks.stop')"
-                          @click="runStackAction(node, svc, 'stop')"
-                        >
-                          <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            width="16"
-                            height="16"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            aria-hidden="true"
-                            focusable="false"
-                          >
-                            <rect width="18" height="18" x="3" y="3" rx="2" />
-                          </svg>
-                          <span class="sr-only">{{ t('stacks.stop') }}</span>
-                        </button>
-                      </div>
-                    </PermissionGate>
-                  </td>
                 </tr>
                 <tr v-if="isStackExpanded(stackRowKey(node.id, svc))" class="stack-subrow">
-                  <td :colspan="8">
+                  <td :colspan="7">
                     <div :id="stackTasksId(node.id, svc)" class="stack-subtable-wrap">
                       <p v-if="svc.tasksError" class="stack-subhint stack-subhint--down" role="alert">⚠ {{ svc.tasksError }}</p>
                       <p v-else-if="stackTasks(svc).length === 0" class="stack-subhint">{{ t('stacks.noTasks') }}</p>
@@ -496,6 +440,7 @@ onUnmounted(() => {
                             <th>{{ t('stacks.colCurrentState') }}</th>
                             <th>{{ t('stacks.colError') }}</th>
                             <th>{{ t('stacks.colPorts') }}</th>
+                            <th>{{ t('stacks.colActions') }}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -508,6 +453,65 @@ onUnmounted(() => {
                             <td>{{ task.currentState }}</td>
                             <td class="mono stack-table__err">{{ task.error || t('stacks.emptyPorts') }}</td>
                             <td class="mono">{{ task.ports || t('stacks.emptyPorts') }}</td>
+                            <td class="stack-table__actions">
+                              <PermissionGate :query="operateQuery(node)">
+                                <div v-if="canActOnTask(task)" class="stack-actions">
+                                  <button
+                                    type="button"
+                                    class="stack-action stack-action--restart"
+                                    :disabled="busyStackAction === stackTaskKey(node.id, svc, task)"
+                                    :aria-label="t('stacks.restart')"
+                                    :title="t('stacks.restart')"
+                                    @click="runStackAction(node, svc, task, 'restart')"
+                                  >
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      width="16"
+                                      height="16"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      stroke-width="2"
+                                      stroke-linecap="round"
+                                      stroke-linejoin="round"
+                                      aria-hidden="true"
+                                      focusable="false"
+                                    >
+                                      <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+                                      <path d="M21 3v5h-5" />
+                                      <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+                                      <path d="M8 16H3v5" />
+                                    </svg>
+                                    <span class="sr-only">{{ t('stacks.restart') }}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="stack-action stack-action--stop"
+                                    :disabled="busyStackAction === stackTaskKey(node.id, svc, task)"
+                                    :aria-label="t('stacks.stop')"
+                                    :title="t('stacks.stop')"
+                                    @click="runStackAction(node, svc, task, 'stop')"
+                                  >
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      width="16"
+                                      height="16"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      stroke-width="2"
+                                      stroke-linecap="round"
+                                      stroke-linejoin="round"
+                                      aria-hidden="true"
+                                      focusable="false"
+                                    >
+                                      <rect width="18" height="18" x="3" y="3" rx="2" />
+                                    </svg>
+                                    <span class="sr-only">{{ t('stacks.stop') }}</span>
+                                  </button>
+                                </div>
+                              </PermissionGate>
+                            </td>
                           </tr>
                         </tbody>
                       </table>

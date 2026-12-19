@@ -113,7 +113,7 @@ it('loads docker service ls only for stack-type servers on page load and does no
 
   const headers = w.get('.stack-table thead').findAll('th').map((th) => th.text())
   expect(headers[0]).toBe('')
-  expect(headers.slice(1)).toEqual(['ID', 'NAME', 'MODE', 'REPLICAS', 'IMAGE', 'PORTS', 'ACTION'])
+  expect(headers.slice(1)).toEqual(['ID', 'NAME', 'MODE', 'REPLICAS', 'IMAGE', 'PORTS'])
   const row = w.get('.stack-table tbody tr')
   expect(row.text()).toContain('rdbi7gl61jp3')
   expect(row.text()).toContain('comm-app_app')
@@ -271,6 +271,7 @@ it('expands prefetched docker service ps task nodes from the row button without 
     'CURRENT STATE',
     'ERROR',
     'PORTS',
+    'ACTION',
   ])
   const rows = sub.get('tbody').findAll('tr')
   expect(rows).toHaveLength(2)
@@ -312,7 +313,7 @@ it('shows prefetched task errors inside the expanded stack row', async () => {
   expect(getServerStackServices).toHaveBeenCalledTimes(1)
 })
 
-it('shows Restart/Stop only for Running services and posts the matching task/node', async () => {
+it('shows Restart/Stop only on Running task rows in the expanded subtable and posts that task/node', async () => {
   vi.mocked(listServers).mockResolvedValue([node('s1')])
   vi.mocked(getServerStackServices).mockResolvedValue(
     result('s1', [
@@ -334,23 +335,13 @@ it('shows Restart/Stop only for Running services and posts the matching task/nod
             error: '',
             ports: '',
           },
-        ],
-      },
-      {
-        id: 'stopped',
-        name: 'env4-stopped_app',
-        mode: 'replicated',
-        replicas: '0/1',
-        image: 'img:1',
-        ports: '',
-        tasks: [
           {
-            id: 'oldtask12345',
-            name: 'env4-stopped_app.1',
-            image: 'img:1',
-            node: '0-node-env4-025.foo.com',
+            id: 'tth7ix7mjaly',
+            name: '\\_ env4-comm-app_app-comm-app.1',
+            image: 'foo.com/buzi/comm/app-comm-app:release_091120261218_1716',
+            node: '0-node-env05-002.foo.com',
             desiredState: 'Shutdown',
-            currentState: 'Shutdown 1 hour ago',
+            currentState: 'Shutdown 8 hours ago',
             error: '',
             ports: '',
           },
@@ -369,17 +360,26 @@ it('shows Restart/Stop only for Running services and posts the matching task/nod
   const w = view()
   await flushPromises()
   await flushPromises()
-  const rows = w.findAll('.stack-table__row')
-  expect(rows).toHaveLength(2)
-  const restartBtn = rows[0]!.get('.stack-action--restart')
-  const stopBtn = rows[0]!.get('.stack-action--stop')
+  // 主 service 表格没有 ACTION 列/按钮。
+  const mainHeaders = w.get('.stack-table thead').findAll('th').map((th) => th.text())
+  expect(mainHeaders).not.toContain('ACTION')
+  expect(w.find('.stack-table__row .stack-actions').exists()).toBe(false)
+
+  await w.get('.stack-expand').trigger('click')
+  await flushPromises()
+  await flushPromises()
+  const taskRows = w.get('.stack-table--sub').get('tbody').findAll('tr')
+  expect(taskRows).toHaveLength(2)
+  expect(taskRows[0]!.get('td').text()).toBe('t5sn3ufeakn6')
+  const restartBtn = taskRows[0]!.get('.stack-action--restart')
+  const stopBtn = taskRows[0]!.get('.stack-action--stop')
   expect(restartBtn.text()).toBe('Restart')
   expect(stopBtn.text()).toBe('Stop')
   expect(restartBtn.attributes('aria-label')).toBe('Restart')
   expect(stopBtn.attributes('aria-label')).toBe('Stop')
   expect(restartBtn.findAll('svg path')).toHaveLength(4)
   expect(stopBtn.findAll('svg rect')).toHaveLength(1)
-  expect(rows[1]!.find('.stack-actions').exists()).toBe(false)
+  expect(taskRows[1]!.find('.stack-actions').exists()).toBe(false)
 
   await restartBtn.trigger('click')
   await flushPromises()
@@ -398,7 +398,7 @@ it('shows Restart/Stop only for Running services and posts the matching task/nod
     output: '',
     error: '',
   })
-  await w.findAll('.stack-table__row')[0]!.get('.stack-action--stop').trigger('click')
+  await w.get('.stack-table--sub').get('tbody').findAll('tr')[0]!.get('.stack-action--stop').trigger('click')
   await flushPromises()
   expect(stackServiceAction).toHaveBeenNthCalledWith(
     2,
@@ -445,5 +445,9 @@ it('hides service action buttons when container.operate is denied', async () => 
   const w = view()
   await flushPromises()
   await flushPromises()
+  await w.get('.stack-expand').trigger('click')
+  await flushPromises()
+  await flushPromises()
+  expect(w.find('.stack-table--sub').exists()).toBe(true)
   expect(w.find('.stack-actions').exists()).toBe(false)
 })
