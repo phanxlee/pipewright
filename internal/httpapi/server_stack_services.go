@@ -14,18 +14,18 @@ import (
 // Stack 节点服务清单(docker service ls,只读)。与 compose stack 列表(stacks)独立:
 // 前端「Stack」页只挑选 type=stack 的服务器,每台在页面加载时执行一条静态只读命令。
 //
-// 同时预取每个 stack 的 `docker stack ps <stack>` 节点(task)清单,随列表一并返回,
+// 同时预取每个 service 的 `docker service ps <service>` 节点(task)清单,随列表一并返回,
 // 前端展开子表格时不再触发远端 SSH,避免点击展开卡顿。
 //
-// AC-SEC-02:命令为固定 argv 数组,不接受任何用户输入拼接;stack 名来自 docker 输出并
-// 经 reDockerTgt 白名单校验后才作为位置参数传入。
+// AC-SEC-02:命令为固定 argv 数组,不接受任何用户输入拼接;service 名来自 `docker service ls`
+// 输出并经 reDockerTgt 白名单校验后才作为位置参数传入。
 
 // 只读列表命令应快速返回;超时压到 8s,避免单台慢/挂起主机拖住该节点回显。
 const (
 	stackServicesCmdTimeout = 8 * time.Second
-	// stackTasksCmdTimeout 是预取单个 stack 节点清单的整体上限;单台失败不影响该节点服务列表。
-	stackTasksCmdTimeout  = 12 * time.Second
-	stackTasksConcurrency = 6
+	// serviceTasksCmdTimeout 是预取单台服务器全部 service 节点清单的整体上限;单条失败不影响该节点服务列表。
+	serviceTasksCmdTimeout  = 12 * time.Second
+	serviceTasksConcurrency = 6
 )
 
 var cmdDockerServiceLS = []string{
@@ -33,29 +33,29 @@ var cmdDockerServiceLS = []string{
 	"--format", `{{.ID}}\t{{.Name}}\t{{.Mode}}\t{{.Replicas}}\t{{.Image}}\t{{.Ports}}`,
 }
 
-// cmdDockerStackPS 构造 `docker stack ps <stack>` 的静态模板参数(仅附加已校验的 stack 名)。
-func cmdDockerStackPS(stack string) []string {
+// cmdDockerServicePS 构造 `docker service ps <service>` 的静态模板参数(仅附加已校验的 service 名)。
+func cmdDockerServicePS(service string) []string {
 	return []string{
-		"docker", "stack", "ps",
+		"docker", "service", "ps",
 		"--format", `{{.ID}}\t{{.Name}}\t{{.Image}}\t{{.Node}}\t{{.DesiredState}}\t{{.CurrentState}}\t{{.Error}}\t{{.Ports}}`,
-		stack,
+		service,
 	}
 }
 
 // dockerServiceDTO 是 `docker service ls` 单行服务的展示 DTO,附预取的节点(task)清单。
 type dockerServiceDTO struct {
-	ID         string         `json:"id"`
-	Name       string         `json:"name"`
-	Mode       string         `json:"mode"`
-	Replicas   string         `json:"replicas"`
-	Image      string         `json:"image"`
-	Ports      string         `json:"ports"`
-	Tasks      []stackTaskDTO `json:"tasks"`
-	TasksError string         `json:"tasksError,omitempty"`
+	ID         string           `json:"id"`
+	Name       string           `json:"name"`
+	Mode       string           `json:"mode"`
+	Replicas   string           `json:"replicas"`
+	Image      string           `json:"image"`
+	Ports      string           `json:"ports"`
+	Tasks      []serviceTaskDTO `json:"tasks"`
+	TasksError string           `json:"tasksError,omitempty"`
 }
 
-// stackTaskDTO 是 `docker stack ps <stack>` 单行节点(task)的展示 DTO。
-type stackTaskDTO struct {
+// serviceTaskDTO 是 `docker service ps <service>` 单行节点(task)的展示 DTO。
+type serviceTaskDTO struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	Image        string `json:"image"`
@@ -101,15 +101,15 @@ func parseDockerServices(out string) []dockerServiceDTO {
 			Replicas: field(3),
 			Image:    field(4),
 			Ports:    field(5),
-			Tasks:    []stackTaskDTO{},
+			Tasks:    []serviceTaskDTO{},
 		})
 	}
 	return list
 }
 
-// parseDockerStackTasks 解析制表符分隔的 `docker stack ps --format` 输出。
-func parseDockerStackTasks(out string) []stackTaskDTO {
-	list := []stackTaskDTO{}
+// parseDockerServiceTasks 解析制表符分隔的 `docker service ps --format` 输出。
+func parseDockerServiceTasks(out string) []serviceTaskDTO {
+	list := []serviceTaskDTO{}
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimRight(line, "\r")
 		if strings.TrimSpace(line) == "" {
@@ -126,7 +126,7 @@ func parseDockerStackTasks(out string) []stackTaskDTO {
 		if id == "" && name == "" {
 			continue
 		}
-		list = append(list, stackTaskDTO{
+		list = append(list, serviceTaskDTO{
 			ID:           id,
 			Name:         name,
 			Image:        field(2),
@@ -140,35 +140,35 @@ func parseDockerStackTasks(out string) []stackTaskDTO {
 	return list
 }
 
-// collectStackTasks 为每个 stack 预取 `docker stack ps`;有界并发,单条失败仅记录该条
+// collectServiceTasks 为每个 service 预取 `docker service ps`;有界并发,单条失败仅记录该条
 // TasksError,不影响该节点其它服务或其余节点展示。
-func collectStackTasks(ctx context.Context, svc target.Service, id string, services []dockerServiceDTO) {
+func collectServiceTasks(ctx context.Context, svc target.Service, id string, services []dockerServiceDTO) {
 	if len(services) == 0 {
 		return
 	}
-	tctx, cancel := context.WithTimeout(ctx, stackTasksCmdTimeout)
+	tctx, cancel := context.WithTimeout(ctx, serviceTasksCmdTimeout)
 	defer cancel()
-	sem := make(chan struct{}, stackTasksConcurrency)
+	sem := make(chan struct{}, serviceTasksConcurrency)
 	var wg sync.WaitGroup
 	for i := range services {
 		item := &services[i]
-		item.Tasks = []stackTaskDTO{}
-		stack := strings.TrimSpace(item.Name)
-		if stack == "" || len(stack) > 128 || !reDockerTgt.MatchString(stack) {
-			item.TasksError = "Stack 名称非法,无法获取 service 节点"
+		item.Tasks = []serviceTaskDTO{}
+		service := strings.TrimSpace(item.Name)
+		if service == "" || len(service) > 128 || !reDockerTgt.MatchString(service) {
+			item.TasksError = "Service 名称非法,无法获取 service 节点"
 			continue
 		}
 		wg.Add(1)
-		go func(item *dockerServiceDTO, stack string) {
+		go func(item *dockerServiceDTO, service string) {
 			defer wg.Done()
 			select {
 			case sem <- struct{}{}:
 				defer func() { <-sem }()
 			case <-tctx.Done():
-				item.TasksError = "获取 Stack service 节点超时"
+				item.TasksError = "获取 service 节点超时"
 				return
 			}
-			res, err := svc.Exec(tctx, id, cmdDockerStackPS(stack))
+			res, err := svc.Exec(tctx, id, cmdDockerServicePS(service))
 			if err != nil {
 				item.TasksError = humanContainersError(err)
 				return
@@ -177,12 +177,12 @@ func collectStackTasks(ctx context.Context, svc target.Service, id string, servi
 				if msg := strings.TrimSpace(res.Stderr); msg != "" {
 					item.TasksError = truncateLog(msg, 512)
 				} else {
-					item.TasksError = "docker stack ps 失败"
+					item.TasksError = "docker service ps 失败"
 				}
 				return
 			}
-			item.Tasks = parseDockerStackTasks(res.Stdout)
-		}(item, stack)
+			item.Tasks = parseDockerServiceTasks(res.Stdout)
+		}(item, service)
 	}
 	wg.Wait()
 }
@@ -216,7 +216,7 @@ func collectServerStackServices(ctx context.Context, svc target.Service, id stri
 	}
 	out.Runtime = "docker"
 	out.Services = parseDockerServices(res.Stdout)
-	collectStackTasks(ctx, svc, id, out.Services)
+	collectServiceTasks(ctx, svc, id, out.Services)
 	return out, nil
 }
 

@@ -216,7 +216,7 @@ it('shows the cached stack result on re-entry and refreshes it in the background
   expect(second.text()).not.toContain('old_stack')
 })
 
-it('expands prefetched docker stack ps task nodes from the row button without extra requests', async () => {
+it('expands prefetched docker service ps task nodes from the row button without extra requests', async () => {
   vi.mocked(listServers).mockResolvedValue([node('s1')])
   vi.mocked(getServerStackServices).mockResolvedValue(
     result('s1', [

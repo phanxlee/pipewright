@@ -161,7 +161,7 @@ export async function removeImage(id: string, image: string, force = false, opti
   return http.post<ImageActionResult>(`/api/servers/${id}/images/remove`, { image, force }, options)
 }
 
-/** One task node of a stack service as reported by `docker stack ps <stack>`. */
+/** One task node of a service as reported by `docker service ps <service>`. */
 export interface DockerStackTask {
   id: string
   name: string
@@ -181,7 +181,7 @@ export interface DockerStackService {
   replicas: string
   image: string
   ports: string
-  /** Prefetched task list from `docker stack ps <name>`; absent in older cached payloads. */
+  /** Prefetched task list from `docker service ps <name>`; absent in older cached payloads. */
   tasks?: DockerStackTask[]
   tasksError?: string
 }
