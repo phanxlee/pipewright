@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import Stacks from './Stacks.vue'
-import { getServerStackServices, type ServerStackServices } from '../api/containers'
+import { getServerStackServices, stackServiceAction, type ServerStackServices } from '../api/containers'
 import { listServers, type Server } from '../api/servers'
 import { HttpError } from '../api/http'
 import { access } from '../api/access'
@@ -14,7 +14,7 @@ import zhStacks from '../i18n/locales/zh-CN/stacks'
 const { resolve } = vi.hoisted(() => ({ resolve: vi.fn() }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ resolve }) }))
 vi.mock('../api/servers', () => ({ listServers: vi.fn() }))
-vi.mock('../api/containers', () => ({ getServerStackServices: vi.fn() }))
+vi.mock('../api/containers', () => ({ getServerStackServices: vi.fn(), stackServiceAction: vi.fn() }))
 vi.mock('../api/access', () => ({ access: { decisions: vi.fn() } }))
 
 const node = (id: string, type: Server['type'] = 'stack'): Server => ({
@@ -113,7 +113,7 @@ it('loads docker service ls only for stack-type servers on page load and does no
 
   const headers = w.get('.stack-table thead').findAll('th').map((th) => th.text())
   expect(headers[0]).toBe('')
-  expect(headers.slice(1)).toEqual(['ID', 'NAME', 'MODE', 'REPLICAS', 'IMAGE', 'PORTS'])
+  expect(headers.slice(1)).toEqual(['ID', 'NAME', 'MODE', 'REPLICAS', 'IMAGE', 'PORTS', 'ACTION'])
   const row = w.get('.stack-table tbody tr')
   expect(row.text()).toContain('rdbi7gl61jp3')
   expect(row.text()).toContain('comm-app_app')
@@ -310,4 +310,140 @@ it('shows prefetched task errors inside the expanded stack row', async () => {
   await w.get('.stack-expand').trigger('click')
   expect(w.get('.stack-subhint--down').text()).toContain('Nothing found in stack: comm-app_app')
   expect(getServerStackServices).toHaveBeenCalledTimes(1)
+})
+
+it('shows Restart/Stop only for Running services and posts the matching task/node', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  vi.mocked(getServerStackServices).mockResolvedValue(
+    result('s1', [
+      {
+        id: 'yeuaxcwvn6ud',
+        name: 'env4-comm-app_app-comm-app',
+        mode: 'replicated',
+        replicas: '4/4 (max 1 per node)',
+        image: 'foo.com/buzi/comm/app-comm-app:release_091120261219_1609',
+        ports: '',
+        tasks: [
+          {
+            id: 't5sn3ufeakn6',
+            name: 'env4-comm-app_app-comm-app.1',
+            image: 'foo.com/buzi/comm/app-comm-app:release_091120261219_1609',
+            node: '0-node-env4-022.foo.com',
+            desiredState: 'Running',
+            currentState: 'Running 8 hours ago',
+            error: '',
+            ports: '',
+          },
+        ],
+      },
+      {
+        id: 'stopped',
+        name: 'env4-stopped_app',
+        mode: 'replicated',
+        replicas: '0/1',
+        image: 'img:1',
+        ports: '',
+        tasks: [
+          {
+            id: 'oldtask12345',
+            name: 'env4-stopped_app.1',
+            image: 'img:1',
+            node: '0-node-env4-025.foo.com',
+            desiredState: 'Shutdown',
+            currentState: 'Shutdown 1 hour ago',
+            error: '',
+            ports: '',
+          },
+        ],
+      },
+    ]),
+  )
+  vi.mocked(stackServiceAction).mockResolvedValue({
+    serverId: 's1',
+    service: 'env4-comm-app_app-comm-app',
+    action: 'restart',
+    ok: true,
+    output: '',
+    error: '',
+  })
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  const rows = w.findAll('.stack-table__row')
+  expect(rows).toHaveLength(2)
+  const restartBtn = rows[0]!.get('.stack-action--restart')
+  const stopBtn = rows[0]!.get('.stack-action--stop')
+  expect(restartBtn.text()).toBe('Restart')
+  expect(stopBtn.text()).toBe('Stop')
+  expect(restartBtn.attributes('aria-label')).toBe('Restart')
+  expect(stopBtn.attributes('aria-label')).toBe('Stop')
+  expect(restartBtn.findAll('svg path')).toHaveLength(4)
+  expect(stopBtn.findAll('svg rect')).toHaveLength(1)
+  expect(rows[1]!.find('.stack-actions').exists()).toBe(false)
+
+  await restartBtn.trigger('click')
+  await flushPromises()
+  expect(stackServiceAction).toHaveBeenNthCalledWith(
+    1,
+    's1',
+    { action: 'restart', service: 'env4-comm-app_app-comm-app', taskId: 't5sn3ufeakn6' },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+
+  vi.mocked(stackServiceAction).mockResolvedValue({
+    serverId: 's1',
+    service: 'env4-comm-app_app-comm-app',
+    action: 'stop',
+    ok: true,
+    output: '',
+    error: '',
+  })
+  await w.findAll('.stack-table__row')[0]!.get('.stack-action--stop').trigger('click')
+  await flushPromises()
+  expect(stackServiceAction).toHaveBeenNthCalledWith(
+    2,
+    's1',
+    { action: 'stop', service: 'env4-comm-app_app-comm-app', node: '0-node-env4-022.foo.com' },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+})
+
+it('hides service action buttons when container.operate is denied', async () => {
+  vi.mocked(access.decisions).mockImplementation(async (team, queries) => ({
+    teamId: team,
+    userId: 'u',
+    catalogVersion: 1,
+    modeEpoch: 1,
+    revision: 1,
+    allowed: queries.map((q) => q.action !== 'container.operate'),
+  }))
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  vi.mocked(getServerStackServices).mockResolvedValue(
+    result('s1', [
+      {
+        id: 'svc-1',
+        name: 'env4-comm-app_app-comm-app',
+        mode: 'replicated',
+        replicas: '1/1',
+        image: 'img:1',
+        ports: '',
+        tasks: [
+          {
+            id: 't5sn3ufeakn6',
+            name: 'env4-comm-app_app-comm-app.1',
+            image: 'img:1',
+            node: '0-node-env4-022.foo.com',
+            desiredState: 'Running',
+            currentState: 'Running 8 hours ago',
+            error: '',
+            ports: '',
+          },
+        ],
+      },
+    ]),
+  )
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  expect(w.find('.stack-actions').exists()).toBe(false)
 })

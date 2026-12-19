@@ -861,6 +861,8 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		ar.Get("/servers/{id}/stacks", makeServerStacksHandler(target.ForContainerAction(sv, "container.inspect")))
 		// Stack 页节点服务清单:固定只读命令 `docker service ls`,不接受用户输入。
 		ar.Get("/servers/{id}/stack-services", makeServerStackServicesHandler(target.ForContainerAction(sv, "container.inspect")))
+		// Stack 页 service 级动作:Restart(service update --force --task-id) / Stop(node label-rm + ssh 节点 docker stop 容器,不删除)。
+		ar.Post("/servers/{id}/stack-services/action", makeStackServiceActionHandler(target.ForContainerAction(sv, "container.operate"), aud))
 		ar.Get("/servers/{id}/stacks/{name}", makeServerStackDetailHandler(target.ForContainerAction(sv, "container.inspect")))
 		ar.Post("/servers/{id}/stacks/deploy", makeStackDeployHandler(target.ForContainerAction(sv, "container.operate"), aud))
 		ar.Post("/servers/{id}/stacks/action", makeStackActionHandler(target.ForContainerAction(sv, "container.operate"), aud))

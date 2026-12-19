@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { Server } from '../api/servers'
-import type { DockerStackService, DockerStackTask, ServerStackServices } from '../api/containers'
+import type { DockerStackService, DockerStackTask, ServerStackServices, StackServiceAction } from '../api/containers'
 
 interface StacksSnapshot {
   identity: string
@@ -30,9 +30,10 @@ import { useRouter } from 'vue-router'
 import { usePermissionStore } from '../stores/permissions'
 import { useSessionStore } from '../stores/session'
 import { listServers } from '../api/servers'
-import { getServerStackServices } from '../api/containers'
+import { getServerStackServices, stackServiceAction } from '../api/containers'
 import type { PermissionQuery } from '../api/access'
 import { HttpError } from '../api/http'
+import { useToast } from '../composables/useToast'
 import PermissionGate from '../components/PermissionGate.vue'
 import AppButton from '../components/ui/AppButton.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
@@ -45,6 +46,7 @@ const { t } = useI18n()
 const router = useRouter()
 const permissions = usePermissionStore()
 const session = useSessionStore()
+const toast = useToast()
 
 let generation = 0
 let requestSequence = 0
@@ -105,6 +107,57 @@ function toggleStack(key: string): void {
 
 function stackTasks(svc: DockerStackService): DockerStackTask[] {
   return svc.tasks ?? []
+}
+
+// 仅 DESIRED STATE 为 Running 的 service 才展示 Restart/Stop;动作作用于首个 Running task。
+function runningTask(svc: DockerStackService): DockerStackTask | undefined {
+  return stackTasks(svc).find((task) => task.desiredState === 'Running')
+}
+
+function canActOnService(svc: DockerStackService): boolean {
+  return !!runningTask(svc)
+}
+
+function operateQuery(node: Server): PermissionQuery {
+  return { action: 'container.operate', resourceId: node.id }
+}
+
+const busyStackAction = ref('')
+
+async function runStackAction(node: Server, svc: DockerStackService, action: StackServiceAction): Promise<void> {
+  const task = runningTask(svc)
+  const key = stackRowKey(node.id, svc)
+  if (!task || busyStackAction.value || !permissions.allowed(permissions.activeTeam, operateQuery(node))) return
+  if (action === 'restart' ? !task.id : !task.node) return
+  const identity = generation
+  const input =
+    action === 'restart'
+      ? { action, service: svc.name, taskId: task.id }
+      : { action, service: svc.name, node: task.node }
+  busyStackAction.value = key
+  let succeeded = false
+  try {
+    const result = await stackServiceAction(node.id, input, requestOptions())
+    if (identity !== generation) return
+    if (result.ok) {
+      succeeded = true
+      toast.success(t(action === 'restart' ? 'stacks.restartDone' : 'stacks.stopDone'), { detail: svc.name })
+    } else {
+      toast.error(t('stacks.actionFailed'), { detail: result.error || svc.name })
+    }
+  } catch (err) {
+    if (identity !== generation) return
+    const detail =
+      err instanceof HttpError
+        ? err.status === 0
+          ? t('stacks.errConnect')
+          : (err.apiError?.message ?? t('stacks.actionFailed'))
+        : t('stacks.actionFailed')
+    toast.error(t('stacks.actionFailed'), { detail })
+  } finally {
+    if (busyStackAction.value === key) busyStackAction.value = ''
+  }
+  if (succeeded) void load()
 }
 
 function persistSnapshot(identity: string): void {
@@ -233,6 +286,7 @@ watch(
     results.value = {}
     errors.value = {}
     expandedStacks.value = new Set()
+    busyStackAction.value = ''
     refreshing.value = false
     loadError.value = ''
     loadState.value = 'loading'
@@ -333,6 +387,7 @@ onUnmounted(() => {
                 <th>{{ t('stacks.colReplicas') }}</th>
                 <th>{{ t('stacks.colImage') }}</th>
                 <th>{{ t('stacks.colPorts') }}</th>
+                <th>{{ t('stacks.colActions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -361,9 +416,68 @@ onUnmounted(() => {
                   <td class="mono">{{ svc.replicas }}</td>
                   <td class="mono stack-table__image" :title="svc.image">{{ svc.image }}</td>
                   <td class="mono">{{ svc.ports || t('stacks.emptyPorts') }}</td>
+                  <td class="stack-table__actions">
+                    <PermissionGate :query="operateQuery(node)">
+                      <div v-if="canActOnService(svc)" class="stack-actions">
+                        <button
+                          type="button"
+                          class="stack-action stack-action--restart"
+                          :disabled="busyStackAction === stackRowKey(node.id, svc)"
+                          :aria-label="t('stacks.restart')"
+                          :title="t('stacks.restart')"
+                          @click="runStackAction(node, svc, 'restart')"
+                        >
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            width="16"
+                            height="16"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            aria-hidden="true"
+                            focusable="false"
+                          >
+                            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+                            <path d="M21 3v5h-5" />
+                            <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+                            <path d="M8 16H3v5" />
+                          </svg>
+                          <span class="sr-only">{{ t('stacks.restart') }}</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="stack-action stack-action--stop"
+                          :disabled="busyStackAction === stackRowKey(node.id, svc)"
+                          :aria-label="t('stacks.stop')"
+                          :title="t('stacks.stop')"
+                          @click="runStackAction(node, svc, 'stop')"
+                        >
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            width="16"
+                            height="16"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            aria-hidden="true"
+                            focusable="false"
+                          >
+                            <rect width="18" height="18" x="3" y="3" rx="2" />
+                          </svg>
+                          <span class="sr-only">{{ t('stacks.stop') }}</span>
+                        </button>
+                      </div>
+                    </PermissionGate>
+                  </td>
                 </tr>
                 <tr v-if="isStackExpanded(stackRowKey(node.id, svc))" class="stack-subrow">
-                  <td :colspan="7">
+                  <td :colspan="8">
                     <div :id="stackTasksId(node.id, svc)" class="stack-subtable-wrap">
                       <p v-if="svc.tasksError" class="stack-subhint stack-subhint--down" role="alert">⚠ {{ svc.tasksError }}</p>
                       <p v-else-if="stackTasks(svc).length === 0" class="stack-subhint">{{ t('stacks.noTasks') }}</p>
@@ -613,6 +727,66 @@ onUnmounted(() => {
 }
 .stack-expand__icon--open {
   transform: rotate(-90deg);
+}
+.stack-table__actions {
+  width: 1%;
+  text-align: center;
+  white-space: nowrap;
+}
+.stack-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.stack-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--color-dim);
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition:
+    color var(--duration-fast),
+    border-color var(--duration-fast),
+    background var(--duration-fast);
+}
+.stack-action svg {
+  display: block;
+}
+.stack-action--restart:hover:not(:disabled) {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+.stack-action--stop:hover:not(:disabled) {
+  color: var(--color-danger, #d4503e);
+  border-color: var(--color-danger, #d4503e);
+  background: var(--color-red-soft, transparent);
+}
+.stack-action:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+.stack-action:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 .stack-table tbody tr:last-child td {
   border-bottom: none;

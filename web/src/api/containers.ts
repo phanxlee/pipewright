@@ -200,6 +200,36 @@ export async function getServerStackServices(id: string, options?: HttpOptions):
   return http.get<ServerStackServices>(`/api/servers/${id}/stack-services`, options)
 }
 
+export type StackServiceAction = 'restart' | 'stop'
+
+export interface StackServiceActionInput {
+  action: StackServiceAction
+  /** docker service ls NAME. */
+  service: string
+  /** restart required: task ID from docker service ps. */
+  taskId?: string
+  /** stop required: node name of the running task. */
+  node?: string
+}
+
+export interface StackServiceActionResult {
+  serverId: string
+  service: string
+  action: StackServiceAction
+  ok: boolean
+  output: string
+  error: string
+}
+
+/** Restart a specific task (`docker service update --force --task-id`) or stop its container on its node. */
+export async function stackServiceAction(
+  id: string,
+  input: StackServiceActionInput,
+  options?: HttpOptions,
+): Promise<StackServiceActionResult> {
+  return http.post<StackServiceActionResult>(`/api/servers/${id}/stack-services/action`, input, options)
+}
+
 // ─── Compose / Stacks ────────────────────────────────────────────────────────
 
 /** One compose project as reported by `docker compose ls`. */

@@ -34,5 +34,11 @@ export default {
   colDesiredState: 'DESIRED STATE',
   colCurrentState: 'CURRENT STATE',
   colError: 'ERROR',
+  colActions: 'ACTION',
+  restart: 'Restart',
+  stop: 'Stop',
+  restartDone: 'Restart 已执行',
+  stopDone: 'Stop 已执行',
+  actionFailed: 'Stack service 操作失败',
   emptyPorts: '—',
 }
