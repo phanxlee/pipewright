@@ -32,10 +32,11 @@ var (
 )
 
 type stackServiceActionRequest struct {
-	Action  string `json:"action"`           // restart|stop
-	Service string `json:"service"`          // docker service ls 的 NAME
-	TaskID  string `json:"taskId,omitempty"` // restart 必填:docker service ps 的 ID
-	Node    string `json:"node,omitempty"`   // stop 必填:task 所在节点名
+	Action    string `json:"action"`              // restart|stop
+	Service   string `json:"service"`             // docker service ls 的 NAME = <stack name>_<service name>
+	StackName string `json:"stackName,omitempty"` // stop 必填:docker stack ls 的 NAME
+	TaskID    string `json:"taskId,omitempty"`    // restart 必填:docker service ps 的 ID
+	Node      string `json:"node,omitempty"`      // stop 必填:task 所在节点名
 }
 
 type stackServiceActionDTO struct {
@@ -62,6 +63,13 @@ func validateStackServiceAction(req stackServiceActionRequest) (int, string) {
 			return http.StatusBadRequest, "任务 ID 非法"
 		}
 	case "stop":
+		if stack := strings.TrimSpace(req.StackName); stack == "" || stack != req.StackName ||
+			len(stack) > 128 || !reStackActionName.MatchString(stack) {
+			return http.StatusBadRequest, "stack 名称非法"
+		}
+		if !strings.HasPrefix(req.Service, req.StackName+"_") {
+			return http.StatusBadRequest, "service 与 stack 不匹配"
+		}
 		if node := strings.TrimSpace(req.Node); node == "" || node != req.Node ||
 			len(node) > 255 || !reStackActionName.MatchString(node) {
 			return http.StatusBadRequest, "节点名称非法"
@@ -89,10 +97,10 @@ func stackActionCmdResult(ctx context.Context, svc target.Service, id string, cm
 	return true, truncateLog(strings.TrimSpace(res.Stdout), 2048), "", nil
 }
 
-// listNodeServiceContainers 在任务所在节点上执行 `docker ps --format 'table {{.Names}}' | grep <service>`
+// listNodeServiceContainers 在任务所在节点上执行 `docker ps --format 'table {{.Names}}' | grep <stack name>`
 // 获取匹配容器名;只保留通过白名单校验的名称。
-func listNodeServiceContainers(ctx context.Context, svc target.Service, id, service, node string) ([]string, string, error) {
-	remote := "docker ps --format 'table {{.Names}}' | grep " + service
+func listNodeServiceContainers(ctx context.Context, svc target.Service, id, stackName, node string) ([]string, string, error) {
+	remote := "docker ps --format 'table {{.Names}}' | grep " + stackName
 	res, err := svc.Exec(ctx, id, []string{"ssh", node, remote})
 	if err != nil {
 		return nil, "", err
@@ -143,6 +151,9 @@ func makeStackServiceActionHandler(svc target.Service, aud audit.Recorder) http.
 			detail := map[string]any{"service": req.Service, "action": req.Action, "ok": ok}
 			if req.TaskID != "" {
 				detail["taskId"] = req.TaskID
+			}
+			if req.StackName != "" {
+				detail["stackName"] = req.StackName
 			}
 			if req.Node != "" {
 				detail["node"] = req.Node
@@ -196,11 +207,11 @@ func makeStackServiceActionHandler(svc target.Service, aud audit.Recorder) http.
 		}
 
 		// Stop:
-		// 1) 在当前主机移除节点上的部署约束 label;
-		// 2) ssh 到该节点,按 service 名 grep 运行中的容器;
+		// 1) 在当前主机按 stack 名(docker stack ls NAME)移除节点上的部署约束 label;
+		// 2) ssh 到该节点,按 stack 名 grep 运行中的 Stack 容器;
 		// 3) 逐个 ssh 到节点执行 docker stop(仅停止容器,不执行 docker rm)。
 		labelOK, labelOut, labelErr, err := stackActionCmdResult(cctx, svc, id,
-			[]string{"docker", "node", "update", "--label-rm", req.Service, req.Node})
+			[]string{"docker", "node", "update", "--label-rm", req.StackName, req.Node})
 		if err != nil {
 			execFailure(err)
 			return
@@ -211,13 +222,13 @@ func makeStackServiceActionHandler(svc target.Service, aud audit.Recorder) http.
 		}
 		out.Output = labelOut
 
-		names, detail, err := listNodeServiceContainers(cctx, svc, id, req.Service, req.Node)
+		names, detail, err := listNodeServiceContainers(cctx, svc, id, req.StackName, req.Node)
 		if err != nil {
 			execFailure(err)
 			return
 		}
 		if len(names) == 0 {
-			msg := "未在节点 " + req.Node + " 找到运行中的服务容器"
+			msg := "未在节点 " + req.Node + " 找到运行中的 Stack 容器"
 			if detail != "" {
 				msg += ":" + detail
 			}

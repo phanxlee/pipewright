@@ -132,12 +132,12 @@ async function runStackAction(
 ): Promise<void> {
   const key = stackTaskKey(node.id, svc, task)
   if (!canActOnTask(task) || busyStackAction.value || !permissions.allowed(permissions.activeTeam, operateQuery(node))) return
-  if (action === 'restart' ? !task.id : !task.node) return
+  if (action === 'restart' ? !task.id : !task.node || !svc.stackName) return
   const identity = generation
   const input =
     action === 'restart'
       ? { action, service: svc.name, taskId: task.id }
-      : { action, service: svc.name, node: task.node }
+      : { action, service: svc.name, stackName: svc.stackName, node: task.node }
   busyStackAction.value = key
   let succeeded = false
   try {
@@ -485,6 +485,7 @@ onUnmounted(() => {
                                     <span class="sr-only">{{ t('stacks.restart') }}</span>
                                   </button>
                                   <button
+                                    v-if="svc.stackName"
                                     type="button"
                                     class="stack-action stack-action--stop"
                                     :disabled="busyStackAction === stackTaskKey(node.id, svc, task)"

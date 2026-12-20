@@ -28,6 +28,28 @@ func TestParseDockerServices(t *testing.T) {
 	}
 }
 
+func TestParseDockerStackNamesAndAssign(t *testing.T) {
+	out := "NAME                SERVICES\ncomm-app            1\ncomm-app2           2\ncomm                1\n\n"
+	names := parseDockerStackNames(out)
+	if len(names) != 3 || names[0] != "comm-app" || names[1] != "comm-app2" || names[2] != "comm" {
+		t.Fatalf("stack names = %#v", names)
+	}
+	services := []dockerServiceDTO{
+		{Name: "comm-app_app"},
+		{Name: "comm-app_web"},
+		{Name: "comm-app2_worker"},
+		{Name: "comm_service"},
+		{Name: "standalone"},
+	}
+	assignStackNames(services, names)
+	want := []string{"comm-app", "comm-app", "comm-app2", "comm", ""}
+	for i, w := range want {
+		if services[i].StackName != w {
+			t.Fatalf("service %s stackName = %q, want %q", services[i].Name, services[i].StackName, w)
+		}
+	}
+}
+
 func TestParseDockerServiceTasks(t *testing.T) {
 	out := "t5sn3ufeakn6\tenv4-comm-app_app-comm-app.1\tfoo.com/buiz/comm/app-comm-app:d20260911-01\t0-newcore-env4-022.foo.com\tRunning\tRunning 8 hours ago\t\t\n" +
 		"tth7ix7mjaly\t\\_ env4-comm-app_app-comm-app.1\tfoo.com/buiz/comm/app-comm-app:d20260911-01\t0-newcore-env05-002.foo.com\tShutdown\tShutdown 8 hours ago\t\t\n" +
@@ -52,6 +74,9 @@ func TestServerStackServices_DockerServiceLS(t *testing.T) {
 	dialer := cmdDialer{fn: func(cmd []string) (*target.ExecResult, error) {
 		if len(cmd) >= 3 && cmd[0] == "docker" && cmd[1] == "service" && cmd[2] == "ls" {
 			return &target.ExecResult{Stdout: "yeuaxcwvn6ud\tenv4-comm-app_app-comm-app\treplicated\t4/4 (max 1 per node)\tfoo.com/buiz/comm/app-comm-app:release_091120261219_1609\t\n", ExitCode: 0}, nil
+		}
+		if len(cmd) >= 3 && cmd[0] == "docker" && cmd[1] == "stack" && cmd[2] == "ls" {
+			return &target.ExecResult{Stdout: "NAME                    SERVICES\nenv4-comm-app           1\n", ExitCode: 0}, nil
 		}
 		if len(cmd) >= 4 && cmd[0] == "docker" && cmd[1] == "service" && cmd[2] == "ps" {
 			taskStackArg = cmd[len(cmd)-1]
@@ -82,6 +107,9 @@ func TestServerStackServices_DockerServiceLS(t *testing.T) {
 	if out.Services[0].Name != "env4-comm-app_app-comm-app" || out.Services[0].Replicas != "4/4 (max 1 per node)" {
 		t.Fatalf("service wrong: %+v", out.Services[0])
 	}
+	if out.Services[0].StackName != "env4-comm-app" {
+		t.Fatalf("stackName = %q, want env4-comm-app", out.Services[0].StackName)
+	}
 	if taskStackArg != "env4-comm-app_app-comm-app" {
 		t.Fatalf("docker service ps service arg = %q, want env4-comm-app_app-comm-app", taskStackArg)
 	}
@@ -98,6 +126,9 @@ func TestServerStackServices_TaskFailureKeepsServiceList(t *testing.T) {
 	dialer := cmdDialer{fn: func(cmd []string) (*target.ExecResult, error) {
 		if len(cmd) >= 3 && cmd[0] == "docker" && cmd[1] == "service" && cmd[2] == "ls" {
 			return &target.ExecResult{Stdout: "yeuaxcwvn6ud\tenv4-comm-app_app-comm-app\treplicated\t4/4\timg:1\t\n", ExitCode: 0}, nil
+		}
+		if len(cmd) >= 3 && cmd[0] == "docker" && cmd[1] == "stack" && cmd[2] == "ls" {
+			return &target.ExecResult{Stdout: "NAME SERVICES\nenv4-comm-app 1\n", ExitCode: 0}, nil
 		}
 		if len(cmd) >= 3 && cmd[0] == "docker" && cmd[1] == "service" && cmd[2] == "ps" {
 			return &target.ExecResult{Stderr: "Error response from daemon: service env4-comm-app_app-comm-app not found", ExitCode: 1}, nil

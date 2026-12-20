@@ -14,8 +14,9 @@ import (
 // Stack 节点服务清单(docker service ls,只读)。与 compose stack 列表(stacks)独立:
 // 前端「Stack」页只挑选 type=stack 的服务器,每台在页面加载时执行一条静态只读命令。
 //
-// 同时预取每个 service 的 `docker service ps <service>` 节点(task)清单,随列表一并返回,
-// 前端展开子表格时不再触发远端 SSH,避免点击展开卡顿。
+// 同时预取每个 service 的 `docker service ps <service>` 节点(task)清单,以及 `docker stack ls`
+// 得到真正的 stack 名称(service ls 的 NAME 为 `<stack name>_<service name>`),随列表一并返回,
+// 前端展开子表格 / 执行 Stop 时不再临时查询。
 //
 // AC-SEC-02:命令为固定 argv 数组,不接受任何用户输入拼接;service 名来自 `docker service ls`
 // 输出并经 reDockerTgt 白名单校验后才作为位置参数传入。
@@ -23,10 +24,13 @@ import (
 // 只读列表命令应快速返回;超时压到 8s,避免单台慢/挂起主机拖住该节点回显。
 const (
 	stackServicesCmdTimeout = 8 * time.Second
+	stackListCmdTimeout     = 8 * time.Second
 	// serviceTasksCmdTimeout 是预取单台服务器全部 service 节点清单的整体上限;单条失败不影响该节点服务列表。
 	serviceTasksCmdTimeout  = 12 * time.Second
 	serviceTasksConcurrency = 6
 )
+
+var cmdDockerStackLS = []string{"docker", "stack", "ls"}
 
 var cmdDockerServiceLS = []string{
 	"docker", "service", "ls",
@@ -44,8 +48,10 @@ func cmdDockerServicePS(service string) []string {
 
 // dockerServiceDTO 是 `docker service ls` 单行服务的展示 DTO,附预取的节点(task)清单。
 type dockerServiceDTO struct {
-	ID         string           `json:"id"`
-	Name       string           `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// StackName 是 `docker stack ls` 的 NAME;service ls 的 NAME 为 `<stack name>_<service name>`.
+	StackName  string           `json:"stackName"`
 	Mode       string           `json:"mode"`
 	Replicas   string           `json:"replicas"`
 	Image      string           `json:"image"`
@@ -105,6 +111,54 @@ func parseDockerServices(out string) []dockerServiceDTO {
 		})
 	}
 	return list
+}
+
+// parseDockerStackNames 解析 `docker stack ls` 表格首列(跳过表头 NAME)。
+func parseDockerStackNames(out string) []string {
+	names := []string{}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(strings.TrimRight(line, "\r"))
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		name := fields[0]
+		if strings.EqualFold(name, "NAME") || len(name) > 128 || !reStackActionName.MatchString(name) || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	return names
+}
+
+// assignStackNames 为每个 service 匹配最长的 `<stack name>_` 前缀。
+func assignStackNames(services []dockerServiceDTO, stacks []string) {
+	for i := range services {
+		best := ""
+		for _, stack := range stacks {
+			if strings.HasPrefix(services[i].Name, stack+"_") && len(stack) > len(best) {
+				best = stack
+			}
+		}
+		services[i].StackName = best
+	}
+}
+
+// collectDockerStackNames 执行 `docker stack ls` 获取当前节点的 stack 名称列表;
+// 失败时返回空列表(不影响 service 列表展示,仅 StackName 为空)。
+func collectDockerStackNames(ctx context.Context, svc target.Service, id string) []string {
+	sctx, cancel := context.WithTimeout(ctx, stackListCmdTimeout)
+	defer cancel()
+	res, err := svc.Exec(sctx, id, cmdDockerStackLS)
+	if err != nil || res.ExitCode != 0 {
+		return []string{}
+	}
+	return parseDockerStackNames(res.Stdout)
 }
 
 // parseDockerServiceTasks 解析制表符分隔的 `docker service ps --format` 输出。
@@ -216,6 +270,7 @@ func collectServerStackServices(ctx context.Context, svc target.Service, id stri
 	}
 	out.Runtime = "docker"
 	out.Services = parseDockerServices(res.Stdout)
+	assignStackNames(out.Services, collectDockerStackNames(ctx, svc, id))
 	collectServiceTasks(ctx, svc, id, out.Services)
 	return out, nil
 }

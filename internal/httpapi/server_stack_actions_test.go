@@ -18,7 +18,7 @@ func TestValidateStackServiceAction(t *testing.T) {
 		ok   bool
 	}{
 		{"restart valid", stackServiceActionRequest{Action: "restart", Service: "env4-comm-app_app-comm-app", TaskID: "t5sn3ufeakn6"}, true},
-		{"stop valid", stackServiceActionRequest{Action: "stop", Service: "env4-comm-app_app-comm-app", Node: "0-node-env4-022.foo.com"}, true},
+		{"stop valid", stackServiceActionRequest{Action: "stop", Service: "env4-comm-app_app-comm-app", StackName: "env4-comm-app", Node: "0-node-env4-022.foo.com"}, true},
 		{"invalid action", stackServiceActionRequest{Action: "remove", Service: "svc", TaskID: "t"}, false},
 		{"empty service", stackServiceActionRequest{Action: "restart", TaskID: "t"}, false},
 		{"flag service", stackServiceActionRequest{Action: "restart", Service: "-svc", TaskID: "t"}, false},
@@ -26,9 +26,12 @@ func TestValidateStackServiceAction(t *testing.T) {
 		{"space service", stackServiceActionRequest{Action: "restart", Service: " svc", TaskID: "t"}, false},
 		{"missing task", stackServiceActionRequest{Action: "restart", Service: "svc"}, false},
 		{"flag task", stackServiceActionRequest{Action: "restart", Service: "svc", TaskID: "--help"}, false},
-		{"missing node", stackServiceActionRequest{Action: "stop", Service: "svc"}, false},
-		{"shell node", stackServiceActionRequest{Action: "stop", Service: "svc", Node: "node;rm"}, false},
-		{"flag node", stackServiceActionRequest{Action: "stop", Service: "svc", Node: "-node"}, false},
+		{"missing node", stackServiceActionRequest{Action: "stop", Service: "svc_app", StackName: "svc"}, false},
+		{"missing stack", stackServiceActionRequest{Action: "stop", Service: "svc_app", Node: "node-1"}, false},
+		{"stack service mismatch", stackServiceActionRequest{Action: "stop", Service: "other_app", StackName: "svc", Node: "node-1"}, false},
+		{"flag stack", stackServiceActionRequest{Action: "stop", Service: "svc_app", StackName: "-svc", Node: "node-1"}, false},
+		{"shell node", stackServiceActionRequest{Action: "stop", Service: "svc_app", StackName: "svc", Node: "node;rm"}, false},
+		{"flag node", stackServiceActionRequest{Action: "stop", Service: "svc_app", StackName: "svc", Node: "-node"}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,7 +92,7 @@ func TestStackServiceActionStop(t *testing.T) {
 	id := createServerAPI(t, client, srv.URL, csrf, credID)
 
 	resp := doJSON(t, client, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-services/action", csrf,
-		`{"action":"stop","service":"env4-comm-app_app-comm-app","node":"0-node-env4-022.foo.com"}`)
+		`{"action":"stop","service":"env4-comm-app_app-comm-app","stackName":"env4-comm-app","node":"0-node-env4-022.foo.com"}`)
 	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -103,8 +106,8 @@ func TestStackServiceActionStop(t *testing.T) {
 		t.Fatalf("unexpected action result: %+v", out)
 	}
 	want := [][]string{
-		{"docker", "node", "update", "--label-rm", "env4-comm-app_app-comm-app", "0-node-env4-022.foo.com"},
-		{"ssh", "0-node-env4-022.foo.com", "docker ps --format 'table {{.Names}}' | grep env4-comm-app_app-comm-app"},
+		{"docker", "node", "update", "--label-rm", "env4-comm-app", "0-node-env4-022.foo.com"},
+		{"ssh", "0-node-env4-022.foo.com", "docker ps --format 'table {{.Names}}' | grep env4-comm-app"},
 		{"ssh", "0-node-env4-022.foo.com", "docker stop env4-comm-app_app-comm-app.1"},
 	}
 	if !reflect.DeepEqual(calls, want) {
@@ -133,7 +136,7 @@ func TestStackServiceActionStopNoContainer(t *testing.T) {
 	id := createServerAPI(t, client, srv.URL, csrf, credID)
 
 	resp := doJSON(t, client, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-services/action", csrf,
-		`{"action":"stop","service":"env4-comm-app_app-comm-app","node":"0-node-env4-022.foo.com"}`)
+		`{"action":"stop","service":"env4-comm-app_app-comm-app","stackName":"env4-comm-app","node":"0-node-env4-022.foo.com"}`)
 	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -162,6 +165,9 @@ func TestStackServiceActionRejectsInvalidInputBeforeExec(t *testing.T) {
 	for _, body := range []string{
 		`{"action":"restart","service":"env4-comm-app_app-comm-app","taskId":"--help"}`,
 		`{"action":"stop","service":"env4-comm-app_app-comm-app","node":"node;rm -rf /"}`,
+		`{"action":"stop","service":"env4-comm-app_app-comm-app","stackName":"env4-comm-app","node":"node;rm -rf /"}`,
+		`{"action":"stop","service":"env4-comm-app_app-comm-app","node":"node-1"}`,
+		`{"action":"stop","service":"env4-comm-app_app-comm-app","stackName":"wrong-stack","node":"node-1"}`,
 		`{"action":"remove","service":"env4-comm-app_app-comm-app","taskId":"t5sn3ufeakn6"}`,
 	} {
 		resp := doJSON(t, client, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-services/action", csrf, body)

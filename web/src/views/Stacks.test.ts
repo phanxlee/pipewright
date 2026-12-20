@@ -320,6 +320,7 @@ it('shows Restart/Stop only on Running task rows in the expanded subtable and po
       {
         id: 'yeuaxcwvn6ud',
         name: 'env4-comm-app_app-comm-app',
+        stackName: 'env4-comm-app',
         mode: 'replicated',
         replicas: '4/4 (max 1 per node)',
         image: 'foo.com/buzi/comm/app-comm-app:release_091120261219_1609',
@@ -403,7 +404,7 @@ it('shows Restart/Stop only on Running task rows in the expanded subtable and po
   expect(stackServiceAction).toHaveBeenNthCalledWith(
     2,
     's1',
-    { action: 'stop', service: 'env4-comm-app_app-comm-app', node: '0-node-env4-022.foo.com' },
+    { action: 'stop', service: 'env4-comm-app_app-comm-app', stackName: 'env4-comm-app', node: '0-node-env4-022.foo.com' },
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   )
 })
@@ -423,6 +424,7 @@ it('hides service action buttons when container.operate is denied', async () => 
       {
         id: 'svc-1',
         name: 'env4-comm-app_app-comm-app',
+        stackName: 'env4-comm-app',
         mode: 'replicated',
         replicas: '1/1',
         image: 'img:1',

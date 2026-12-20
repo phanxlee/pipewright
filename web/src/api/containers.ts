@@ -176,7 +176,10 @@ export interface DockerStackTask {
 /** Stack node service as reported by `docker service ls` (swarm services). */
 export interface DockerStackService {
   id: string
+  /** docker service ls NAME = <stack name>_<service name>. */
   name: string
+  /** docker stack ls NAME; matched from docker stack ls output on the node. */
+  stackName?: string
   mode: string
   replicas: string
   image: string
@@ -204,8 +207,10 @@ export type StackServiceAction = 'restart' | 'stop'
 
 export interface StackServiceActionInput {
   action: StackServiceAction
-  /** docker service ls NAME. */
+  /** docker service ls NAME = <stack name>_<service name>. */
   service: string
+  /** stop required: stack name from docker stack ls NAME. */
+  stackName?: string
   /** restart required: task ID from docker service ps. */
   taskId?: string
   /** stop required: node name of the running task. */
