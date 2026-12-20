@@ -226,7 +226,7 @@ export interface StackServiceActionResult {
   error: string
 }
 
-/** Restart a specific task (`docker service update --force --task-id`) or stop its container on its node. */
+/** Restart a task via node label remove/poll Shutdown/label add, or stop its container on its node. */
 export async function stackServiceAction(
   id: string,
   input: StackServiceActionInput,

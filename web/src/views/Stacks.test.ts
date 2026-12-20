@@ -387,7 +387,13 @@ it('shows Restart/Stop only on Running task rows in the expanded subtable and po
   expect(stackServiceAction).toHaveBeenNthCalledWith(
     1,
     's1',
-    { action: 'restart', service: 'env4-comm-app_app-comm-app', taskId: 't5sn3ufeakn6' },
+    {
+      action: 'restart',
+      service: 'env4-comm-app_app-comm-app',
+      stackName: 'env4-comm-app',
+      taskId: 't5sn3ufeakn6',
+      node: '0-node-env4-022.foo.com',
+    },
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   )
 

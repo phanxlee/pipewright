@@ -132,11 +132,11 @@ async function runStackAction(
 ): Promise<void> {
   const key = stackTaskKey(node.id, svc, task)
   if (!canActOnTask(task) || busyStackAction.value || !permissions.allowed(permissions.activeTeam, operateQuery(node))) return
-  if (action === 'restart' ? !task.id : !task.node || !svc.stackName) return
+  if (!task.node || !svc.stackName || (action === 'restart' && !task.id)) return
   const identity = generation
   const input =
     action === 'restart'
-      ? { action, service: svc.name, taskId: task.id }
+      ? { action, service: svc.name, stackName: svc.stackName, taskId: task.id, node: task.node }
       : { action, service: svc.name, stackName: svc.stackName, node: task.node }
   busyStackAction.value = key
   let succeeded = false
@@ -455,7 +455,7 @@ onUnmounted(() => {
                             <td class="mono">{{ task.ports || t('stacks.emptyPorts') }}</td>
                             <td class="stack-table__actions">
                               <PermissionGate :query="operateQuery(node)">
-                                <div v-if="canActOnTask(task)" class="stack-actions">
+                                <div v-if="canActOnTask(task) && svc.stackName && task.node" class="stack-actions">
                                   <button
                                     type="button"
                                     class="stack-action stack-action--restart"
@@ -485,7 +485,6 @@ onUnmounted(() => {
                                     <span class="sr-only">{{ t('stacks.restart') }}</span>
                                   </button>
                                   <button
-                                    v-if="svc.stackName"
                                     type="button"
                                     class="stack-action stack-action--stop"
                                     :disabled="busyStackAction === stackTaskKey(node.id, svc, task)"
