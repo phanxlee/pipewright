@@ -4,11 +4,13 @@ package i18n
 // is authored at the call site and remains the fallback for missing entries.
 // It is separate from the request/UI catalog: HTTP locale defaults do not apply.
 var processLogChinese = map[string]string{
-	"[access] cannot start with requested mode: %v":                "[access] 无法以指定权限模式启动：%v",
-	"[access] fixed source reader unavailable":                     "[access] 固定来源读取器不可用",
-	"[metrics] sampling incomplete; unverified samples discarded":  "[metrics] 采样未完成；已丢弃未验证的样本",
-	"[chain] run %s: downstream authorization unavailable":         "[chain] 运行 %s：下游授权不可用",
-	"[cron] project %s: current trigger authorization unavailable": "[cron] 项目 %s：当前触发授权不可用",
+	"[access] cannot start with requested mode: %v":                                    "[access] 无法以指定权限模式启动：%v",
+	"[debug] Warning: remote SSH command log unavailable (%v); debug logging disabled": "[debug] 警告: 远端 SSH 命令日志不可用 (%v); 已禁用调试日志记录",
+	"[debug] Remote SSH command log enabled (DEBUG=1): %s":                             "[debug] 远端 SSH 命令日志已启用 (DEBUG=1): %s",
+	"[access] fixed source reader unavailable":                                         "[access] 固定来源读取器不可用",
+	"[metrics] sampling incomplete; unverified samples discarded":                      "[metrics] 采样未完成；已丢弃未验证的样本",
+	"[chain] run %s: downstream authorization unavailable":                             "[chain] 运行 %s：下游授权不可用",
+	"[cron] project %s: current trigger authorization unavailable":                     "[cron] 项目 %s：当前触发授权不可用",
 
 	"[database] activation requires explicit recovery; business startup remains closed":                 "[database] 激活需要明确恢复确认；业务启动保持关闭",
 	"[database] restart unavailable; restart this instance externally; business startup remains closed": "[database] 自动重启不可用；请从部署环境重启此实例；业务启动保持关闭",

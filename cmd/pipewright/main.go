@@ -97,6 +97,15 @@ func runPlatform() (restart func()) {
 		}
 	}
 
+	if strings.TrimSpace(os.Getenv("DEBUG")) == "1" {
+		const debugLogPath = "ssh-remote-cmd.log"
+		if err := target.EnableRemoteCmdDebug(debugLogPath); err != nil {
+			log.Printf("[debug] Warning: remote SSH command log unavailable (%v); debug logging disabled", err)
+		} else {
+			log.Printf("[debug] Remote SSH command log enabled (DEBUG=1): %s", debugLogPath)
+		}
+	}
+
 	requestedMode, modeErr := config.LoadMultiTenantMode()
 	if modeErr != nil {
 		log.Fatalf("config: %v", modeErr)

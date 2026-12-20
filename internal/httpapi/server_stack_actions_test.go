@@ -90,7 +90,7 @@ func TestStackServiceActionRestart(t *testing.T) {
 	}
 	psCmd := []string{"docker", "service", "ps", "--format", `{{.ID}}\t{{.Node}}\t{{.DesiredState}}\t{{.CurrentState}}`, "env4-comm-app_app-comm-app"}
 	want := [][]string{
-		{"docker", "node", "update", "--label-rm", "env4-comm-app", "0-node-env4-022.foo.com"},
+		{"docker", "node", "update", "--label-rm", "stack", "0-node-env4-022.foo.com"},
 		psCmd,
 		psCmd,
 		{"docker", "node", "update", "--label-add", "stack=env4-comm-app", "0-node-env4-022.foo.com"},
@@ -139,7 +139,7 @@ func TestStackServiceActionStop(t *testing.T) {
 		t.Fatalf("unexpected action result: %+v", out)
 	}
 	want := [][]string{
-		{"docker", "node", "update", "--label-rm", "env4-comm-app", "0-node-env4-022.foo.com"},
+		{"docker", "node", "update", "--label-rm", "stack", "0-node-env4-022.foo.com"},
 		{"ssh", "0-node-env4-022.foo.com", "docker ps --format 'table {{.Names}}' | grep env4-comm-app"},
 		{"ssh", "0-node-env4-022.foo.com", "docker stop env4-comm-app_app-comm-app.1"},
 	}

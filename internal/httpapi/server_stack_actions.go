@@ -231,9 +231,9 @@ func makeStackServiceActionHandler(svc target.Service, aud audit.Recorder) http.
 		defer cancel()
 
 		if req.Action == "restart" {
-			// 1) 移除节点上的部署约束 label。
+			// 1) 移除节点上的部署约束 label(key=stack)。
 			rmOK, rmOut, rmErr, err := stackActionCmdResult(cctx, svc, id,
-				[]string{"docker", "node", "update", "--label-rm", req.StackName, req.Node})
+				[]string{"docker", "node", "update", "--label-rm", "stack", req.Node})
 			if err != nil {
 				execFailure(err)
 				return
@@ -297,11 +297,11 @@ func makeStackServiceActionHandler(svc target.Service, aud audit.Recorder) http.
 		}
 
 		// Stop:
-		// 1) 在当前主机按 stack 名(docker stack ls NAME)移除节点上的部署约束 label;
+		// 1) 在当前主机移除节点上的部署约束 label(key=stack);
 		// 2) ssh 到该节点,按 stack 名 grep 运行中的 Stack 容器;
 		// 3) 逐个 ssh 到节点执行 docker stop(仅停止容器,不执行 docker rm)。
 		labelOK, labelOut, labelErr, err := stackActionCmdResult(cctx, svc, id,
-			[]string{"docker", "node", "update", "--label-rm", req.StackName, req.Node})
+			[]string{"docker", "node", "update", "--label-rm", "stack", req.Node})
 		if err != nil {
 			execFailure(err)
 			return

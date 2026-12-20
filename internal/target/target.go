@@ -535,7 +535,11 @@ func (s *service) Exec(ctx context.Context, serverID string, cmd []string) (*Exe
 	}
 
 	addr := fmt.Sprintf("%s:%d", srv.Host, srv.Port)
+	cmdStarted := time.Now()
 	res, runErr := s.dialer.Run(ctx, addr, cfg, cmd)
+	if srv.Type == ServerTypeStack {
+		logRemoteStackCommand(srv, cmd, res, runErr, time.Since(cmdStarted))
+	}
 
 	// 显式清明文引用,尽早不可达(明文不留)。
 	secret = ""
