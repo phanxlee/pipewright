@@ -210,7 +210,13 @@ func makeStackAPIStackActionHandler(svc target.Service, cache *stackAPICache, au
 				fail(err.Error())
 				return "", false
 			}
-			ok, stdout, errText, err := stackActionCmdResult(cctx, svc, id, []string{script})
+			// 先 cd 到脚本目录再执行,避免脚本依赖相对路径文件时定位失败。
+			dir := script
+			if i := strings.LastIndex(script, "/"); i >= 0 {
+				dir = script[:i]
+			}
+			remote := "cd " + dir + " && " + script
+			ok, stdout, errText, err := stackActionCmdResult(cctx, svc, id, []string{"sh", "-c", remote})
 			if err != nil {
 				execFailure(err)
 				return "", false

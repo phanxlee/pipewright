@@ -311,27 +311,48 @@ function nodeUnavailable(id: string): boolean {
 
 // hostname 排序规则:
 //   - FQDN 取 '.' 分隔第一段作为 hostname;
-//   - 若最后一个 '-' 前的部分一致, 且 '-' 后全为数字, 则按数字大小排序(2 < 11);
+//   - 若最后一个 '-' 前的部分一致, 则对 '-' 后的部分做自然排序(字母+数字时数字按数值比较,
+//     如 dev2 < dev10、2 < 11); 纯数字/字母+数字均适用;
 //   - 其余按字符串升序。
-function hostnameSortParts(hostname: string): { prefix: string; numeric?: number; full: string } {
+function hostnameSortParts(hostname: string): { prefix: string; tail: string; full: string } {
   const short = (hostname || '').trim().split('.')[0]!.toLowerCase()
   const idx = short.lastIndexOf('-')
   if (idx >= 0) {
-    const tail = short.slice(idx + 1)
-    if (/^\d+$/.test(tail)) {
-      return { prefix: short.slice(0, idx), numeric: Number(tail), full: short }
+    return { prefix: short.slice(0, idx), tail: short.slice(idx + 1), full: short }
+  }
+  return { prefix: short, tail: '', full: short }
+}
+
+function naturalCompare(a: string, b: string): number {
+  const tokenize = (value: string): string[] => value.match(/\d+|\D+/g) ?? []
+  const at = tokenize(a)
+  const bt = tokenize(b)
+  const len = Math.max(at.length, bt.length)
+  for (let i = 0; i < len; i++) {
+    const av = at[i]
+    const bv = bt[i]
+    if (av === undefined) return -1
+    if (bv === undefined) return 1
+    const aNum = /^\d+$/.test(av)
+    const bNum = /^\d+$/.test(bv)
+    if (aNum && bNum) {
+      const an = Number(av)
+      const bn = Number(bv)
+      if (an !== bn) return an < bn ? -1 : 1
+      if (av.length !== bv.length) return av.length < bv.length ? -1 : 1
+    } else if (av !== bv) {
+      return av < bv ? -1 : 1
     }
   }
-  return { prefix: short, full: short }
+  return 0
 }
 
 function compareStackHostnames(a: string, b: string): number {
   const ap = hostnameSortParts(a)
   const bp = hostnameSortParts(b)
   if (ap.prefix !== bp.prefix) return ap.prefix < bp.prefix ? -1 : 1
-  if (ap.numeric !== undefined && bp.numeric !== undefined && ap.numeric !== bp.numeric) {
-    return ap.numeric < bp.numeric ? -1 : 1
-  }
+  const byTail = naturalCompare(ap.tail, bp.tail)
+  if (byTail !== 0) return byTail
   if (ap.full !== bp.full) return ap.full < bp.full ? -1 : 1
   return 0
 }

@@ -821,7 +821,7 @@ func TestStackAPIStackActionStart(t *testing.T) {
 	if !out.OK || out.Error != "" || out.Action != "start" || out.StackName != "comm-app" {
 		t.Fatalf("start result wrong: %+v", out)
 	}
-	want := [][]string{{"/home/deploy/stack/comm/app/start.sh"}}
+	want := [][]string{{"sh", "-c", "cd /home/deploy/stack/comm/app && /home/deploy/stack/comm/app/start.sh"}}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("start.sh commands = %#v, want %#v", calls, want)
 	}
@@ -950,7 +950,7 @@ func TestStackAPIStackActionRestartAndMissingAppUser(t *testing.T) {
 	if !reflect.DeepEqual(fake.removedServices, []string{"svc-r"}) {
 		t.Fatalf("restart stop phase removed = %v, want [svc-r]", fake.removedServices)
 	}
-	if !reflect.DeepEqual(calls, [][]string{{"/home/deploy/stack/comm/app/start.sh"}}) {
+	if !reflect.DeepEqual(calls, [][]string{{"sh", "-c", "cd /home/deploy/stack/comm/app && /home/deploy/stack/comm/app/start.sh"}}) {
 		t.Fatalf("restart start commands = %#v", calls)
 	}
 

@@ -941,3 +941,25 @@ it('sorts node hostnames numerically and strips FQDN suffix for comparison', asy
     '0-node-env-11.z.example.com',
   ])
 })
+
+it('sorts letter+digit hostname tails naturally (dev2 before dev10)', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  vi.mocked(getServerStackApiNodes).mockResolvedValue({
+    serverId: 's1', serverIp: '192.0.2.10', collectedAt: '',
+    nodes: [
+      { serverIp: '192.0.2.10', nodeId: 'd10', nodeIp: '10.0.0.10', hostname: '0-node-dev10.foo.com', labels: {}, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1' },
+      { serverIp: '192.0.2.10', nodeId: 'd2', nodeIp: '10.0.0.2', hostname: '0-node-dev2.bar.com', labels: {}, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1' },
+      { serverIp: '192.0.2.10', nodeId: 'd1', nodeIp: '10.0.0.1', hostname: '0-node-dev1.baz.com', labels: {}, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1' },
+    ],
+  })
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  await w.findAll('.stack-tab')[1]!.trigger('click')
+  const rows = w.get('.stack-table').get('tbody').findAll('tr')
+  expect(rows.map((row) => row.findAll('td')[2]!.text())).toEqual([
+    '0-node-dev1.baz.com',
+    '0-node-dev2.bar.com',
+    '0-node-dev10.foo.com',
+  ])
+})
