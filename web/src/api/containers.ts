@@ -235,6 +235,22 @@ export async function stackServiceAction(
   return http.post<StackServiceActionResult>(`/api/servers/${id}/stack-services/action`, input, options)
 }
 
+// ─── Stack-API (Docker Engine API) ──────────────────────────────────────────
+
+/** List swarm services + prefetched tasks through Docker Engine API (no SSH). */
+export async function getServerStackApiServices(id: string, options?: HttpOptions): Promise<ServerStackServices> {
+  return http.get<ServerStackServices>(`/api/servers/${id}/stack-api/services`, options)
+}
+
+/** Restart/Stop a task through Docker Engine API (no SSH). */
+export async function stackApiServiceAction(
+  id: string,
+  input: StackServiceActionInput,
+  options?: HttpOptions,
+): Promise<StackServiceActionResult> {
+  return http.post<StackServiceActionResult>(`/api/servers/${id}/stack-api/action`, input, options)
+}
+
 // ─── Compose / Stacks ────────────────────────────────────────────────────────
 
 /** One compose project as reported by `docker compose ls`. */

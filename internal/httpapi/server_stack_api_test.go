@@ -1,0 +1,481 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/api/types/swarm"
+	"github.com/moby/moby/client"
+)
+
+type fakeStackAPIEngine struct {
+	services       []swarm.Service
+	tasks          []swarm.Task
+	nodes          []swarm.Node
+	serviceListErr error
+	taskListErr    error
+	nodeListErr    error
+
+	nodeUpdateCalls []swarm.NodeSpec
+	taskInspectSeq  []swarm.Task
+	taskInspectCall int
+
+	serviceListOptions []client.ServiceListOptions
+	containers         []container.Summary
+	stoppedIDs         []string
+	closed             int
+}
+
+func (f *fakeStackAPIEngine) ServiceList(_ context.Context, opts client.ServiceListOptions) (client.ServiceListResult, error) {
+	f.serviceListOptions = append(f.serviceListOptions, opts)
+	if f.serviceListErr != nil {
+		return client.ServiceListResult{}, f.serviceListErr
+	}
+	return client.ServiceListResult{Items: f.services}, nil
+}
+
+func (f *fakeStackAPIEngine) TaskList(_ context.Context, _ client.TaskListOptions) (client.TaskListResult, error) {
+	if f.taskListErr != nil {
+		return client.TaskListResult{}, f.taskListErr
+	}
+	return client.TaskListResult{Items: f.tasks}, nil
+}
+
+func (f *fakeStackAPIEngine) NodeList(_ context.Context, _ client.NodeListOptions) (client.NodeListResult, error) {
+	if f.nodeListErr != nil {
+		return client.NodeListResult{}, f.nodeListErr
+	}
+	return client.NodeListResult{Items: f.nodes}, nil
+}
+
+func (f *fakeStackAPIEngine) NodeInspect(_ context.Context, nodeID string, _ client.NodeInspectOptions) (client.NodeInspectResult, error) {
+	for _, n := range f.nodes {
+		if n.ID == nodeID || n.Description.Hostname == nodeID {
+			return client.NodeInspectResult{Node: n}, nil
+		}
+	}
+	return client.NodeInspectResult{}, errors.New("node not found")
+}
+
+func (f *fakeStackAPIEngine) NodeUpdate(_ context.Context, nodeID string, opts client.NodeUpdateOptions) (client.NodeUpdateResult, error) {
+	f.nodeUpdateCalls = append(f.nodeUpdateCalls, opts.Spec)
+	for i := range f.nodes {
+		if f.nodes[i].ID == nodeID || f.nodes[i].Description.Hostname == nodeID {
+			f.nodes[i].Version = opts.Version
+			f.nodes[i].Version.Index++
+			f.nodes[i].Spec = opts.Spec
+			return client.NodeUpdateResult{}, nil
+		}
+	}
+	return client.NodeUpdateResult{}, errors.New("node not found")
+}
+
+func (f *fakeStackAPIEngine) TaskInspect(_ context.Context, _ string, _ client.TaskInspectOptions) (client.TaskInspectResult, error) {
+	if len(f.taskInspectSeq) == 0 {
+		return client.TaskInspectResult{}, errors.New("no task inspect fixture")
+	}
+	idx := f.taskInspectCall
+	if idx >= len(f.taskInspectSeq) {
+		idx = len(f.taskInspectSeq) - 1
+	}
+	f.taskInspectCall++
+	return client.TaskInspectResult{Task: f.taskInspectSeq[idx]}, nil
+}
+
+func (f *fakeStackAPIEngine) ContainerList(_ context.Context, _ client.ContainerListOptions) (client.ContainerListResult, error) {
+	return client.ContainerListResult{Items: f.containers}, nil
+}
+
+func (f *fakeStackAPIEngine) ContainerStop(_ context.Context, containerID string, _ client.ContainerStopOptions) (client.ContainerStopResult, error) {
+	f.stoppedIDs = append(f.stoppedIDs, containerID)
+	return client.ContainerStopResult{}, nil
+}
+
+func (f *fakeStackAPIEngine) Close() error {
+	f.closed++
+	return nil
+}
+
+func withFakeStackAPIEngine(t *testing.T, fake *fakeStackAPIEngine, wantAddr string) {
+	t.Helper()
+	old := stackAPIClientFactory
+	stackAPIClientFactory = func(addr string) (stackAPIClient, error) {
+		if wantAddr != "" && addr != wantAddr {
+			return nil, fmt.Errorf("unexpected engine addr %q (want %q)", addr, wantAddr)
+		}
+		return fake, nil
+	}
+	t.Cleanup(func() { stackAPIClientFactory = old })
+}
+
+func strPtr(v string) *string { return &v }
+
+func TestStackAPIServicesFromEngineAPI(t *testing.T) {
+	now := time.Now()
+	replicas := uint64(4)
+	fake := &fakeStackAPIEngine{
+		services: []swarm.Service{
+			{
+				ID: "svc-1",
+				Spec: swarm.ServiceSpec{
+					Annotations: swarm.Annotations{Name: "env4-comm-app_app-comm-app", Labels: map[string]string{
+						"com.docker.stack.namespace": "env4-comm-app",
+					}},
+					Mode: swarm.ServiceMode{Replicated: &swarm.ReplicatedService{Replicas: &replicas}},
+					TaskTemplate: swarm.TaskSpec{
+						ContainerSpec: &swarm.ContainerSpec{Image: "foo.com/buzi/comm/app-comm-app:release_091120261219_1609"},
+						Placement:     &swarm.Placement{MaxReplicas: 1},
+					},
+				},
+				Endpoint: swarm.Endpoint{Ports: []swarm.PortConfig{{
+					TargetPort: 80, PublishedPort: 8080, Protocol: network.TCP, PublishMode: swarm.PortConfigPublishModeIngress,
+				}}},
+				ServiceStatus: &swarm.ServiceStatus{RunningTasks: 4, DesiredTasks: 4},
+			},
+			{
+				ID: "svc-2",
+				Spec: swarm.ServiceSpec{
+					Annotations: swarm.Annotations{Name: "standalone"},
+					Mode:        swarm.ServiceMode{Global: &swarm.GlobalService{}},
+					TaskTemplate: swarm.TaskSpec{
+						ContainerSpec: &swarm.ContainerSpec{Image: "redis:7"},
+					},
+				},
+			},
+		},
+		nodes: []swarm.Node{
+			{ID: "node-1", Description: swarm.NodeDescription{Hostname: "0-node-env4-022.foo.com"}, Status: swarm.NodeStatus{Addr: "10.0.0.22"}},
+		},
+		tasks: []swarm.Task{
+			// 故意乱序:同 slot 新旧任务 + 不同 slot。
+			{
+				ID:           "old-1",
+				Meta:         swarm.Meta{CreatedAt: now.Add(-30 * time.Hour)},
+				ServiceID:    "svc-1",
+				Slot:         1,
+				NodeID:       "node-1",
+				DesiredState: swarm.TaskStateShutdown,
+				Status: swarm.TaskStatus{
+					State:     swarm.TaskStateShutdown,
+					Timestamp: now.Add(-30 * time.Hour),
+				},
+				Spec: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "foo.com/buzi/comm/app-comm-app:old"}},
+			},
+			{
+				ID:           "cur-1",
+				Meta:         swarm.Meta{CreatedAt: now.Add(-8 * time.Hour)},
+				ServiceID:    "svc-1",
+				Slot:         1,
+				NodeID:       "node-1",
+				DesiredState: swarm.TaskStateRunning,
+				Status: swarm.TaskStatus{
+					State:     swarm.TaskStateRunning,
+					Timestamp: now.Add(-8 * time.Hour),
+				},
+				Spec: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "foo.com/buzi/comm/app-comm-app:release_091120261219_1609"}},
+			},
+			{
+				ID:           "cur-2",
+				Meta:         swarm.Meta{CreatedAt: now.Add(-2 * time.Hour)},
+				ServiceID:    "svc-1",
+				Slot:         2,
+				NodeID:       "node-1",
+				DesiredState: swarm.TaskStateRunning,
+				Status: swarm.TaskStatus{
+					State:     swarm.TaskStateRunning,
+					Timestamp: now.Add(-2 * time.Hour),
+				},
+				Spec: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "foo.com/buzi/comm/app-comm-app:release_091120261219_1609"}},
+			},
+		},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createServerAPI(t, clientHTTP, srv.URL, csrf, credID)
+
+	resp, err := clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/services")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", resp.StatusCode, raw)
+	}
+	var out serverStackServicesDTO
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal: %v: %s", err, raw)
+	}
+	if !out.Reachable || out.Runtime != "docker" || out.Error != "" || len(out.Services) != 2 {
+		t.Fatalf("unexpected response: %+v", out)
+	}
+	if len(fake.serviceListOptions) != 1 || !fake.serviceListOptions[0].Status {
+		t.Fatalf("ServiceList options = %+v, want Status:true", fake.serviceListOptions)
+	}
+	svc := out.Services[0]
+	if svc.Name != "env4-comm-app_app-comm-app" || svc.StackName != "env4-comm-app" {
+		t.Fatalf("service identity/label wrong: %+v", svc)
+	}
+	if svc.Mode != "replicated" || svc.Replicas != "4/4 (max 1 per node)" || svc.Ports != "*:8080->80/tcp" {
+		t.Fatalf("service display fields wrong: %+v", svc)
+	}
+	if svc.Image != "foo.com/buzi/comm/app-comm-app:release_091120261219_1609" {
+		t.Fatalf("image wrong: %+v", svc)
+	}
+	if svc.TasksError != "" || len(svc.Tasks) != 3 {
+		t.Fatalf("tasks wrong: %+v", svc)
+	}
+	if svc.Tasks[0].ID != "cur-1" || svc.Tasks[0].Name != "env4-comm-app_app-comm-app.1" {
+		t.Fatalf("task[0] wrong: %+v", svc.Tasks[0])
+	}
+	if svc.Tasks[0].Node != "0-node-env4-022.foo.com" || svc.Tasks[0].DesiredState != "Running" || !strings.HasPrefix(svc.Tasks[0].CurrentState, "Running ") || !strings.HasSuffix(svc.Tasks[0].CurrentState, " ago") {
+		t.Fatalf("task[0] state/node wrong: %+v", svc.Tasks[0])
+	}
+	if svc.Tasks[1].ID != "old-1" || svc.Tasks[1].Name != `\_ env4-comm-app_app-comm-app.1` || svc.Tasks[1].DesiredState != "Shutdown" || !strings.HasPrefix(svc.Tasks[1].CurrentState, "Shutdown ") {
+		t.Fatalf("task[1] historical naming/state wrong: %+v", svc.Tasks[1])
+	}
+	if svc.Tasks[1].Image != "foo.com/buzi/comm/app-comm-app:old" {
+		t.Fatalf("task[1] image wrong: %+v", svc.Tasks[1])
+	}
+	if svc.Tasks[2].ID != "cur-2" || svc.Tasks[2].Name != "env4-comm-app_app-comm-app.2" {
+		t.Fatalf("task[2] wrong: %+v", svc.Tasks[2])
+	}
+	standalone := out.Services[1]
+	if standalone.Name != "standalone" || standalone.StackName != "" || standalone.Mode != "global" {
+		t.Fatalf("standalone service wrong: %+v", standalone)
+	}
+}
+
+func TestStackAPIServicesPartialFailures(t *testing.T) {
+	otherEngine := func() *fakeStackAPIEngine {
+		return &fakeStackAPIEngine{
+			services: []swarm.Service{{
+				ID: "svc-1",
+				Spec: swarm.ServiceSpec{
+					Annotations:  swarm.Annotations{Name: "comm-app_app"},
+					TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+				},
+			}},
+			nodes: []swarm.Node{{ID: "node-1", Description: swarm.NodeDescription{Hostname: "node-1"}}},
+			tasks: []swarm.Task{{ID: "t1", ServiceID: "svc-1", NodeID: "node-1", DesiredState: swarm.TaskStateRunning}},
+		}
+	}
+	withFakeStackAPIEngine(t, &fakeStackAPIEngine{serviceListErr: errors.New("connection refused")}, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createServerAPI(t, clientHTTP, srv.URL, csrf, credID)
+
+	resp, _ := clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/services")
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var down serverStackServicesDTO
+	_ = json.Unmarshal(raw, &down)
+	if resp.StatusCode != 200 || down.Reachable || down.Error == "" || len(down.Services) != 0 {
+		t.Fatalf("serviceList failure response wrong: status=%d %s", resp.StatusCode, raw)
+	}
+
+	fake := otherEngine()
+	fake.taskListErr = errors.New("tasks unavailable")
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	resp, _ = clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/services")
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var partial serverStackServicesDTO
+	_ = json.Unmarshal(raw, &partial)
+	if !partial.Reachable || len(partial.Services) != 1 || partial.Services[0].TasksError == "" || len(partial.Services[0].Tasks) != 0 {
+		t.Fatalf("taskList failure should keep services: %+v", partial)
+	}
+}
+
+func TestStackAPIServiceActionRestart(t *testing.T) {
+	oldInterval := stackShutdownPollInterval
+	stackShutdownPollInterval = time.Millisecond
+	defer func() { stackShutdownPollInterval = oldInterval }()
+
+	fake := &fakeStackAPIEngine{
+		nodes: []swarm.Node{{
+			ID:          "node-id-1",
+			Meta:        swarm.Meta{Version: swarm.Version{Index: 5}},
+			Spec:        swarm.NodeSpec{Annotations: swarm.Annotations{Labels: map[string]string{"stack": "env4-comm-app", "keep": "yes"}}},
+			Description: swarm.NodeDescription{Hostname: "0-node-env4-022.foo.com"},
+		}},
+		taskInspectSeq: []swarm.Task{
+			{ID: "t5sn3ufeakn6", DesiredState: swarm.TaskStateRunning, Status: swarm.TaskStatus{State: swarm.TaskStateRunning}},
+			{ID: "t5sn3ufeakn6", DesiredState: swarm.TaskStateShutdown, Status: swarm.TaskStatus{State: swarm.TaskStateShutdown}},
+		},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createServerAPI(t, clientHTTP, srv.URL, csrf, credID)
+
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/action", csrf,
+		`{"action":"restart","service":"env4-comm-app_app-comm-app","stackName":"env4-comm-app","taskId":"t5sn3ufeakn6","node":"0-node-env4-022.foo.com"}`)
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", resp.StatusCode, raw)
+	}
+	var out stackServiceActionDTO
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal: %v: %s", err, raw)
+	}
+	if !out.OK || out.Error != "" {
+		t.Fatalf("restart result wrong: %+v", out)
+	}
+	if len(fake.nodeUpdateCalls) != 2 {
+		t.Fatalf("nodeUpdate calls = %d, want 2", len(fake.nodeUpdateCalls))
+	}
+	if _, exists := fake.nodeUpdateCalls[0].Labels["stack"]; exists || fake.nodeUpdateCalls[0].Labels["keep"] != "yes" {
+		t.Fatalf("first node update should remove stack and keep other labels: %+v", fake.nodeUpdateCalls[0].Labels)
+	}
+	if fake.nodeUpdateCalls[1].Labels["stack"] != "env4-comm-app" || fake.nodeUpdateCalls[1].Labels["keep"] != "yes" {
+		t.Fatalf("second node update should restore stack label: %+v", fake.nodeUpdateCalls[1].Labels)
+	}
+	if fake.taskInspectCall != 2 {
+		t.Fatalf("TaskInspect calls = %d, want 2 (poll until shutdown)", fake.taskInspectCall)
+	}
+}
+
+func TestStackAPIServiceActionStop(t *testing.T) {
+	fake := &fakeStackAPIEngine{
+		nodes: []swarm.Node{{
+			ID:          "node-id-1",
+			Meta:        swarm.Meta{Version: swarm.Version{Index: 3}},
+			Spec:        swarm.NodeSpec{Annotations: swarm.Annotations{Labels: map[string]string{"stack": "env4-comm-app"}}},
+			Description: swarm.NodeDescription{Hostname: "0-node-env4-022.foo.com"},
+			Status:      swarm.NodeStatus{Addr: "10.0.0.22"},
+		}},
+		containers: []container.Summary{
+			{ID: "cid-match", Names: []string{"/env4-comm-app_app-comm-app.1"}},
+			{ID: "cid-other", Names: []string{"/other-service"}},
+		},
+	}
+	withFakeStackAPIEngine(t, fake, "")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createServerAPI(t, clientHTTP, srv.URL, csrf, credID)
+
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/action", csrf,
+		`{"action":"stop","service":"env4-comm-app_app-comm-app","stackName":"env4-comm-app","node":"0-node-env4-022.foo.com"}`)
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", resp.StatusCode, raw)
+	}
+	var out stackServiceActionDTO
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal: %v: %s", err, raw)
+	}
+	if !out.OK || out.Error != "" {
+		t.Fatalf("stop result wrong: %+v", out)
+	}
+	if len(fake.nodeUpdateCalls) != 1 {
+		t.Fatalf("nodeUpdate calls = %d, want 1", len(fake.nodeUpdateCalls))
+	}
+	if _, exists := fake.nodeUpdateCalls[0].Labels["stack"]; exists {
+		t.Fatalf("stop should remove stack label: %+v", fake.nodeUpdateCalls[0].Labels)
+	}
+	if len(fake.stoppedIDs) != 1 || fake.stoppedIDs[0] != "cid-match" {
+		t.Fatalf("stopped containers = %v, want [cid-match]", fake.stoppedIDs)
+	}
+}
+
+func TestStackAPIServiceActionStopNoContainer(t *testing.T) {
+	fake := &fakeStackAPIEngine{
+		nodes: []swarm.Node{{
+			ID:          "node-id-1",
+			Meta:        swarm.Meta{Version: swarm.Version{Index: 1}},
+			Description: swarm.NodeDescription{Hostname: "0-node-env4-022.foo.com"},
+		}},
+		containers: []container.Summary{{ID: "cid-other", Names: []string{"/other"}}},
+	}
+	withFakeStackAPIEngine(t, fake, "")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createServerAPI(t, clientHTTP, srv.URL, csrf, credID)
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/action", csrf,
+		`{"action":"stop","service":"env4-comm-app_app-comm-app","stackName":"env4-comm-app","node":"0-node-env4-022.foo.com"}`)
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var out stackServiceActionDTO
+	_ = json.Unmarshal(raw, &out)
+	if out.OK || !strings.Contains(out.Error, "未在节点") {
+		t.Fatalf("want ok=false + not-found error, got %+v", out)
+	}
+}
+
+func TestStackAPIServicesRealMobyClientHTTP(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/_ping"):
+			w.Header().Set("API-Version", "1.41")
+			_, _ = w.Write([]byte("OK"))
+		case strings.HasSuffix(r.URL.Path, "/services"):
+			if r.URL.Query().Get("status") != "true" {
+				t.Errorf("services query missing status=true: %s?%s", r.URL.Path, r.URL.RawQuery)
+			}
+			_ = json.NewEncoder(w).Encode([]swarm.Service{{
+				ID: "svc-real-1",
+				Spec: swarm.ServiceSpec{
+					Annotations:  swarm.Annotations{Name: "env4-comm-app_app-comm-app", Labels: map[string]string{"com.docker.stack.namespace": "env4-comm-app"}},
+					TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:real"}},
+				},
+				ServiceStatus: &swarm.ServiceStatus{RunningTasks: 1, DesiredTasks: 1},
+			}})
+		case strings.HasSuffix(r.URL.Path, "/tasks"):
+			_ = json.NewEncoder(w).Encode([]swarm.Task{{
+				ID: "task-real-1", ServiceID: "svc-real-1", Slot: 1, NodeID: "node-real-1",
+				DesiredState: swarm.TaskStateRunning,
+				Status:       swarm.TaskStatus{State: swarm.TaskStateRunning},
+				Spec:         swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:real"}},
+			}})
+		case strings.HasSuffix(r.URL.Path, "/nodes"):
+			_ = json.NewEncoder(w).Encode([]swarm.Node{{ID: "node-real-1", Description: swarm.NodeDescription{Hostname: "0-node-real.foo.com"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+	addr := strings.TrimPrefix(ts.URL, "http://")
+	oldFactory := stackAPIClientFactory
+	stackAPIClientFactory = func(string) (stackAPIClient, error) {
+		return client.New(client.WithHost("tcp://"+addr), client.WithTimeout(5*time.Second))
+	}
+	defer func() { stackAPIClientFactory = oldFactory }()
+
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createServerAPI(t, clientHTTP, srv.URL, csrf, credID)
+	resp, err := clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/services")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d: %s", resp.StatusCode, raw)
+	}
+	var out serverStackServicesDTO
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal: %v: %s", err, raw)
+	}
+	if !out.Reachable || len(out.Services) != 1 || out.Services[0].StackName != "env4-comm-app" || len(out.Services[0].Tasks) != 1 {
+		t.Fatalf("real HTTP response wrong: %+v", out)
+	}
+	if out.Services[0].Tasks[0].Node != "0-node-real.foo.com" || out.Services[0].Tasks[0].Name != "env4-comm-app_app-comm-app.1" {
+		t.Fatalf("real HTTP task wrong: %+v", out.Services[0].Tasks[0])
+	}
+}

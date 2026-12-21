@@ -25,6 +25,7 @@ export default {
     serverStatus: '服务器',
     containers: '容器',
     stacks: 'Stack',
+    stackApi: 'Stack-API',
     proxyOverview: '证书总览',
     previews: '预览环境',
     anomaly: '异常检测',

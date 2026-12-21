@@ -863,6 +863,9 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		ar.Get("/servers/{id}/stack-services", makeServerStackServicesHandler(target.ForContainerAction(sv, "container.inspect")))
 		// Stack 页 task 级动作:Restart(node label-rm stack → service ps 确认 Shutdown → label-add stack=<stack>) / Stop(node label-rm stack + ssh 节点 docker stop 容器,不删除)。
 		ar.Post("/servers/{id}/stack-services/action", makeStackServiceActionHandler(target.ForContainerAction(sv, "container.operate"), aud))
+		// Stack-API 页:经 Docker Engine API(非 SSH)获取服务/task 列表与动作。
+		ar.Get("/servers/{id}/stack-api/services", makeServerStackAPIServicesHandler(target.ForContainerAction(sv, "container.inspect")))
+		ar.Post("/servers/{id}/stack-api/action", makeStackAPIServiceActionHandler(target.ForContainerAction(sv, "container.operate"), aud))
 		ar.Get("/servers/{id}/stacks/{name}", makeServerStackDetailHandler(target.ForContainerAction(sv, "container.inspect")))
 		ar.Post("/servers/{id}/stacks/deploy", makeStackDeployHandler(target.ForContainerAction(sv, "container.operate"), aud))
 		ar.Post("/servers/{id}/stacks/action", makeStackActionHandler(target.ForContainerAction(sv, "container.operate"), aud))

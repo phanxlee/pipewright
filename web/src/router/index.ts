@@ -22,6 +22,7 @@ const ServerStatus = () => import('../views/ServerStatus.vue')
 const Containers = () => import('../views/Containers.vue')
 // Stack 节点:Docker Stack 部署节点的 docker service ls 服务总览
 const Stacks = () => import('../views/Stacks.vue')
+const StackApi = () => import('../views/StackApi.vue')
 // R2 / E2.4: 证书总览大盘(跨主机跨域名一张表 + 到期高亮;只读聚合)
 const ProxyOverview = () => import('../views/ProxyOverview.vue')
 // R4 / E4.1: PR 预览环境大盘(临时环境列表 + 手动回收;对标 Vercel preview deployments)
@@ -138,6 +139,7 @@ const router = createRouter({
 
         { path: 'containers', name: 'containers', component: Containers, meta: { title: '容器' } },
         { path: 'stacks', name: 'stacks', component: Stacks, meta: { title: 'Stack' } },
+        { path: 'stacks-api', name: 'stack-api', component: StackApi, meta: { title: 'Stack-API' } },
         // R2 / E2.4: 证书总览大盘(跨主机跨域名 + 到期高亮)
         { path: 'proxy', name: 'proxy-overview', component: ProxyOverview, meta: { title: '证书总览' } },
         // R4 / E4.1: PR 预览环境大盘(临时环境列表 + 手动回收)

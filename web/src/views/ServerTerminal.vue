@@ -851,6 +851,7 @@ function closePage(): void {
   // 关闭后回到打开终端前的来源页面(仅接受明确白名单,避免任意跳转)。
   const from = String(route.query.from ?? '')
   if (from === 'stacks') router.push({ name: 'stacks' })
+  else if (from === 'stack-api') router.push({ name: 'stack-api' })
   else if (from === 'containers') router.push({ name: 'containers' })
   else router.push({ name: 'server-status' })
 }

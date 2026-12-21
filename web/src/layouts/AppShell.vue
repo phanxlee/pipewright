@@ -107,6 +107,8 @@ const navItems: NavItem[] = [
   { name: 'containers',    to: '/containers',    icon: Box,        labelKey: 'nav.containers',    ariaKey: 'nav.containers' },
   // Stack 节点:仅展示属性为 stack 的服务器及其 docker service ls 服务清单。
   { name: 'stacks',        to: '/stacks',        icon: Stack2,     labelKey: 'nav.stacks',        ariaKey: 'nav.stacks' },
+  // Stack-API:同 Stack 页面能力,数据与动作改走 Docker Engine API。
+  { name: 'stack-api',     to: '/stacks-api',    icon: Stack2,     labelKey: 'nav.stackApi',      ariaKey: 'nav.stackApi' },
   // R2 / E2.4: 证书总览大盘(跨主机跨域名一张表 + 到期高亮)。
   { name: 'proxy-overview', to: '/proxy',        icon: Certificate, labelKey: 'nav.proxyOverview', ariaKey: 'nav.proxyOverview' },
   // R4 / E4.1: PR 预览环境大盘(临时环境列表 + 手动回收)。
