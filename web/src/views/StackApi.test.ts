@@ -591,7 +591,17 @@ it('renders Service / Node / Deployment tabs with sqlite node hostname associati
         replicas: '1/1',
         image: 'img:1',
         ports: '8080:80',
-        tasks: [task],
+        tasks: [
+          task,
+          {
+            ...task,
+            id: 'hist00000001',
+            name: '\\_ env4-comm-app_app-comm-app.1',
+            desiredState: 'Shutdown',
+            currentState: 'Failed 4 hours ago',
+            error: 'task: non-zero exit (2)',
+          },
+        ],
       },
     ]),
   )
@@ -665,8 +675,11 @@ it('renders Service / Node / Deployment tabs with sqlite node hostname associati
   await flushPromises()
   const deployHeaders = w.findAll('.stack-table thead th').map((th) => th.text())
   expect(deployHeaders).toEqual(['ACTION', 'NAME', 'IMAGE', 'NODE', 'DESIRED STATE', 'CURRENT STATE', 'PORTS'])
-  const deployRow = w.get('.stack-table tbody tr')
+  const deployRows = w.findAll('.stack-table tbody tr')
+  expect(deployRows).toHaveLength(1)
+  const deployRow = deployRows[0]!
   expect(deployRow.text()).toContain('env4-comm-app_app-comm-app.1')
+  expect(w.text()).not.toContain('Failed 4 hours ago')
   expect(deployRow.text()).toContain('img:1')
   expect(deployRow.text()).toContain('0-node-env4-021.foo.com')
   expect(deployRow.text()).not.toContain('raw-task-node')

@@ -328,18 +328,23 @@ interface StackDeploymentRow {
   task: DockerStackTask
 }
 
+// 历史 task 行以 `\_` 开头;服务部署 TAB 仅展示当前实例,忽略所有历史实例。
+function isHistoricalTask(task: DockerStackTask): boolean {
+  return task.name.trimStart().startsWith('\\_')
+}
+
 function deploymentRows(nodeId: string): StackDeploymentRow[] {
   const rows: StackDeploymentRow[] = []
   for (const svc of nodeServices(nodeId)) {
-    for (const task of stackTasks(svc)) rows.push({ svc, task })
+    for (const task of stackTasks(svc)) {
+      if (!isHistoricalTask(task)) rows.push({ svc, task })
+    }
   }
   return rows
 }
 
 function deploymentCount(nodeId: string): number {
-  let n = 0
-  for (const svc of nodeServices(nodeId)) n += stackTasks(svc).length
-  return n
+  return deploymentRows(nodeId).length
 }
 
 function taskNodeRow(nodeId: string, task: DockerStackTask) {
