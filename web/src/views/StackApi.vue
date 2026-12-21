@@ -319,7 +319,7 @@ function nodeData(nodeId: string) {
 
 function tabCount(nodeId: string, tab: StackApiTab): number {
   if (tab === 'nodes') return nodeRows(nodeId).length
-  if (tab === 'deployments') return deploymentCount(nodeId)
+  if (tab === 'deployments') return deploymentStackCount(nodeId)
   return nodeServices(nodeId).length
 }
 
@@ -333,18 +333,55 @@ function isHistoricalTask(task: DockerStackTask): boolean {
   return task.name.trimStart().startsWith('\\_')
 }
 
-function deploymentRows(nodeId: string): StackDeploymentRow[] {
-  const rows: StackDeploymentRow[] = []
+interface StackDeploymentGroup {
+  stackName: string
+  rows: StackDeploymentRow[]
+}
+
+// 服务部署 TAB:按 stack name 分组(主表按 stack name 排序),组内为当前实例,
+// 按关联节点的 hostname 排序;所有 `\_` 历史实例在分组前已过滤。
+function deploymentGroups(nodeId: string): StackDeploymentGroup[] {
+  const groups = new Map<string, StackDeploymentRow[]>()
   for (const svc of nodeServices(nodeId)) {
+    const stackName = (svc.stackName || svc.name).trim()
+    if (!stackName) continue
+    if (!groups.has(stackName)) groups.set(stackName, [])
+    const rows = groups.get(stackName)!
     for (const task of stackTasks(svc)) {
       if (!isHistoricalTask(task)) rows.push({ svc, task })
     }
   }
-  return rows
+  return Array.from(groups.entries())
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([stackName, rows]) => ({
+      stackName,
+      rows: rows.sort((a, b) => {
+        const ah = deploymentNode(nodeId, a.task)
+        const bh = deploymentNode(nodeId, b.task)
+        if (ah !== bh) return ah < bh ? -1 : 1
+        if (a.task.name !== b.task.name) return a.task.name < b.task.name ? -1 : 1
+        return a.task.id < b.task.id ? -1 : a.task.id > b.task.id ? 1 : 0
+      }),
+    }))
 }
 
-function deploymentCount(nodeId: string): number {
-  return deploymentRows(nodeId).length
+function deploymentStackCount(nodeId: string): number {
+  return deploymentGroups(nodeId).length
+}
+
+const expandedDeploymentStacks = ref<Set<string>>(new Set())
+function deploymentStackKey(nodeId: string, stackName: string): string {
+  return `${nodeId}::${stackName}`
+}
+function isDeploymentExpanded(nodeId: string, stackName: string): boolean {
+  return expandedDeploymentStacks.value.has(deploymentStackKey(nodeId, stackName))
+}
+function toggleDeploymentStack(nodeId: string, stackName: string): void {
+  const key = deploymentStackKey(nodeId, stackName)
+  const next = new Set(expandedDeploymentStacks.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedDeploymentStacks.value = next
 }
 
 function taskNodeRow(nodeId: string, task: DockerStackTask) {
@@ -504,6 +541,7 @@ watch(
     nodeErrors.value = {}
     activeTabs.value = {}
     expandedStacks.value = new Set()
+    expandedDeploymentStacks.value = new Set()
     busyStackAction.value = ''
     clearAllRestartPolls()
     refreshing.value = false
@@ -793,23 +831,62 @@ onUnmounted(() => {
           <p v-else-if="nodeUnavailable(node.id)" class="stack-hint stack-hint--down" role="alert">
             ⚠ {{ results[node.id]?.error }}
           </p>
-          <p v-else-if="deploymentRows(node.id).length === 0" class="stack-hint">{{ t('stackApi.noDeployments') }}</p>
+          <p v-else-if="deploymentGroups(node.id).length === 0" class="stack-hint">{{ t('stackApi.noDeployments') }}</p>
           <div v-else class="stack-table-wrap">
             <table class="stack-table">
               <thead>
                 <tr>
-                  <th>{{ t('stacks.colActions') }}</th>
+                  <th class="stack-table__ctrl" scope="col" :aria-label="t('stacks.colExpand')" />
                   <th>{{ t('stacks.colName') }}</th>
-                  <th>{{ t('stacks.colImage') }}</th>
-                  <th>{{ t('stacks.colNode') }}</th>
-                  <th>{{ t('stacks.colDesiredState') }}</th>
-                  <th>{{ t('stacks.colCurrentState') }}</th>
-                  <th>{{ t('stacks.colPorts') }}</th>
+                  <th>{{ t('stackApi.colDeployments') }}</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="row in deploymentRows(node.id)" :key="(row.svc.id || row.svc.name) + '::' + (row.task.id || row.task.name)">
-                  <td class="stack-table__actions stack-table__actions--first">
+                <template v-for="group in deploymentGroups(node.id)" :key="group.stackName">
+                  <tr class="stack-table__row">
+                    <td class="stack-table__ctrl">
+                      <button
+                        type="button"
+                        class="stack-expand"
+                        :aria-expanded="isDeploymentExpanded(node.id, group.stackName)"
+                        :aria-controls="deploymentStackKey(node.id, group.stackName)"
+                        :aria-label="t(isDeploymentExpanded(node.id, group.stackName) ? 'stacks.collapseStack' : 'stacks.expandStack')"
+                        :title="t(isDeploymentExpanded(node.id, group.stackName) ? 'stacks.collapseStack' : 'stacks.expandStack')"
+                        @click="toggleDeploymentStack(node.id, group.stackName)"
+                      >
+                        <span
+                          class="stack-expand__icon"
+                          :class="{ 'stack-expand__icon--open': isDeploymentExpanded(node.id, group.stackName) }"
+                          aria-hidden="true"
+                        >&gt;</span>
+                      </button>
+                    </td>
+                    <td class="mono stack-table__name">{{ group.stackName }}</td>
+                    <td class="mono">{{ group.rows.length }}</td>
+                  </tr>
+                  <tr v-if="isDeploymentExpanded(node.id, group.stackName)" class="stack-subrow">
+                    <td :colspan="3">
+                      <div :id="deploymentStackKey(node.id, group.stackName)" class="stack-subtable-wrap">
+                        <p v-if="group.rows.length === 0" class="stack-subhint">{{ t('stackApi.noDeployments') }}</p>
+                        <table
+                          v-else
+                          class="stack-table stack-table--sub"
+                          :aria-label="group.stackName"
+                        >
+                          <thead>
+                            <tr>
+                              <th>{{ t('stacks.colActions') }}</th>
+                              <th>{{ t('stacks.colName') }}</th>
+                              <th>{{ t('stacks.colImage') }}</th>
+                              <th>{{ t('stacks.colNode') }}</th>
+                              <th>{{ t('stacks.colDesiredState') }}</th>
+                              <th>{{ t('stacks.colCurrentState') }}</th>
+                              <th>{{ t('stacks.colPorts') }}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr v-for="row in group.rows" :key="(row.svc.id || row.svc.name) + '::' + (row.task.id || row.task.name)">
+                              <td class="stack-table__actions stack-table__actions--first">
                               <PermissionGate :query="operateQuery(node)">
                                 <div v-if="canActOnTask(row.task) && row.svc.stackName && actionNodeName(node.id, row.task)" class="stack-actions">
                                   <button
@@ -867,14 +944,20 @@ onUnmounted(() => {
                                   </button>
                                 </div>
                               </PermissionGate>
-                  </td>
-                  <td class="mono stack-table__name">{{ row.task.name }}</td>
-                  <td class="mono stack-table__image" :title="row.task.image">{{ row.task.image }}</td>
-                  <td class="mono">{{ deploymentNode(node.id, row.task) || t('stackApi.emptyValue') }}</td>
-                  <td>{{ row.task.desiredState }}</td>
-                  <td>{{ row.task.currentState }}</td>
-                  <td class="mono">{{ row.task.ports || t('stacks.emptyPorts') }}</td>
-                </tr>
+                              </td>
+                              <td class="mono stack-table__name">{{ row.task.name }}</td>
+                              <td class="mono stack-table__image" :title="row.task.image">{{ row.task.image }}</td>
+                              <td class="mono">{{ deploymentNode(node.id, row.task) || t('stackApi.emptyValue') }}</td>
+                              <td>{{ row.task.desiredState }}</td>
+                              <td>{{ row.task.currentState }}</td>
+                              <td class="mono">{{ row.task.ports || t('stacks.emptyPorts') }}</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </td>
+                  </tr>
+                </template>
               </tbody>
             </table>
           </div>

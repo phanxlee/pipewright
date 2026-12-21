@@ -674,8 +674,19 @@ it('renders Service / Node / Deployment tabs with sqlite node hostname associati
   await flushPromises()
   await flushPromises()
   const deployHeaders = w.findAll('.stack-table thead th').map((th) => th.text())
-  expect(deployHeaders).toEqual(['ACTION', 'NAME', 'IMAGE', 'NODE', 'DESIRED STATE', 'CURRENT STATE', 'PORTS'])
-  const deployRows = w.findAll('.stack-table tbody tr')
+  expect(deployHeaders).toEqual(['', 'NAME', 'DEPLOYMENTS'])
+  const deployStackRows = w.findAll('.stack-table tbody tr')
+  expect(deployStackRows).toHaveLength(1)
+  expect(deployStackRows[0]!.text()).toContain('env4-comm-app')
+  expect(w.text()).not.toContain('Failed 4 hours ago')
+  await deployStackRows[0]!.get('.stack-expand').trigger('click')
+  await flushPromises()
+  await flushPromises()
+  const sub = w.get('.stack-table--sub')
+  expect(sub.findAll('thead th').map((th) => th.text())).toEqual([
+    'ACTION', 'NAME', 'IMAGE', 'NODE', 'DESIRED STATE', 'CURRENT STATE', 'PORTS',
+  ])
+  const deployRows = sub.get('tbody').findAll('tr')
   expect(deployRows).toHaveLength(1)
   const deployRow = deployRows[0]!
   expect(deployRow.text()).toContain('env4-comm-app_app-comm-app.1')
@@ -687,4 +698,83 @@ it('renders Service / Node / Deployment tabs with sqlite node hostname associati
   expect(deployRow.text()).toContain('8080:80')
   expect(deployRow.find('.stack-action--restart').exists()).toBe(true)
   expect(deployRow.find('.stack-action--stop').exists()).toBe(true)
+})
+
+it('groups deployments by stack name and sorts expanded instances by node hostname', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  const mkTask = (id: string, name: string, nodeId: string, rawNode: string, desiredState: 'Running' | 'Shutdown' = 'Running') => ({
+    id,
+    name,
+    image: 'img:1',
+    node: rawNode,
+    nodeId,
+    desiredState,
+    currentState: desiredState === 'Running' ? 'Running 1 minute ago' : 'Shutdown 2 hours ago',
+    error: '',
+    ports: '',
+  })
+  vi.mocked(getServerStackApiServices).mockResolvedValue(
+    result('s1', [
+      {
+        id: 'svc-z',
+        name: 'zeta_app',
+        stackName: 'zeta',
+        mode: 'replicated',
+        replicas: '2/2',
+        image: 'img:z',
+        ports: '',
+        tasks: [
+          mkTask('z2', 'zeta_app.2', 'n2', 'raw-b'),
+          mkTask('zh', '\\_ zeta_app.1', 'n1', 'raw-a', 'Shutdown'),
+          mkTask('z1', 'zeta_app.1', 'n1', 'raw-a'),
+        ],
+      },
+      {
+        id: 'svc-a',
+        name: 'alpha_app',
+        stackName: 'alpha',
+        mode: 'replicated',
+        replicas: '1/1',
+        image: 'img:a',
+        ports: '',
+        tasks: [mkTask('a1', 'alpha_app.1', 'n1', 'raw-a')],
+      },
+    ]),
+  )
+  vi.mocked(getServerStackApiNodes).mockResolvedValue({
+    serverId: 's1',
+    serverIp: '192.0.2.10',
+    nodes: [
+      {
+        serverIp: '192.0.2.10', nodeId: 'n2', nodeIp: '10.0.0.22', hostname: 'node-b', labels: {},
+        status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1',
+      },
+      {
+        serverIp: '192.0.2.10', nodeId: 'n1', nodeIp: '10.0.0.21', hostname: 'node-a', labels: {},
+        status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1',
+      },
+    ],
+    collectedAt: '2026-12-21T00:00:00Z',
+  })
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  expect(w.findAll('.stack-tab')[2]!.text()).toBe('服务部署 2')
+  await w.findAll('.stack-tab')[2]!.trigger('click')
+  await flushPromises()
+  const stackRows = w.findAll('.stack-table tbody tr')
+  expect(stackRows).toHaveLength(2)
+  expect(stackRows[0]!.text()).toContain('alpha')
+  expect(stackRows[1]!.text()).toContain('zeta')
+  expect(stackRows[1]!.text()).toContain('2')
+
+  await stackRows[1]!.get('.stack-expand').trigger('click')
+  await flushPromises()
+  await flushPromises()
+  const instanceRows = w.get('.stack-table--sub').get('tbody').findAll('tr')
+  expect(instanceRows).toHaveLength(2)
+  expect(instanceRows[0]!.text()).toContain('node-a')
+  expect(instanceRows[0]!.text()).toContain('zeta_app.1')
+  expect(instanceRows[1]!.text()).toContain('node-b')
+  expect(instanceRows[1]!.text()).toContain('zeta_app.2')
 })

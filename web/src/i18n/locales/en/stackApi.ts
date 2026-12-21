@@ -9,6 +9,7 @@ export default {
   loadingNodes: 'Loading node information…',
   noNodes: 'No cached node information for this server',
   noDeployments: 'No service deployments for this server',
+  colDeployments: 'DEPLOYMENTS',
   colServerIp: 'SERVER IP',
   colNodeIp: 'NODE IP',
   colHostname: 'HOSTNAME',

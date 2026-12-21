@@ -9,6 +9,7 @@ export default {
   loadingNodes: '正在加载节点信息…',
   noNodes: '该服务器暂无缓存节点信息',
   noDeployments: '该服务器暂无服务部署',
+  colDeployments: 'DEPLOYMENTS',
   colServerIp: 'SERVER IP',
   colNodeIp: 'NODE IP',
   colHostname: 'HOSTNAME',
