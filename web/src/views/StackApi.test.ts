@@ -460,3 +460,104 @@ it('hides service action buttons when container.operate is denied', async () => 
   expect(w.find('.stack-table--sub').exists()).toBe(true)
   expect(w.find('.stack-actions').exists()).toBe(false)
 })
+
+function restartTask(id: string, name: string, desiredState: 'Running' | 'Shutdown' = 'Running') {
+  return {
+    id,
+    name,
+    image: 'img:1',
+    node: '0-node-env4-022.foo.com',
+    desiredState,
+    currentState: desiredState === 'Running' ? 'Running 1 second ago' : 'Shutdown 1 second ago',
+    error: '',
+    ports: '',
+  }
+}
+
+function restartResult(task: ReturnType<typeof restartTask>) {
+  return result('s1', [
+    {
+      id: 'env4-comm-app_app-comm-app',
+      name: 'env4-comm-app_app-comm-app',
+      stackName: 'env4-comm-app',
+      mode: 'replicated',
+      replicas: '1/1',
+      image: 'img:1',
+      ports: '',
+      tasks: [task],
+    },
+  ])
+}
+
+it('polls every second after Restart until a new TaskID is Running', async () => {
+  vi.useFakeTimers()
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  const oldName = 'env4-comm-app_app-comm-app.1'
+  const oldTask = restartTask('oldtask00001', oldName)
+  const newTask = restartTask('newtask00001', oldName)
+  vi.mocked(getServerStackApiServices)
+    .mockResolvedValueOnce(restartResult(oldTask))
+    .mockResolvedValueOnce(restartResult(oldTask))
+    .mockResolvedValue(restartResult(newTask))
+  vi.mocked(stackApiServiceAction).mockResolvedValue({
+    serverId: 's1',
+    service: 'env4-comm-app_app-comm-app',
+    action: 'restart',
+    ok: true,
+    output: '',
+    error: '',
+  })
+  const w = view()
+  await flushPromises()
+  await w.get('.stack-expand').trigger('click')
+  await flushPromises()
+  await flushPromises()
+  await w.get('.stack-action--restart').trigger('click')
+  await flushPromises()
+  expect(stackApiServiceAction).toHaveBeenCalledTimes(1)
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(1)
+
+  await vi.advanceTimersByTimeAsync(1000)
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(1000)
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(3)
+  expect(w.text()).toContain('newtask00001')
+
+  await vi.advanceTimersByTimeAsync(5000)
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(3)
+})
+
+it('stops Restart polling after 30 refreshes without the expected Running task', async () => {
+  vi.useFakeTimers()
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  const oldTask = restartTask('oldtask00001', 'env4-comm-app_app-comm-app.1')
+  vi.mocked(getServerStackApiServices).mockResolvedValue(restartResult(oldTask))
+  vi.mocked(stackApiServiceAction).mockResolvedValue({
+    serverId: 's1',
+    service: 'env4-comm-app_app-comm-app',
+    action: 'restart',
+    ok: true,
+    output: '',
+    error: '',
+  })
+  const w = view()
+  await flushPromises()
+  await w.get('.stack-expand').trigger('click')
+  await flushPromises()
+  await flushPromises()
+  await w.get('.stack-action--restart').trigger('click')
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(1)
+
+  for (let i = 0; i < 30; i++) {
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+  }
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(31)
+  await vi.advanceTimersByTimeAsync(5000)
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(31)
+})

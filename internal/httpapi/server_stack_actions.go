@@ -17,7 +17,7 @@ import (
 // Stack 页 task 级动作:
 //   - Restart:移除节点约束 label → 轮询 `docker service ps <service>` 确认任务进入
 //     Shutdown → 重新添加 `stack=<stack name>` label 触发服务重新拉起。
-//   - Stop:移除节点约束 label → ssh 到任务所在节点 docker stop 匹配容器;不删除容器。
+//   - Stop:仅移除节点约束 label;Docker Swarm 会自动删除该节点上的 service 容器。
 //
 // (`docker service update` 不支持 --task-id,不能用于按 task 重启。)
 //
@@ -140,29 +140,6 @@ func stackActionCmdResult(ctx context.Context, svc target.Service, id string, cm
 
 // listNodeServiceContainers 在任务所在节点上执行 `docker ps --format 'table {{.Names}}' | grep <stack name>`
 // 获取匹配容器名;只保留通过白名单校验的名称。
-func listNodeServiceContainers(ctx context.Context, svc target.Service, id, stackName, node string) ([]string, string, error) {
-	remote := "docker ps --format 'table {{.Names}}' | grep " + stackName
-	res, err := svc.Exec(ctx, id, []string{"ssh", node, remote})
-	if err != nil {
-		return nil, "", err
-	}
-	names := []string{}
-	seen := map[string]bool{}
-	for _, line := range strings.Split(res.Stdout, "\n") {
-		name := strings.TrimSpace(strings.TrimRight(line, "\r"))
-		if name == "" || name == "NAMES" || seen[name] || len(name) > 255 || !reStackActionName.MatchString(name) {
-			continue
-		}
-		seen[name] = true
-		names = append(names, name)
-	}
-	detail := strings.TrimSpace(res.Stderr)
-	if res.ExitCode != 0 && len(names) == 0 && detail == "" {
-		detail = strings.TrimSpace(res.Stdout)
-	}
-	return names, detail, nil
-}
-
 // makeStackServiceActionHandler 返回 POST /api/servers/{id}/stack-services/action
 // (认证 + CSRF;写操作;鉴权 container.operate)。
 func makeStackServiceActionHandler(svc target.Service, aud audit.Recorder) http.HandlerFunc {
@@ -296,10 +273,8 @@ func makeStackServiceActionHandler(svc target.Service, aud audit.Recorder) http.
 			return
 		}
 
-		// Stop:
-		// 1) 在当前主机移除节点上的部署约束 label(key=stack);
-		// 2) ssh 到该节点,按 stack 名 grep 运行中的 Stack 容器;
-		// 3) 逐个 ssh 到节点执行 docker stop(仅停止容器,不执行 docker rm)。
+		// Stop:仅移除节点约束 label(key=stack)。Docker Swarm 在 label 被删除后会立即自动
+		// 删除该节点上该 service 的容器,无需再 ssh 到节点执行 docker ps/stop。
 		labelOK, labelOut, labelErr, err := stackActionCmdResult(cctx, svc, id,
 			[]string{"docker", "node", "update", "--label-rm", "stack", req.Node})
 		if err != nil {
@@ -310,43 +285,8 @@ func makeStackServiceActionHandler(svc target.Service, aud audit.Recorder) http.
 			fail(labelErr)
 			return
 		}
-		out.Output = labelOut
-
-		names, detail, err := listNodeServiceContainers(cctx, svc, id, req.StackName, req.Node)
-		if err != nil {
-			execFailure(err)
-			return
-		}
-		if len(names) == 0 {
-			msg := "未在节点 " + req.Node + " 找到运行中的 Stack 容器"
-			if detail != "" {
-				msg += ":" + detail
-			}
-			fail(msg)
-			return
-		}
-
-		outputs := []string{}
-		if labelOut != "" {
-			outputs = append(outputs, labelOut)
-		}
-		for _, name := range names {
-			stopOK, stopOut, stopErr, err := stackActionCmdResult(cctx, svc, id,
-				[]string{"ssh", req.Node, "docker stop " + name})
-			if err != nil {
-				execFailure(err)
-				return
-			}
-			if !stopOK {
-				fail(stopErr)
-				return
-			}
-			if stopOut != "" {
-				outputs = append(outputs, stopOut)
-			}
-		}
 		out.OK = true
-		out.Output = truncateLog(strings.Join(outputs, "\n"), 4096)
+		out.Output = labelOut
 		auditOp(true)
 		writeJSON(w, http.StatusOK, out)
 	}

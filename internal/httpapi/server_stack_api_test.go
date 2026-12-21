@@ -34,6 +34,7 @@ type fakeStackAPIEngine struct {
 
 	serviceListOptions []client.ServiceListOptions
 	containers         []container.Summary
+	containerListCalls int
 	stoppedIDs         []string
 	closed             int
 }
@@ -98,6 +99,7 @@ func (f *fakeStackAPIEngine) TaskInspect(_ context.Context, _ string, _ client.T
 }
 
 func (f *fakeStackAPIEngine) ContainerList(_ context.Context, _ client.ContainerListOptions) (client.ContainerListResult, error) {
+	f.containerListCalls++
 	return client.ContainerListResult{Items: f.containers}, nil
 }
 
@@ -392,21 +394,14 @@ func TestStackAPIServiceActionStop(t *testing.T) {
 	if _, exists := fake.nodeUpdateCalls[0].Labels["stack"]; exists {
 		t.Fatalf("stop should remove stack label: %+v", fake.nodeUpdateCalls[0].Labels)
 	}
-	if len(fake.stoppedIDs) != 1 || fake.stoppedIDs[0] != "cid-match" {
-		t.Fatalf("stopped containers = %v, want [cid-match]", fake.stoppedIDs)
+	if fake.containerListCalls != 0 || len(fake.stoppedIDs) != 0 {
+		t.Fatalf("stop must only remove label and let Swarm delete containers: listCalls=%d stopped=%v", fake.containerListCalls, fake.stoppedIDs)
 	}
 }
 
-func TestStackAPIServiceActionStopNoContainer(t *testing.T) {
-	fake := &fakeStackAPIEngine{
-		nodes: []swarm.Node{{
-			ID:          "node-id-1",
-			Meta:        swarm.Meta{Version: swarm.Version{Index: 1}},
-			Description: swarm.NodeDescription{Hostname: "0-node-env4-022.foo.com"},
-		}},
-		containers: []container.Summary{{ID: "cid-other", Names: []string{"/other"}}},
-	}
-	withFakeStackAPIEngine(t, fake, "")
+func TestStackAPIServiceActionStopNodeInspectFailure(t *testing.T) {
+	fake := &fakeStackAPIEngine{}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
 	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
 	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
 	id := createServerAPI(t, clientHTTP, srv.URL, csrf, credID)
@@ -416,8 +411,11 @@ func TestStackAPIServiceActionStopNoContainer(t *testing.T) {
 	resp.Body.Close()
 	var out stackServiceActionDTO
 	_ = json.Unmarshal(raw, &out)
-	if out.OK || !strings.Contains(out.Error, "未在节点") {
-		t.Fatalf("want ok=false + not-found error, got %+v", out)
+	if out.OK || !strings.Contains(out.Error, "node not found") {
+		t.Fatalf("want ok=false + node inspect error, got %+v", out)
+	}
+	if len(fake.nodeUpdateCalls) != 0 || fake.containerListCalls != 0 || len(fake.stoppedIDs) != 0 {
+		t.Fatalf("unexpected calls on node inspect failure: updates=%d list=%d stops=%v", len(fake.nodeUpdateCalls), fake.containerListCalls, fake.stoppedIDs)
 	}
 }
 

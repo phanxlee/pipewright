@@ -127,6 +127,100 @@ function operateQuery(node: Server): PermissionQuery {
 }
 
 const busyStackAction = ref('')
+const RESTART_POLL_INTERVAL_MS = 1000
+const RESTART_POLL_MAX = 30
+const restartPollTokens = new Map<string, number>()
+const restartPollTimers = new Map<string, ReturnType<typeof setTimeout>>()
+let restartPollSeq = 0
+
+function restartPollKey(nodeId: string, serviceName: string): string {
+  return `${nodeId}::${serviceName}`
+}
+
+function clearRestartPoll(key: string): void {
+  const timer = restartPollTimers.get(key)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    restartPollTimers.delete(key)
+  }
+  restartPollTokens.delete(key)
+}
+
+function clearAllRestartPolls(): void {
+  for (const timer of restartPollTimers.values()) clearTimeout(timer)
+  restartPollTimers.clear()
+  restartPollTokens.clear()
+}
+
+function normalizeTaskName(name: string): string {
+  return name.replace(/^\\_ /, '')
+}
+
+// Restart 成功后每秒刷新该节点服务列表(最多 30 次),直到被重启的 task 行
+// 出现新的 TaskID 且 DESIRED STATE 变为 Running。
+function startRestartPoll(node: Server, svc: DockerStackService, task: DockerStackTask): void {
+  const key = restartPollKey(node.id, svc.name)
+  clearRestartPoll(key)
+  const token = ++restartPollSeq
+  const identity = generation
+  const cacheKey = cacheIdentity()
+  const originalId = task.id
+  const originalName = normalizeTaskName(task.name)
+  let attempts = 0
+  restartPollTokens.set(key, token)
+
+  const schedule = (): void => {
+    if (restartPollTokens.get(key) !== token || generation !== identity) return
+    restartPollTimers.set(
+      key,
+      setTimeout(() => {
+        restartPollTimers.delete(key)
+        void tick()
+      }, RESTART_POLL_INTERVAL_MS),
+    )
+  }
+
+  const tick = async (): Promise<void> => {
+    if (restartPollTokens.get(key) !== token || generation !== identity) return
+    attempts++
+    const requestSeq = requestSequence
+    try {
+      const fresh = await getServerStackApiServices(node.id, requestOptions())
+      if (restartPollTokens.get(key) !== token || generation !== identity) return
+      if (requestSequence !== requestSeq) {
+        schedule()
+        return
+      }
+      results.value = { ...results.value, [node.id]: fresh }
+      if (errors.value[node.id]) {
+        const nextErrors = { ...errors.value }
+        delete nextErrors[node.id]
+        errors.value = nextErrors
+      }
+      persistSnapshot(cacheKey)
+      const freshSvc = fresh.services.find((item) => item.name === svc.name)
+      const done = (freshSvc?.tasks ?? []).some(
+        (item) =>
+          item.id !== originalId &&
+          item.desiredState === 'Running' &&
+          normalizeTaskName(item.name) === originalName,
+      )
+      if (done || attempts >= RESTART_POLL_MAX) {
+        clearRestartPoll(key)
+        return
+      }
+    } catch {
+      if (restartPollTokens.get(key) !== token || generation !== identity) return
+      if (attempts >= RESTART_POLL_MAX) {
+        clearRestartPoll(key)
+        return
+      }
+    }
+    schedule()
+  }
+
+  schedule()
+}
 
 async function runStackAction(
   node: Server,
@@ -165,7 +259,10 @@ async function runStackAction(
   } finally {
     if (busyStackAction.value === key) busyStackAction.value = ''
   }
-  if (succeeded) void load()
+  if (succeeded) {
+    if (action === 'restart') startRestartPoll(node, svc, task)
+    else void load()
+  }
 }
 
 function persistSnapshot(identity: string): void {
@@ -295,6 +392,7 @@ watch(
     errors.value = {}
     expandedStacks.value = new Set()
     busyStackAction.value = ''
+    clearAllRestartPolls()
     refreshing.value = false
     loadError.value = ''
     loadState.value = 'loading'
@@ -309,6 +407,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  clearAllRestartPolls()
   controller.abort()
   generation++
   requestSequence++

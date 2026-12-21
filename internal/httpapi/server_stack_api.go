@@ -16,7 +16,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/huangchengsir/pipewright/internal/audit"
 	"github.com/huangchengsir/pipewright/internal/target"
-	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/swarm"
 	"github.com/moby/moby/client"
 )
@@ -41,8 +40,6 @@ type stackAPIClient interface {
 	NodeInspect(ctx context.Context, nodeID string, options client.NodeInspectOptions) (client.NodeInspectResult, error)
 	NodeUpdate(ctx context.Context, nodeID string, options client.NodeUpdateOptions) (client.NodeUpdateResult, error)
 	TaskInspect(ctx context.Context, taskID string, options client.TaskInspectOptions) (client.TaskInspectResult, error)
-	ContainerList(ctx context.Context, options client.ContainerListOptions) (client.ContainerListResult, error)
-	ContainerStop(ctx context.Context, containerID string, options client.ContainerStopOptions) (client.ContainerStopResult, error)
 	Close() error
 }
 
@@ -371,54 +368,6 @@ func stackAPISetNodeLabel(ctx context.Context, cli stackAPIClient, nodeName, key
 	return err
 }
 
-func stackAPIMatchingContainerIDs(items []container.Summary, stackName string) []string {
-	ids := []string{}
-	seen := map[string]bool{}
-	for _, c := range items {
-		for _, raw := range c.Names {
-			name := strings.TrimPrefix(strings.TrimSpace(raw), "/")
-			if !strings.Contains(name, stackName) || len(name) > 255 || !reStackActionName.MatchString(name) {
-				continue
-			}
-			if !seen[c.ID] {
-				seen[c.ID] = true
-				ids = append(ids, c.ID)
-			}
-			break
-		}
-	}
-	return ids
-}
-
-// stackAPINodeCandidateHosts 解析任务所在节点可访问的 Engine API 主机候选顺序。
-func stackAPINodeCandidateHosts(ctx context.Context, manager stackAPIClient, srv *target.Server, nodeName string) []string {
-	hosts := []string{}
-	add := func(h string) {
-		h = strings.TrimSpace(h)
-		if h == "" {
-			return
-		}
-		for _, old := range hosts {
-			if old == h {
-				return
-			}
-		}
-		hosts = append(hosts, h)
-	}
-	if res, err := manager.NodeList(ctx, client.NodeListOptions{}); err == nil {
-		for _, n := range res.Items {
-			if n.Description.Hostname == nodeName || n.ID == nodeName {
-				add(n.Description.Hostname)
-				add(n.Status.Addr)
-				break
-			}
-		}
-	}
-	add(nodeName)
-	add(srv.Host)
-	return hosts
-}
-
 func makeStackAPIServiceActionHandler(svc target.Service, aud audit.Recorder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if svc == nil {
@@ -525,54 +474,10 @@ func makeStackAPIServiceActionHandler(svc target.Service, aud audit.Recorder) ht
 			return
 		}
 
-		// Stop:移除节点约束 label → 在任务所在节点 Engine API 中查找匹配 stack 的运行容器并
-		// 逐个 ContainerStop(仅停止,不删除容器)。
+		// Stop:仅移除节点约束 label(key=stack)。Docker Swarm 在 label 被删除后会立即自动
+		// 删除该节点上该 service 的容器,无需再连接目标节点执行容器 stop/删除。
 		if err := stackAPISetNodeLabel(cctx, cli, req.Node, "stack", nil); err != nil {
 			fail(stackAPIErrorText(err))
-			return
-		}
-		hosts := stackAPINodeCandidateHosts(cctx, cli, srv, req.Node)
-		var stopErr string
-		stopped := false
-		for _, host := range hosts {
-			nodeCLI, err := stackAPIClientFactory(stackAPIHostPort(host))
-			if err != nil {
-				stopErr = stackAPIErrorText(err)
-				continue
-			}
-			listRes, err := nodeCLI.ContainerList(cctx, client.ContainerListOptions{})
-			if err != nil {
-				stopErr = stackAPIErrorText(err)
-				_ = nodeCLI.Close()
-				continue
-			}
-			ids := stackAPIMatchingContainerIDs(listRes.Items, req.StackName)
-			if len(ids) == 0 {
-				stopErr = ""
-				_ = nodeCLI.Close()
-				continue
-			}
-			for _, cid := range ids {
-				if _, err := nodeCLI.ContainerStop(cctx, cid, client.ContainerStopOptions{}); err != nil {
-					stopErr = stackAPIErrorText(err)
-					break
-				}
-				stopped = true
-			}
-			_ = nodeCLI.Close()
-			if stopped {
-				break
-			}
-			if stopErr != "" {
-				break
-			}
-		}
-		if !stopped {
-			if stopErr != "" {
-				fail(stopErr)
-			} else {
-				fail("未在节点 " + req.Node + " 找到运行中的 Stack 容器")
-			}
 			return
 		}
 		out.OK = true

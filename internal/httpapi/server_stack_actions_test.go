@@ -140,29 +140,17 @@ func TestStackServiceActionStop(t *testing.T) {
 	}
 	want := [][]string{
 		{"docker", "node", "update", "--label-rm", "stack", "0-node-env4-022.foo.com"},
-		{"ssh", "0-node-env4-022.foo.com", "docker ps --format 'table {{.Names}}' | grep env4-comm-app"},
-		{"ssh", "0-node-env4-022.foo.com", "docker stop env4-comm-app_app-comm-app.1"},
 	}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("commands = %#v, want %#v", calls, want)
 	}
-	for _, cmd := range calls {
-		joined := strings.Join(cmd, " ")
-		if strings.Contains(joined, "docker rm") {
-			t.Fatalf("stop must not remove containers: %q", joined)
-		}
-	}
 }
 
-func TestStackServiceActionStopNoContainer(t *testing.T) {
+func TestStackServiceActionStopLabelFailure(t *testing.T) {
 	var calls [][]string
 	dialer := cmdDialer{fn: func(cmd []string) (*target.ExecResult, error) {
 		calls = append(calls, append([]string(nil), cmd...))
-		if len(cmd) >= 3 && cmd[0] == "docker" && cmd[1] == "node" {
-			return &target.ExecResult{Stdout: "Node updated", ExitCode: 0}, nil
-		}
-		// grep 无匹配 → exit 1、无 stdout。
-		return &target.ExecResult{ExitCode: 1}, nil
+		return &target.ExecResult{Stderr: "Error response from daemon: key stack doesn't exist in node's labels", ExitCode: 1}, nil
 	}}
 	srv, client, csrf := setupServerAPI(t, dialer)
 	credID := newSSHCredAPI(t, client, srv.URL, csrf, "pw")
@@ -177,11 +165,11 @@ func TestStackServiceActionStopNoContainer(t *testing.T) {
 	}
 	var out stackServiceActionDTO
 	_ = json.Unmarshal(raw, &out)
-	if out.OK || !strings.Contains(out.Error, "未在节点") {
-		t.Fatalf("want ok=false + human error, got %+v", out)
+	if out.OK || !strings.Contains(out.Error, "doesn't exist") {
+		t.Fatalf("want ok=false + label error, got %+v", out)
 	}
-	if len(calls) != 2 {
-		t.Fatalf("commands = %#v, want label update + list only", calls)
+	if len(calls) != 1 {
+		t.Fatalf("commands = %#v, want only label-rm command", calls)
 	}
 }
 
