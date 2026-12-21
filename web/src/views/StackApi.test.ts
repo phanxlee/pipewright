@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import StackApi from './StackApi.vue'
-import { getServerStackApiNodes, getServerStackApiServices, stackApiServiceAction, type ServerStackServices } from '../api/containers'
+import { getServerStackApiNodes, getServerStackApiServices, stackApiServiceAction, stackApiStackAction, type ServerStackServices } from '../api/containers'
 import { listServers, type Server } from '../api/servers'
 import { HttpError } from '../api/http'
 import { access } from '../api/access'
@@ -15,7 +15,7 @@ import zhStackApi from '../i18n/locales/zh-CN/stackApi'
 const { resolve } = vi.hoisted(() => ({ resolve: vi.fn() }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ resolve }) }))
 vi.mock('../api/servers', () => ({ listServers: vi.fn() }))
-vi.mock('../api/containers', () => ({ getServerStackApiNodes: vi.fn(), getServerStackApiServices: vi.fn(), stackApiServiceAction: vi.fn() }))
+vi.mock('../api/containers', () => ({ getServerStackApiNodes: vi.fn(), getServerStackApiServices: vi.fn(), stackApiServiceAction: vi.fn(), stackApiStackAction: vi.fn() }))
 vi.mock('../api/access', () => ({ access: { decisions: vi.fn() } }))
 
 const node = (id: string, type: Server['type'] = 'stack'): Server => ({
@@ -674,7 +674,7 @@ it('renders Service / Node / Deployment tabs with sqlite node hostname associati
   await flushPromises()
   await flushPromises()
   const deployHeaders = w.findAll('.stack-table thead th').map((th) => th.text())
-  expect(deployHeaders).toEqual(['', 'NAME', 'DEPLOYMENTS'])
+  expect(deployHeaders).toEqual(['', 'ACTION', 'NAME', 'DEPLOYMENTS'])
   const deployStackRows = w.findAll('.stack-table tbody tr')
   expect(deployStackRows).toHaveLength(1)
   expect(deployStackRows[0]!.text()).toContain('env4-comm-app')
@@ -684,7 +684,7 @@ it('renders Service / Node / Deployment tabs with sqlite node hostname associati
   await flushPromises()
   const sub = w.get('.stack-table--sub')
   expect(sub.findAll('thead th').map((th) => th.text())).toEqual([
-    'ACTION', 'NAME', 'IMAGE', 'NODE', 'DESIRED STATE', 'CURRENT STATE', 'PORTS',
+    '', 'RestartStop', 'NAME', 'IMAGE', 'NODE', 'DESIRED STATE', 'CURRENT STATE', 'PORTS',
   ])
   const deployRows = sub.get('tbody').findAll('tr')
   expect(deployRows).toHaveLength(1)
@@ -777,4 +777,142 @@ it('groups deployments by stack name and sorts expanded instances by node hostna
   expect(instanceRows[0]!.text()).toContain('zeta_app.1')
   expect(instanceRows[1]!.text()).toContain('node-b')
   expect(instanceRows[1]!.text()).toContain('zeta_app.2')
+})
+
+it('runs parent stack Start/Stop/Restart only for the clicked stack and shows Stopped cache', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  const mkTask = (id: string, name: string, nodeId: string, desiredState: 'Running' | 'Stopped' = 'Running') => ({
+    id, name, image: 'img:1', node: 'raw', nodeId, desiredState,
+    currentState: desiredState === 'Running' ? 'Running 1 min ago' : 'Stopped', error: '', ports: '',
+  })
+  vi.mocked(getServerStackApiServices).mockResolvedValue(
+    result('s1', [
+      {
+        id: 'svc-z', name: 'zeta_app', stackName: 'zeta', mode: 'replicated', replicas: '1/1',
+        image: 'img:z', ports: '', tasks: [mkTask('z1', 'zeta_app.1', 'n1')],
+      },
+      {
+        id: 'svc-a', name: 'alpha_app', stackName: 'alpha', mode: 'replicated', replicas: '1/1',
+        image: 'img:a', ports: '', stopped: true, tasks: [mkTask('a1', 'alpha_app.1', 'n1', 'Stopped')],
+      },
+    ]),
+  )
+  vi.mocked(getServerStackApiNodes).mockResolvedValue({
+    serverId: 's1', serverIp: '192.0.2.10', collectedAt: '',
+    nodes: [{
+      serverIp: '192.0.2.10', nodeId: 'n1', nodeIp: '10.0.0.21', hostname: 'node-a', labels: {},
+      status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1',
+    }],
+  })
+  vi.mocked(stackApiStackAction).mockImplementation(async (_id, input) => ({
+    serverId: 's1', stackName: input.stackName, action: input.action, ok: true, output: '', error: '',
+  }))
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  await w.findAll('.stack-tab')[2]!.trigger('click')
+  await flushPromises()
+  await flushPromises()
+  const rows = w.findAll('.stack-table tbody tr')
+  expect(rows).toHaveLength(2)
+  expect(rows[0]!.text()).toContain('alpha')
+  expect(rows[0]!.get('.stack-stopped-badge').text()).toBe('Stopped')
+  const alphaButtons = rows[0]!.findAll('.stack-action-text').map((b) => b.text())
+  expect(alphaButtons).toEqual(['Start', 'Stop', 'Restart'])
+  await rows[0]!.findAll('.stack-action-text').find((b) => b.text() === 'Start')!.trigger('click')
+  await flushPromises()
+  expect(stackApiStackAction).toHaveBeenLastCalledWith(
+    's1',
+    { action: 'start', stackName: 'alpha' },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+  const refreshedRows = w.findAll('.stack-table tbody tr')
+  await refreshedRows[1]!.findAll('.stack-action-text').find((b) => b.text() === 'Restart')!.trigger('click')
+  await flushPromises()
+  expect(stackApiStackAction).toHaveBeenLastCalledWith(
+    's1',
+    { action: 'restart', stackName: 'zeta' },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+
+  await w.findAll('.stack-table tbody tr')[0]!.get('.stack-expand').trigger('click')
+  await flushPromises()
+  await flushPromises()
+  const alphaSub = w.findAll('.stack-table--sub')[0]!
+  expect(alphaSub.get('tbody').get('tr').text()).toContain('Stopped')
+  expect(alphaSub.get('tbody').findAll('.stack-action')).toHaveLength(0)
+})
+
+it('keeps subtable selection and bulk actions scoped to the expanded stack', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  const mkTask = (id: string, name: string, nodeId: string) => ({
+    id, name, image: 'img:1', node: 'raw', nodeId, desiredState: 'Running',
+    currentState: 'Running 1 min ago', error: '', ports: '',
+  })
+  vi.mocked(getServerStackApiServices).mockResolvedValue(
+    result('s1', [
+      {
+        id: 'svc-z', name: 'zeta_app', stackName: 'zeta', mode: 'replicated', replicas: '2/2',
+        image: 'img:z', ports: '', tasks: [mkTask('z2', 'zeta_app.2', 'n2'), mkTask('z1', 'zeta_app.1', 'n1')],
+      },
+      {
+        id: 'svc-a', name: 'alpha_app', stackName: 'alpha', mode: 'replicated', replicas: '1/1',
+        image: 'img:a', ports: '', tasks: [mkTask('a1', 'alpha_app.1', 'n1')],
+      },
+    ]),
+  )
+  vi.mocked(getServerStackApiNodes).mockResolvedValue({
+    serverId: 's1', serverIp: '192.0.2.10', collectedAt: '',
+    nodes: [
+      { serverIp: '192.0.2.10', nodeId: 'n2', nodeIp: '10.0.0.22', hostname: 'node-b', labels: {}, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1' },
+      { serverIp: '192.0.2.10', nodeId: 'n1', nodeIp: '10.0.0.21', hostname: 'node-a', labels: {}, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1' },
+    ],
+  })
+  vi.mocked(stackApiServiceAction).mockResolvedValue({
+    serverId: 's1', service: 'zeta_app', action: 'stop', ok: true, output: '', error: '',
+  })
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  await w.findAll('.stack-tab')[2]!.trigger('click')
+  await flushPromises()
+  const stackRows = w.findAll('.stack-table tbody tr')
+  await stackRows[0]!.get('.stack-expand').trigger('click')
+  await stackRows[1]!.get('.stack-expand').trigger('click')
+  await flushPromises()
+  await flushPromises()
+  const subs = w.findAll('.stack-table--sub')
+  expect(subs).toHaveLength(2)
+  const [alphaSub, zetaSub] = subs
+  expect(alphaSub!.get('thead th').text()).toBe('')
+  expect(zetaSub!.get('thead th').text()).toBe('')
+  const headerCheck = zetaSub!.get('thead input[type=checkbox]')
+  await headerCheck.setValue(true)
+  const zetaRows = zetaSub!.get('tbody').findAll('tr')
+  expect(zetaRows).toHaveLength(2)
+  expect(zetaRows.every((row) => (row.get('input[type=checkbox]').element as HTMLInputElement).checked)).toBe(true)
+  const alphaRow = alphaSub!.get('tbody tr')
+  expect((alphaRow.get('input[type=checkbox]').element as HTMLInputElement).checked).toBe(false)
+  expect(alphaSub!.get('thead .stack-action--stop').attributes('disabled')).toBeDefined()
+  expect(zetaSub!.get('thead .stack-action--stop').attributes('disabled')).toBeUndefined()
+
+  vi.mocked(stackApiServiceAction).mockClear()
+  await zetaSub!.get('thead .stack-action--stop').trigger('click')
+  await flushPromises()
+  expect(stackApiServiceAction).toHaveBeenCalledTimes(2)
+  expect(stackApiServiceAction).toHaveBeenNthCalledWith(
+    1,
+    's1',
+    { action: 'stop', service: 'zeta_app', stackName: 'zeta', node: 'node-a' },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+  expect(stackApiServiceAction).toHaveBeenNthCalledWith(
+    2,
+    's1',
+    { action: 'stop', service: 'zeta_app', stackName: 'zeta', node: 'node-b' },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+  for (const call of vi.mocked(stackApiServiceAction).mock.calls) {
+    expect(call[1].service).toBe('zeta_app')
+  }
 })

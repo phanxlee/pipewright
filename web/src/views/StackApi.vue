@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { Server } from '../api/servers'
-import type { DockerStackService, DockerStackTask, ServerStackServices, ServerStackApiNodes, StackServiceAction } from '../api/containers'
+import type { DockerStackService, DockerStackTask, ServerStackServices, ServerStackApiNodes, StackServiceAction, StackApiStackAction } from '../api/containers'
 
 interface StacksSnapshot {
   identity: string
@@ -30,7 +30,7 @@ import { useRouter } from 'vue-router'
 import { usePermissionStore } from '../stores/permissions'
 import { useSessionStore } from '../stores/session'
 import { listServers } from '../api/servers'
-import { getServerStackApiNodes, getServerStackApiServices, stackApiServiceAction } from '../api/containers'
+import { getServerStackApiNodes, getServerStackApiServices, stackApiServiceAction, stackApiStackAction } from '../api/containers'
 import type { PermissionQuery } from '../api/access'
 import { HttpError } from '../api/http'
 import { useToast } from '../composables/useToast'
@@ -336,16 +336,22 @@ function isHistoricalTask(task: DockerStackTask): boolean {
 interface StackDeploymentGroup {
   stackName: string
   rows: StackDeploymentRow[]
+  stopped: boolean
 }
 
 // 服务部署 TAB:按 stack name 分组(主表按 stack name 排序),组内为当前实例,
 // 按关联节点的 hostname 排序;所有 `\_` 历史实例在分组前已过滤。
 function deploymentGroups(nodeId: string): StackDeploymentGroup[] {
   const groups = new Map<string, StackDeploymentRow[]>()
+  const stoppedFlags = new Map<string, boolean>()
   for (const svc of nodeServices(nodeId)) {
     const stackName = (svc.stackName || svc.name).trim()
     if (!stackName) continue
-    if (!groups.has(stackName)) groups.set(stackName, [])
+    if (!groups.has(stackName)) {
+      groups.set(stackName, [])
+      stoppedFlags.set(stackName, true)
+    }
+    stoppedFlags.set(stackName, stoppedFlags.get(stackName)! && svc.stopped === true)
     const rows = groups.get(stackName)!
     for (const task of stackTasks(svc)) {
       if (!isHistoricalTask(task)) rows.push({ svc, task })
@@ -355,6 +361,7 @@ function deploymentGroups(nodeId: string): StackDeploymentGroup[] {
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([stackName, rows]) => ({
       stackName,
+      stopped: stoppedFlags.get(stackName) ?? false,
       rows: rows.sort((a, b) => {
         const ah = deploymentNode(nodeId, a.task)
         const bh = deploymentNode(nodeId, b.task)
@@ -382,6 +389,183 @@ function toggleDeploymentStack(nodeId: string, stackName: string): void {
   if (next.has(key)) next.delete(key)
   else next.add(key)
   expandedDeploymentStacks.value = next
+}
+
+function deploymentGroupKey(nodeId: string, stackName: string): string {
+  return `${nodeId}::${stackName}`
+}
+
+const selectedDeployments = ref<Record<string, Set<string>>>({})
+const busyStackLevelAction = ref('')
+const busyDeploymentBulk = ref('')
+
+function deploymentSelectionSet(nodeId: string, stackName: string): Set<string> {
+  return selectedDeployments.value[deploymentGroupKey(nodeId, stackName)] ?? new Set()
+}
+
+function isDeploymentSelected(nodeId: string, stackName: string, svc: DockerStackService, task: DockerStackTask): boolean {
+  return deploymentSelectionSet(nodeId, stackName).has(stackTaskKey(nodeId, svc, task))
+}
+
+function isGroupAllSelected(nodeId: string, group: StackDeploymentGroup): boolean {
+  const set = deploymentSelectionSet(nodeId, group.stackName)
+  return group.rows.length > 0 && group.rows.every((row) => set.has(stackTaskKey(nodeId, row.svc, row.task)))
+}
+
+function isGroupSomeSelected(nodeId: string, group: StackDeploymentGroup): boolean {
+  const set = deploymentSelectionSet(nodeId, group.stackName)
+  return group.rows.some((row) => set.has(stackTaskKey(nodeId, row.svc, row.task))) && !isGroupAllSelected(nodeId, group)
+}
+
+function hasDeploymentSelection(nodeId: string, group: StackDeploymentGroup): boolean {
+  const set = deploymentSelectionSet(nodeId, group.stackName)
+  return group.rows.some((row) => set.has(stackTaskKey(nodeId, row.svc, row.task)))
+}
+
+function setGroupSelection(nodeId: string, stackName: string, keys: Iterable<string>): void {
+  const next = { ...selectedDeployments.value }
+  const key = deploymentGroupKey(nodeId, stackName)
+  if (keys) next[key] = new Set(keys)
+  else delete next[key]
+  selectedDeployments.value = next
+}
+
+function clearDeploymentSelection(nodeId: string, stackName: string): void {
+  const next = { ...selectedDeployments.value }
+  delete next[deploymentGroupKey(nodeId, stackName)]
+  selectedDeployments.value = next
+}
+
+function toggleDeploymentRow(
+  nodeId: string,
+  stackName: string,
+  svc: DockerStackService,
+  task: DockerStackTask,
+  event: Event,
+): void {
+  const checked = (event.target as HTMLInputElement).checked
+  const set = new Set(deploymentSelectionSet(nodeId, stackName))
+  const key = stackTaskKey(nodeId, svc, task)
+  if (checked) set.add(key)
+  else set.delete(key)
+  if (set.size === 0) clearDeploymentSelection(nodeId, stackName)
+  else setGroupSelection(nodeId, stackName, set)
+}
+
+function toggleDeploymentGroup(nodeId: string, group: StackDeploymentGroup, event: Event): void {
+  const checked = (event.target as HTMLInputElement).checked
+  if (!checked) {
+    clearDeploymentSelection(nodeId, group.stackName)
+    return
+  }
+  setGroupSelection(
+    nodeId,
+    group.stackName,
+    group.rows.map((row) => stackTaskKey(nodeId, row.svc, row.task)),
+  )
+}
+
+function stackActionErrorDetail(err: unknown): string {
+  return err instanceof HttpError
+    ? err.status === 0
+      ? t('stacks.errConnect')
+      : (err.apiError?.message ?? t('stacks.actionFailed'))
+    : t('stacks.actionFailed')
+}
+
+async function runStackLevelAction(node: Server, group: StackDeploymentGroup, action: StackApiStackAction): Promise<void> {
+  const key = deploymentGroupKey(node.id, group.stackName)
+  if (busyStackLevelAction.value || !permissions.allowed(permissions.activeTeam, operateQuery(node))) return
+  const identity = generation
+  busyStackLevelAction.value = key
+  let succeeded = false
+  try {
+    const result = await stackApiStackAction(node.id, { action, stackName: group.stackName }, requestOptions())
+    if (identity !== generation) return
+    if (result.ok) {
+      succeeded = true
+      clearDeploymentSelection(node.id, group.stackName)
+      const doneKey = action === 'start' ? 'stackApi.startDone' : action === 'stop' ? 'stacks.stopDone' : 'stacks.restartDone'
+      toast.success(t(doneKey), { detail: group.stackName })
+    } else {
+      toast.error(t('stacks.actionFailed'), { detail: result.error || group.stackName })
+    }
+  } catch (err) {
+    if (identity !== generation) return
+    toast.error(t('stacks.actionFailed'), { detail: stackActionErrorDetail(err) })
+  } finally {
+    if (busyStackLevelAction.value === key) busyStackLevelAction.value = ''
+  }
+  if (succeeded) void load()
+}
+
+async function runBulkDeploymentAction(
+  node: Server,
+  group: StackDeploymentGroup,
+  action: 'restart' | 'stop',
+): Promise<void> {
+  const key = deploymentGroupKey(node.id, group.stackName)
+  if (busyDeploymentBulk.value || !permissions.allowed(permissions.activeTeam, operateQuery(node))) return
+  const set = deploymentSelectionSet(node.id, group.stackName)
+  const rows = group.rows.filter((row) => set.has(stackTaskKey(node.id, row.svc, row.task)))
+  if (rows.length === 0) return
+  const inputs = rows
+    .map((row) => {
+      const nodeName = actionNodeName(node.id, row.task)
+      const stackName = row.svc.stackName || group.stackName
+      if (!nodeName || !stackName || (action === 'restart' && !row.task.id)) return null
+      return {
+        row,
+        input:
+          action === 'restart'
+            ? { action: 'restart' as const, service: row.svc.name, stackName, taskId: row.task.id, node: nodeName }
+            : { action: 'stop' as const, service: row.svc.name, stackName, node: nodeName },
+      }
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+  if (inputs.length === 0) return
+  const identity = generation
+  busyDeploymentBulk.value = key
+  let okCount = 0
+  let failCount = 0
+  const restartedRows: StackDeploymentRow[] = []
+  try {
+    const results = await Promise.allSettled(
+      inputs.map((item) => stackApiServiceAction(node.id, item.input, requestOptions())),
+    )
+    if (identity !== generation) return
+    results.forEach((result, index) => {
+      if (result.status === 'fulfilled' && result.value.ok) {
+        okCount++
+        if (action === 'restart') restartedRows.push(inputs[index]!.row)
+      } else {
+        failCount++
+      }
+    })
+    if (failCount === 0) {
+      toast.success(t(action === 'restart' ? 'stacks.restartDone' : 'stacks.stopDone'), { detail: group.stackName })
+    } else if (okCount === 0) {
+      toast.error(t('stacks.actionFailed'), { detail: group.stackName })
+    } else {
+      toast.warn(t('stackApi.bulkPartial'), { detail: `${okCount}/${inputs.length}` })
+    }
+    clearDeploymentSelection(node.id, group.stackName)
+    if (action === 'restart') {
+      const seenServices = new Set<string>()
+      for (const row of restartedRows) {
+        if (seenServices.has(row.svc.name)) continue
+        seenServices.add(row.svc.name)
+        startRestartPoll(node, row.svc, row.task)
+      }
+    } else if (okCount > 0) {
+      void load(true)
+    }
+  } catch (err) {
+    if (identity !== generation) return
+    toast.error(t('stacks.actionFailed'), { detail: stackActionErrorDetail(err) })
+  } finally {
+    if (busyDeploymentBulk.value === key) busyDeploymentBulk.value = ''
+  }
 }
 
 function taskNodeRow(nodeId: string, task: DockerStackTask) {
@@ -542,6 +726,9 @@ watch(
     activeTabs.value = {}
     expandedStacks.value = new Set()
     expandedDeploymentStacks.value = new Set()
+    selectedDeployments.value = {}
+    busyStackLevelAction.value = ''
+    busyDeploymentBulk.value = ''
     busyStackAction.value = ''
     clearAllRestartPolls()
     refreshing.value = false
@@ -837,6 +1024,7 @@ onUnmounted(() => {
               <thead>
                 <tr>
                   <th class="stack-table__ctrl" scope="col" :aria-label="t('stacks.colExpand')" />
+                  <th>{{ t('stacks.colActions') }}</th>
                   <th>{{ t('stacks.colName') }}</th>
                   <th>{{ t('stackApi.colDeployments') }}</th>
                 </tr>
@@ -861,11 +1049,38 @@ onUnmounted(() => {
                         >&gt;</span>
                       </button>
                     </td>
-                    <td class="mono stack-table__name">{{ group.stackName }}</td>
+                    <td class="stack-table__actions stack-table__actions--first">
+                      <PermissionGate :query="operateQuery(node)">
+                        <div class="stack-actions stack-actions--text">
+                          <button
+                            type="button"
+                            class="stack-action-text"
+                            :disabled="busyStackLevelAction === deploymentGroupKey(node.id, group.stackName)"
+                            :aria-label="t('stackApi.start')"
+                            @click="runStackLevelAction(node, group, 'start')"
+                          >{{ t('stackApi.start') }}</button>
+                          <button
+                            type="button"
+                            class="stack-action-text"
+                            :disabled="busyStackLevelAction === deploymentGroupKey(node.id, group.stackName)"
+                            :aria-label="t('stacks.stop')"
+                            @click="runStackLevelAction(node, group, 'stop')"
+                          >{{ t('stacks.stop') }}</button>
+                          <button
+                            type="button"
+                            class="stack-action-text"
+                            :disabled="busyStackLevelAction === deploymentGroupKey(node.id, group.stackName)"
+                            :aria-label="t('stacks.restart')"
+                            @click="runStackLevelAction(node, group, 'restart')"
+                          >{{ t('stacks.restart') }}</button>
+                        </div>
+                      </PermissionGate>
+                    </td>
+                    <td class="mono stack-table__name">{{ group.stackName }} <span v-if="group.stopped" class="stack-stopped-badge">{{ t('stackApi.statusStopped') }}</span></td>
                     <td class="mono">{{ group.rows.length }}</td>
                   </tr>
                   <tr v-if="isDeploymentExpanded(node.id, group.stackName)" class="stack-subrow">
-                    <td :colspan="3">
+                    <td :colspan="4">
                       <div :id="deploymentStackKey(node.id, group.stackName)" class="stack-subtable-wrap">
                         <p v-if="group.rows.length === 0" class="stack-subhint">{{ t('stackApi.noDeployments') }}</p>
                         <table
@@ -875,7 +1090,76 @@ onUnmounted(() => {
                         >
                           <thead>
                             <tr>
-                              <th>{{ t('stacks.colActions') }}</th>
+                              <th class="stack-table__check">
+                                <input
+                                  type="checkbox"
+                                  class="stack-check"
+                                  :checked="isGroupAllSelected(node.id, group)"
+                                  :indeterminate.prop="isGroupSomeSelected(node.id, group)"
+                                  :disabled="group.rows.length === 0"
+                                  :aria-label="t('stackApi.selectAllAria')"
+                                  @change="toggleDeploymentGroup(node.id, group, $event)"
+                                />
+                              </th>
+                              <th class="stack-table__actions stack-table__actions--head">
+                                <PermissionGate :query="operateQuery(node)">
+                                  <div class="stack-actions">
+                                    <button
+                                      type="button"
+                                      class="stack-action stack-action--restart"
+                                      :disabled="!hasDeploymentSelection(node.id, group) || busyDeploymentBulk === deploymentGroupKey(node.id, group.stackName)"
+                                      :aria-label="t('stacks.restart')"
+                                      :title="t('stacks.restart')"
+                                      @click="runBulkDeploymentAction(node, group, 'restart')"
+                                    >
+                                      <svg
+                                        xmlns="http://www.w3.org/2000/svg"
+                                        width="16"
+                                        height="16"
+                                        viewBox="0 0 24 24"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        stroke-width="2"
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
+                                        aria-hidden="true"
+                                        focusable="false"
+                                      >
+                                        <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+                                        <path d="M21 3v5h-5" />
+                                        <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+                                        <path d="M8 16H3v5" />
+                                      </svg>
+                                      <span class="sr-only">{{ t('stacks.restart') }}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      class="stack-action stack-action--stop"
+                                      :disabled="!hasDeploymentSelection(node.id, group) || busyDeploymentBulk === deploymentGroupKey(node.id, group.stackName)"
+                                      :aria-label="t('stacks.stop')"
+                                      :title="t('stacks.stop')"
+                                      @click="runBulkDeploymentAction(node, group, 'stop')"
+                                    >
+                                      <svg
+                                        xmlns="http://www.w3.org/2000/svg"
+                                        width="16"
+                                        height="16"
+                                        viewBox="0 0 24 24"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        stroke-width="2"
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
+                                        aria-hidden="true"
+                                        focusable="false"
+                                      >
+                                        <rect width="18" height="18" x="3" y="3" rx="2" />
+                                      </svg>
+                                      <span class="sr-only">{{ t('stacks.stop') }}</span>
+                                    </button>
+                                  </div>
+                                </PermissionGate>
+                              </th>
                               <th>{{ t('stacks.colName') }}</th>
                               <th>{{ t('stacks.colImage') }}</th>
                               <th>{{ t('stacks.colNode') }}</th>
@@ -886,6 +1170,15 @@ onUnmounted(() => {
                           </thead>
                           <tbody>
                             <tr v-for="row in group.rows" :key="(row.svc.id || row.svc.name) + '::' + (row.task.id || row.task.name)">
+                              <td class="stack-table__check">
+                                <input
+                                  type="checkbox"
+                                  class="stack-check"
+                                  :checked="isDeploymentSelected(node.id, group.stackName, row.svc, row.task)"
+                                  :aria-label="t('stackApi.selectRowAria', { name: row.task.name })"
+                                  @change="toggleDeploymentRow(node.id, group.stackName, row.svc, row.task, $event)"
+                                />
+                              </td>
                               <td class="stack-table__actions stack-table__actions--first">
                               <PermissionGate :query="operateQuery(node)">
                                 <div v-if="canActOnTask(row.task) && row.svc.stackName && actionNodeName(node.id, row.task)" class="stack-actions">
@@ -1135,6 +1428,59 @@ onUnmounted(() => {
 }
 .stack-table__actions--first {
   text-align: left;
+}
+.stack-actions--text {
+  gap: 4px;
+}
+.stack-action-text {
+  padding: 4px 8px;
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--color-dim);
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color var(--duration-fast),
+    border-color var(--duration-fast),
+    background var(--duration-fast);
+}
+.stack-action-text:hover:not(:disabled) {
+  color: var(--color-text);
+  border-color: var(--color-border-strong);
+  background: var(--color-card-2);
+}
+.stack-action-text:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.stack-stopped-badge {
+  margin-left: 6px;
+  padding: 1px 7px;
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--color-red);
+  background: var(--color-red-soft, transparent);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+}
+.stack-table__check {
+  width: 34px;
+  padding-right: 4px;
+  padding-left: 4px;
+  text-align: center;
+}
+.stack-check {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+.stack-table__actions--head {
+  vertical-align: middle;
 }
 .stack-hint {
   margin: 0;

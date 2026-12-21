@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +46,8 @@ var (
 	ErrInvalidPort = errors.New("target: port must be in 1..65535")
 	// ErrInvalidType 表示服务器类型不在允许的集合(vm / container / stack)内。
 	ErrInvalidType = errors.New("target: invalid server type")
+	// ErrInvalidAppUser 表示应用用户格式非法(用于 /home/<appUser>/stack 路径定位)。
+	ErrInvalidAppUser = errors.New("target: invalid app user")
 	// ErrCredentialNotFound 表示引用的凭据不存在(下拉项已被删除等)。
 	ErrCredentialNotFound = errors.New("target: referenced credential not found")
 	// ErrVaultUnconfigured 表示保险库未配置 master key,无法取 SSH 凭据。
@@ -93,6 +96,8 @@ type Server struct {
 	CredentialID string
 	// Type 是服务器类型:vm / container / stack。
 	Type string
+	// AppUser 是应用用户(用于 /home/<appUser>/stack/<stack path>/start.sh 等路径)。
+	AppUser string
 	// CredentialName 是冗余只读展示名(join credentials),便于列表展示;非持久列。
 	CredentialName string
 	CreatedAt      time.Time
@@ -107,6 +112,7 @@ type CreateInput struct {
 	User         string
 	CredentialID string
 	Type         string // 为空时默认 vm
+	AppUser      string
 }
 
 // UpdateInput 是更新服务器的入参;指针字段为 nil 表示不修改。
@@ -117,6 +123,7 @@ type UpdateInput struct {
 	User         *string
 	CredentialID *string
 	Type         *string
+	AppUser      *string
 }
 
 // ExecResult 是通用 Exec 的结果(冻结契约;Epic 4/6 消费)。
@@ -237,6 +244,8 @@ func New(db *sql.DB, v vault.Vault, dialer SSHDialer) Service {
 	return &service{db: db, vault: v, dialer: dialer}
 }
 
+var reAppUser = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`)
+
 // normalizePort 归一端口:<=0 → DefaultPort。
 func normalizePort(p int) int {
 	if p <= 0 {
@@ -289,9 +298,9 @@ func (s *service) create(ctx context.Context, in CreateInput) (*Server, error) {
 	nowStr := now.Format(time.RFC3339)
 
 	_, err := configstate.Queryer(ctx, s.db).ExecContext(ctx,
-		`INSERT INTO servers (id, name, host, port, `+store.Identifier(store.DialectOf(s.db), "user")+`, credential_id, server_type, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, in.Name, in.Host, port, in.User, in.CredentialID, serverType, nowStr, nowStr,
+		`INSERT INTO servers (id, name, host, port, `+store.Identifier(store.DialectOf(s.db), "user")+`, credential_id, server_type, app_user, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, in.Name, in.Host, port, in.User, in.CredentialID, serverType, in.AppUser, nowStr, nowStr,
 	)
 	if err != nil {
 		if isForeignKeyErr(err) {
@@ -314,7 +323,7 @@ func (s *service) listAction(ctx context.Context, action string) ([]*Server, err
 		return nil, err
 	}
 	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
-		`SELECT s.id, s.name, s.host, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type,
+		`SELECT s.id, s.name, s.host, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user,
 		        COALESCE(c.name, ''), s.created_at, s.updated_at
 		 FROM servers s
 		 LEFT JOIN credentials c ON c.id = s.credential_id
@@ -349,7 +358,7 @@ func (s *service) getAction(ctx context.Context, action, id string) (*Server, er
 	}
 	args := append([]any{id}, predicate.Args...)
 	row := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
-		`SELECT s.id, s.name, s.host, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type,
+		`SELECT s.id, s.name, s.host, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user,
 		        COALESCE(c.name, ''), s.created_at, s.updated_at
 		 FROM servers s
 		 LEFT JOIN credentials c ON c.id = s.credential_id
@@ -370,11 +379,11 @@ func (s *service) update(ctx context.Context, id string, in UpdateInput) (*Serve
 		return nil, err
 	}
 	// 先取当前行。
-	var name, host, user, credentialID, serverType string
+	var name, host, user, credentialID, serverType, appUser string
 	var port int
 	err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
-		`SELECT name, host, port, `+store.Identifier(store.DialectOf(s.db), "user")+`, credential_id, server_type FROM servers WHERE id = ?`, id,
-	).Scan(&name, &host, &port, &user, &credentialID, &serverType)
+		`SELECT name, host, port, `+store.Identifier(store.DialectOf(s.db), "user")+`, credential_id, server_type, app_user FROM servers WHERE id = ?`, id,
+	).Scan(&name, &host, &port, &user, &credentialID, &serverType, &appUser)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -419,14 +428,20 @@ func (s *service) update(ctx context.Context, id string, in UpdateInput) (*Serve
 		}
 		serverType = *in.Type
 	}
+	if in.AppUser != nil {
+		if *in.AppUser != "" && !reAppUser.MatchString(*in.AppUser) {
+			return nil, ErrInvalidAppUser
+		}
+		appUser = *in.AppUser
+	}
 
 	if err := tenancy.Check(ctx, s.db, "credential.use", "credential", credentialID); err != nil {
 		return nil, err
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	_, err = configstate.Queryer(ctx, s.db).ExecContext(ctx,
-		`UPDATE servers SET name = ?, host = ?, port = ?, `+store.Identifier(store.DialectOf(s.db), "user")+` = ?, credential_id = ?, server_type = ?, updated_at = ? WHERE id = ?`,
-		name, host, port, user, credentialID, serverType, nowStr, id,
+		`UPDATE servers SET name = ?, host = ?, port = ?, `+store.Identifier(store.DialectOf(s.db), "user")+` = ?, credential_id = ?, server_type = ?, app_user = ?, updated_at = ? WHERE id = ?`,
+		name, host, port, user, credentialID, serverType, appUser, nowStr, id,
 	)
 	if err != nil {
 		if isForeignKeyErr(err) {
@@ -799,7 +814,7 @@ func scanServer(sc scanner) (*Server, error) {
 	var srv Server
 	var createdStr, updatedStr string
 	if err := sc.Scan(
-		&srv.ID, &srv.Name, &srv.Host, &srv.Port, &srv.User, &srv.CredentialID, &srv.Type,
+		&srv.ID, &srv.Name, &srv.Host, &srv.Port, &srv.User, &srv.CredentialID, &srv.Type, &srv.AppUser,
 		&srv.CredentialName, &createdStr, &updatedStr,
 	); err != nil {
 		return nil, err

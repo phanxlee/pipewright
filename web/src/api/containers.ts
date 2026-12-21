@@ -189,6 +189,8 @@ export interface DockerStackService {
   /** Prefetched task list from `docker service ps <name>`; absent in older cached payloads. */
   tasks?: DockerStackTask[]
   tasksError?: string
+  /** True when a stack-level Stop removed services; cached entry retained as Stopped. */
+  stopped?: boolean
 }
 
 export interface ServerStackServices {
@@ -267,6 +269,31 @@ export interface ServerStackApiNodes {
 /** Read cached swarm nodes from sqlite; refresh=1 re-fetches list/inspect node via Engine API. */
 export async function getServerStackApiNodes(id: string, options?: HttpOptions, refresh = false): Promise<ServerStackApiNodes> {
   return http.get<ServerStackApiNodes>(`/api/servers/${id}/stack-api/nodes${refresh ? '?refresh=1' : ''}`, options)
+}
+
+export type StackApiStackAction = 'start' | 'stop' | 'restart'
+
+export interface StackApiStackActionInput {
+  action: StackApiStackAction
+  stackName: string
+}
+
+export interface StackApiStackActionResult {
+  serverId: string
+  stackName: string
+  action: StackApiStackAction
+  ok: boolean
+  output: string
+  error: string
+}
+
+/** Stack-level Start (SSH start.sh), Stop (Engine API ServiceRemove) or Restart (Stop+Start). */
+export async function stackApiStackAction(
+  id: string,
+  input: StackApiStackActionInput,
+  options?: HttpOptions,
+): Promise<StackApiStackActionResult> {
+  return http.post<StackApiStackActionResult>(`/api/servers/${id}/stack-api/stack-action`, input, options)
 }
 
 /** Restart/Stop a task through Docker Engine API (no SSH). */

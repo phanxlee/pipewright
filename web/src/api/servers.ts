@@ -28,6 +28,8 @@ export interface Server {
   host: string
   port: number
   user: string
+  /** Application user for stack scripts under /home/<appUser>/stack/... */
+  appUser?: string
   /** Reference to a ssh_key credential — never the key material itself. */
   credentialId: string
   /** Redundant display name joined from credentials, for the list UI. */
@@ -43,6 +45,7 @@ export interface CreateServerInput {
   host: string
   port: number
   user: string
+  appUser?: string
   credentialId: string
 }
 
@@ -52,6 +55,7 @@ export interface UpdateServerInput {
   host?: string
   port?: number
   user?: string
+  appUser?: string
   credentialId?: string
 }
 

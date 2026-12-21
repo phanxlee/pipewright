@@ -20,6 +20,7 @@ type serverDTO struct {
 	Host                      string `json:"host"`
 	Port                      int    `json:"port"`
 	User                      string `json:"user"`
+	AppUser                   string `json:"appUser"`
 	CredentialID              string `json:"credentialId"`
 	CredentialName            string `json:"credentialName"`
 	CreatedAt                 string `json:"createdAt"`
@@ -35,6 +36,7 @@ func toServerDTO(s *target.Server) serverDTO {
 		Host:           s.Host,
 		Port:           s.Port,
 		User:           s.User,
+		AppUser:        s.AppUser,
 		CredentialID:   s.CredentialID,
 		CredentialName: s.CredentialName,
 		CreatedAt:      s.CreatedAt.UTC().Format(time.RFC3339),
@@ -93,6 +95,8 @@ func writeServerError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_server", "端口必须在 1..65535 之间")
 	case errors.Is(err, target.ErrInvalidType):
 		writeError(w, http.StatusBadRequest, "invalid_server", "服务器类型必须是 vm、container 或 stack 之一")
+	case errors.Is(err, target.ErrInvalidAppUser):
+		writeError(w, http.StatusBadRequest, "invalid_server", "应用用户格式非法")
 	default:
 		// 内部错误:不泄漏细节。
 		writeError(w, http.StatusInternalServerError, "internal", "服务器内部错误")
@@ -160,6 +164,7 @@ func makeCreateServerHandler(svc target.Service, cache *stackAPICache) http.Hand
 			Port         int    `json:"port"`
 			User         string `json:"user"`
 			CredentialID string `json:"credentialId"`
+			AppUser      string `json:"appUser"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
@@ -172,6 +177,7 @@ func makeCreateServerHandler(svc target.Service, cache *stackAPICache) http.Hand
 			User:         req.User,
 			CredentialID: req.CredentialID,
 			Type:         req.Type,
+			AppUser:      req.AppUser,
 		})
 		if err != nil {
 			writeServerError(w, err)
@@ -205,6 +211,7 @@ func makeUpdateServerHandler(svc target.Service, cache *stackAPICache) http.Hand
 			Port         *int    `json:"port"`
 			User         *string `json:"user"`
 			CredentialID *string `json:"credentialId"`
+			AppUser      *string `json:"appUser"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
@@ -217,6 +224,7 @@ func makeUpdateServerHandler(svc target.Service, cache *stackAPICache) http.Hand
 			User:         req.User,
 			CredentialID: req.CredentialID,
 			Type:         req.Type,
+			AppUser:      req.AppUser,
 		})
 		if err != nil {
 			writeServerError(w, err)

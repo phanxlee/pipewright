@@ -97,6 +97,7 @@ const form = ref({
   host: '',
   port: 22,
   user: '',
+  appUser: '',
   credentialId: '',
 })
 
@@ -119,6 +120,7 @@ const formErrors = ref({
   host: '',
   port: '',
   user: '',
+  appUser: '',
   credentialId: '',
 })
 
@@ -251,6 +253,7 @@ function openAddModal(): void {
     host: '',
     port: 22,
     user: '',
+    appUser: '',
     credentialId: sshCredentials.value[0]?.id ?? '',
   }
   clearFormErrors()
@@ -268,6 +271,7 @@ function openEditModal(s: Server): void {
     host: s.host,
     port: s.port,
     user: s.user,
+    appUser: s.appUser ?? '',
     credentialId: s.credentialId,
   }
   clearFormErrors()
@@ -283,7 +287,7 @@ function closeModal(): void {
 // ─── form validation ─────────────────────────────────────────────────────────
 
 function clearFormErrors(): void {
-  formErrors.value = { name: '', host: '', port: '', user: '', credentialId: '' }
+  formErrors.value = { name: '', host: '', port: '', user: '', appUser: '', credentialId: '' }
 }
 
 function validateForm(): boolean {
@@ -309,6 +313,10 @@ function validateForm(): boolean {
     formErrors.value.credentialId = t('settingsServers.errCredentialRequired')
     ok = false
   }
+  if (form.value.appUser.trim() && !/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(form.value.appUser.trim())) {
+    formErrors.value.appUser = t('settingsServers.errAppUserInvalid')
+    ok = false
+  }
   return ok
 }
 
@@ -327,6 +335,7 @@ async function handleFormSubmit(): Promise<void> {
         host: form.value.host.trim(),
         port: form.value.port,
         user: form.value.user.trim(),
+        appUser: form.value.appUser.trim(),
         credentialId: form.value.credentialId,
       }
       const created = await createServer(payload, requestOptions())
@@ -340,6 +349,7 @@ async function handleFormSubmit(): Promise<void> {
         host: form.value.host.trim(),
         port: form.value.port,
         user: form.value.user.trim(),
+        appUser: form.value.appUser.trim(),
         credentialId: form.value.credentialId,
       }
       const updated = await updateServer(editingId.value, payload, requestOptions())
@@ -644,6 +654,12 @@ async function handleEngineApiTest(s: Server): Promise<void> {
             <span class="field-label">{{ t('settingsServers.fieldCredential') }}</span>
             <AppSelect v-model="form.credentialId" :options="credentialOptions" :placeholder="t('settingsServers.selectCredential')" portal />
             <span v-if="formErrors.credentialId" class="field-error">{{ formErrors.credentialId }}</span>
+          </label>
+
+          <label class="field">
+            <span class="field-label">{{ t('settingsServers.fieldAppUser') }}</span>
+            <input v-model="form.appUser" class="field-input" type="text" placeholder="deploy" autocomplete="off" />
+            <span v-if="formErrors.appUser" class="field-error">{{ formErrors.appUser }}</span>
           </label>
 
           <div class="field type-field">

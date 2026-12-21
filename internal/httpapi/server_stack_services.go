@@ -48,8 +48,9 @@ func cmdDockerServicePS(service string) []string {
 
 // dockerServiceDTO 是 `docker service ls` 单行服务的展示 DTO,附预取的节点(task)清单。
 type dockerServiceDTO struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Stopped bool   `json:"stopped,omitempty"`
 	// StackName 是 `docker stack ls` 的 NAME;service ls 的 NAME 为 `<stack name>_<service name>`.
 	StackName  string           `json:"stackName"`
 	Mode       string           `json:"mode"`

@@ -874,6 +874,7 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		ar.Get("/servers/{id}/stack-api/services", makeServerStackAPIServicesHandler(target.ForContainerAction(sv, "container.inspect"), stackCache))
 		ar.Get("/servers/{id}/stack-api/nodes", makeServerStackAPINodesHandler(target.ForContainerAction(sv, "container.inspect"), stackCache))
 		ar.Post("/servers/{id}/stack-api/action", makeStackAPIServiceActionHandler(target.ForContainerAction(sv, "container.operate"), aud))
+		ar.Post("/servers/{id}/stack-api/stack-action", makeStackAPIStackActionHandler(target.ForContainerAction(sv, "container.operate"), stackCache, aud))
 		// 测试登记 Stack 服务器 Docker Engine API 可用性(GET http://<host>:2375/version)。
 		ar.Post("/servers/{id}/stack-api/test", makeStackAPITestHandler(target.ForContainerAction(sv, "container.inspect")))
 		ar.Get("/servers/{id}/stacks/{name}", makeServerStackDetailHandler(target.ForContainerAction(sv, "container.inspect")))

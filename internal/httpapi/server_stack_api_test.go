@@ -8,11 +8,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/huangchengsir/pipewright/internal/target"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/api/types/swarm"
@@ -38,6 +40,8 @@ type fakeStackAPIEngine struct {
 	containers         []container.Summary
 	containerListCalls int
 	stoppedIDs         []string
+	removedServices    []string
+	serviceRemoveErr   error
 	closed             int
 }
 
@@ -110,6 +114,21 @@ func (f *fakeStackAPIEngine) ContainerList(_ context.Context, _ client.Container
 func (f *fakeStackAPIEngine) ContainerStop(_ context.Context, containerID string, _ client.ContainerStopOptions) (client.ContainerStopResult, error) {
 	f.stoppedIDs = append(f.stoppedIDs, containerID)
 	return client.ContainerStopResult{}, nil
+}
+
+func (f *fakeStackAPIEngine) ServiceRemove(_ context.Context, serviceID string, _ client.ServiceRemoveOptions) (client.ServiceRemoveResult, error) {
+	if f.serviceRemoveErr != nil {
+		return client.ServiceRemoveResult{}, f.serviceRemoveErr
+	}
+	f.removedServices = append(f.removedServices, serviceID)
+	kept := make([]swarm.Service, 0, len(f.services))
+	for _, service := range f.services {
+		if service.ID != serviceID {
+			kept = append(kept, service)
+		}
+	}
+	f.services = kept
+	return client.ServiceRemoveResult{}, nil
 }
 
 func (f *fakeStackAPIEngine) Close() error {
@@ -487,9 +506,19 @@ func TestStackAPIServicesRealMobyClientHTTP(t *testing.T) {
 	}
 }
 
-func createTypedServerAPI(t *testing.T, client *http.Client, srvURL, csrf, credID, serverType string) string {
+func createTypedServerAPI(t *testing.T, client *http.Client, srvURL, csrf, credID, serverType string, appUser ...string) string {
 	t.Helper()
-	body := `{"name":"typed-` + serverType + `","type":"` + serverType + `","host":"127.0.0.1","port":22,"user":"deploy","credentialId":"` + credID + `"}`
+	app := ""
+	if len(appUser) > 0 {
+		app = appUser[0]
+	} else if serverType == "stack" {
+		app = "deploy"
+	}
+	appField := ""
+	if app != "" {
+		appField = `,"appUser":"` + app + `"`
+	}
+	body := `{"name":"typed-` + serverType + `","type":"` + serverType + `","host":"127.0.0.1","port":22,"user":"deploy"` + appField + `,"credentialId":"` + credID + `"}`
 	resp := doJSON(t, client, http.MethodPost, srvURL+"/api/servers", csrf, body)
 	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -720,5 +749,196 @@ func TestStackAPINodesAndServicesSQLiteCache(t *testing.T) {
 	_ = json.Unmarshal(raw, &refreshedServices)
 	if len(refreshedServices.Services) != 2 || len(fake.serviceListOptions) != 2 {
 		t.Fatalf("services refresh wrong: out=%+v calls=%d", refreshedServices, len(fake.serviceListOptions))
+	}
+}
+
+func TestServerAppUserFieldAndUpdate(t *testing.T) {
+	fake := &fakeStackAPIEngine{}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "deploy")
+
+	get := func() serverDTO {
+		resp, _ := clientHTTP.Get(srv.URL + "/api/servers/" + id)
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		var out serverDTO
+		_ = json.Unmarshal(raw, &out)
+		return out
+	}
+	if got := get(); got.AppUser != "deploy" {
+		t.Fatalf("created appUser = %q, want deploy", got.AppUser)
+	}
+	resp := doJSON(t, clientHTTP, http.MethodPut, srv.URL+"/api/servers/"+id, csrf, `{"appUser":"commuser"}`)
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update status = %d: %s", resp.StatusCode, raw)
+	}
+	if got := get(); got.AppUser != "commuser" {
+		t.Fatalf("updated appUser = %q, want commuser", got.AppUser)
+	}
+	// 非法应用用户被拒绝。
+	bad := doJSON(t, clientHTTP, http.MethodPut, srv.URL+"/api/servers/"+id, csrf, `{"appUser":"../bad"}`)
+	bad.Body.Close()
+	if bad.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid appUser status = %d, want 400", bad.StatusCode)
+	}
+}
+
+func TestStackAPIStackActionStart(t *testing.T) {
+	var calls [][]string
+	dialer := cmdDialer{fn: func(cmd []string) (*target.ExecResult, error) {
+		calls = append(calls, append([]string(nil), cmd...))
+		return &target.ExecResult{Stdout: "started", ExitCode: 0}, nil
+	}}
+	fake := &fakeStackAPIEngine{
+		services: []swarm.Service{{
+			ID: "svc-after-start",
+			Spec: swarm.ServiceSpec{
+				Annotations:  swarm.Annotations{Name: "comm-app_app", Labels: map[string]string{"com.docker.stack.namespace": "comm-app"}},
+				TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+			},
+		}},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, dialer)
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "deploy")
+
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/stack-action", csrf,
+		`{"action":"start","stackName":"comm-app"}`)
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("start status = %d: %s", resp.StatusCode, raw)
+	}
+	var out stackAPIStackActionDTO
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal: %v: %s", err, raw)
+	}
+	if !out.OK || out.Error != "" || out.Action != "start" || out.StackName != "comm-app" {
+		t.Fatalf("start result wrong: %+v", out)
+	}
+	want := [][]string{{"/home/deploy/stack/comm/app/start.sh"}}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("start.sh commands = %#v, want %#v", calls, want)
+	}
+	// Start 后通过 Docker API 重新获取并写入 sqlite 缓存。
+	if len(fake.serviceListOptions) != 1 {
+		t.Fatalf("ServiceList calls after start = %d, want 1", len(fake.serviceListOptions))
+	}
+	cachedResp, _ := clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/services")
+	cachedRaw, _ := io.ReadAll(cachedResp.Body)
+	cachedResp.Body.Close()
+	var cached serverStackServicesDTO
+	_ = json.Unmarshal(cachedRaw, &cached)
+	if len(cached.Services) != 1 || cached.Services[0].Name != "comm-app_app" || len(fake.serviceListOptions) != 1 {
+		t.Fatalf("services cache not refreshed after start: out=%+v apiCalls=%d", cached, len(fake.serviceListOptions))
+	}
+}
+
+func TestStackAPIStackActionStop(t *testing.T) {
+	fake := &fakeStackAPIEngine{
+		services: []swarm.Service{
+			{ID: "svc-1", Spec: swarm.ServiceSpec{Annotations: swarm.Annotations{Name: "comm-app_app", Labels: map[string]string{"com.docker.stack.namespace": "comm-app"}}, TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}}}},
+			{ID: "svc-prefix", Spec: swarm.ServiceSpec{Annotations: swarm.Annotations{Name: "comm-app_web"}, TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:2"}}}},
+			{ID: "svc-other", Spec: swarm.ServiceSpec{Annotations: swarm.Annotations{Name: "other_app", Labels: map[string]string{"com.docker.stack.namespace": "other"}}, TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:3"}}}},
+		},
+		tasks: []swarm.Task{{
+			ID: "task-stop-1", ServiceID: "svc-1", Slot: 1,
+			DesiredState: swarm.TaskStateRunning,
+			Status:       swarm.TaskStatus{State: swarm.TaskStateRunning},
+			Spec:         swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+		}},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "deploy")
+
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/stack-action", csrf,
+		`{"action":"stop","stackName":"comm-app"}`)
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var out stackAPIStackActionDTO
+	_ = json.Unmarshal(raw, &out)
+	if !out.OK || out.Error != "" {
+		t.Fatalf("stop result wrong: %+v", out)
+	}
+	if !reflect.DeepEqual(fake.removedServices, []string{"svc-1", "svc-prefix"}) {
+		t.Fatalf("removed services = %v, want [svc-1 svc-prefix]", fake.removedServices)
+	}
+	// Stop 后 SQLite 缓存保留被停止 stack 的条目并标记 Stopped(API 已无该 stack),其他 stack 正常刷新。
+	cachedResp, _ := clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/services")
+	cachedRaw, _ := io.ReadAll(cachedResp.Body)
+	cachedResp.Body.Close()
+	var cached serverStackServicesDTO
+	_ = json.Unmarshal(cachedRaw, &cached)
+	if len(cached.Services) != 3 {
+		t.Fatalf("services cache after stop should keep stopped stack: %+v", cached)
+	}
+	byName := map[string]dockerServiceDTO{}
+	for _, svc := range cached.Services {
+		byName[svc.Name] = svc
+	}
+	stopped := byName["comm-app_app"]
+	if !stopped.Stopped || len(stopped.Tasks) != 1 || stopped.Tasks[0].DesiredState != "Stopped" || stopped.Tasks[0].CurrentState != "Stopped" {
+		t.Fatalf("stopped stack cache not marked Stopped: %+v", stopped)
+	}
+	if !byName["comm-app_web"].Stopped || byName["other_app"].Stopped {
+		t.Fatalf("stopped flags wrong: %+v", byName)
+	}
+}
+
+func TestStackAPIStackActionRestartAndMissingAppUser(t *testing.T) {
+	var calls [][]string
+	dialer := cmdDialer{fn: func(cmd []string) (*target.ExecResult, error) {
+		calls = append(calls, append([]string(nil), cmd...))
+		return &target.ExecResult{Stdout: "started", ExitCode: 0}, nil
+	}}
+	fake := &fakeStackAPIEngine{
+		services: []swarm.Service{{
+			ID: "svc-r",
+			Spec: swarm.ServiceSpec{
+				Annotations:  swarm.Annotations{Name: "comm-app_app", Labels: map[string]string{"com.docker.stack.namespace": "comm-app"}},
+				TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+			},
+		}},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, dialer)
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "deploy")
+
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/stack-action", csrf,
+		`{"action":"restart","stackName":"comm-app"}`)
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var out stackAPIStackActionDTO
+	_ = json.Unmarshal(raw, &out)
+	if !out.OK || out.Error != "" {
+		t.Fatalf("restart result wrong: %+v", out)
+	}
+	if !reflect.DeepEqual(fake.removedServices, []string{"svc-r"}) {
+		t.Fatalf("restart stop phase removed = %v, want [svc-r]", fake.removedServices)
+	}
+	if !reflect.DeepEqual(calls, [][]string{{"/home/deploy/stack/comm/app/start.sh"}}) {
+		t.Fatalf("restart start commands = %#v", calls)
+	}
+
+	noUserID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "")
+	resp = doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+noUserID+"/stack-api/stack-action", csrf,
+		`{"action":"start","stackName":"comm-app"}`)
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var noUserOut stackAPIStackActionDTO
+	_ = json.Unmarshal(raw, &noUserOut)
+	if noUserOut.OK || !strings.Contains(noUserOut.Error, "应用用户") {
+		t.Fatalf("missing app user should fail: %+v", noUserOut)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("missing app user executed start.sh: %#v", calls)
 	}
 }

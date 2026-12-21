@@ -61,6 +61,7 @@ type stackAPIClient interface {
 	NodeInspect(ctx context.Context, nodeID string, options client.NodeInspectOptions) (client.NodeInspectResult, error)
 	NodeUpdate(ctx context.Context, nodeID string, options client.NodeUpdateOptions) (client.NodeUpdateResult, error)
 	TaskInspect(ctx context.Context, taskID string, options client.TaskInspectOptions) (client.TaskInspectResult, error)
+	ServiceRemove(ctx context.Context, serviceID string, options client.ServiceRemoveOptions) (client.ServiceRemoveResult, error)
 	Close() error
 }
 
@@ -437,6 +438,98 @@ func syncStackNodesForServer(ctx context.Context, srv *target.Server, cache *sta
 	_ = cache.replaceNodes(ctx, srv.ID, srv.Host, out.Nodes, out.CollectedAt)
 }
 
+func stackAPIStackIdentity(svc dockerServiceDTO) string {
+	if svc.StackName != "" {
+		return svc.StackName
+	}
+	if i := strings.Index(svc.Name, "_"); i > 0 {
+		return svc.Name[:i]
+	}
+	return ""
+}
+
+func stackAPIMatchServiceDTO(svc dockerServiceDTO, stackName string) bool {
+	return svc.StackName == stackName || strings.HasPrefix(svc.Name, stackName+"_")
+}
+
+// stackAPIMarkStoppedServices 保留被 Stop 的 stack 的缓存 service/task,并标记为 Stopped。
+// task 的 DESIRED/CURRENT STATE 同步标记为 Stopped,供前端展示。
+func stackAPIMarkStoppedServices(services []dockerServiceDTO, stackName string) []dockerServiceDTO {
+	out := make([]dockerServiceDTO, 0, len(services))
+	for _, svc := range services {
+		if !stackAPIMatchServiceDTO(svc, stackName) {
+			out = append(out, svc)
+			continue
+		}
+		copySvc := svc
+		copySvc.Stopped = true
+		tasks := make([]serviceTaskDTO, len(svc.Tasks))
+		copy(tasks, svc.Tasks)
+		for i := range tasks {
+			tasks[i].DesiredState = "Stopped"
+			tasks[i].CurrentState = "Stopped"
+			tasks[i].Error = ""
+		}
+		copySvc.Tasks = tasks
+		out = append(out, copySvc)
+	}
+	return out
+}
+
+// mergeStackAPIServiceCaches 将 API fresh 列表与旧缓存中已标记 Stopped 的条目合并:
+// 仅当 fresh 中没有任何该 stack 的 service 时保留旧 Stopped 条目;其他 stack 的 Stopped
+// 缓存持续保留。fresh 重新出现该 stack 时以 fresh 数据覆盖。
+func mergeStackAPIServiceCaches(fresh, previous []dockerServiceDTO) []dockerServiceDTO {
+	freshNames := map[string]bool{}
+	freshStacks := map[string]bool{}
+	for _, svc := range fresh {
+		freshNames[svc.Name] = true
+		if id := stackAPIStackIdentity(svc); id != "" {
+			freshStacks[id] = true
+		}
+	}
+	merged := append([]dockerServiceDTO{}, fresh...)
+	for _, svc := range previous {
+		if !svc.Stopped || freshNames[svc.Name] {
+			continue
+		}
+		if id := stackAPIStackIdentity(svc); id != "" && freshStacks[id] {
+			continue
+		}
+		dup := false
+		for _, m := range merged {
+			if m.Name == svc.Name {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			merged = append(merged, svc)
+		}
+	}
+	sort.SliceStable(merged, func(i, j int) bool {
+		if merged[i].Name != merged[j].Name {
+			return merged[i].Name < merged[j].Name
+		}
+		return merged[i].ID < merged[j].ID
+	})
+	return merged
+}
+
+// saveStackAPIServicesFresh 用 fresh 覆盖服务缓存,同时保留旧缓存中已标记 Stopped 且未恢复的 stack。
+func saveStackAPIServicesFresh(ctx context.Context, cache *stackAPICache, serverID, serverIP string, fresh serverStackServicesDTO) {
+	if cache == nil {
+		return
+	}
+	prev, ok, _ := cache.loadServices(ctx, serverID)
+	previous := []dockerServiceDTO{}
+	if ok {
+		previous = prev.Services
+	}
+	fresh.Services = mergeStackAPIServiceCaches(fresh.Services, previous)
+	_ = cache.saveServices(ctx, serverID, serverIP, fresh)
+}
+
 func makeServerStackAPIServicesHandler(svc target.Service, cache *stackAPICache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if svc == nil {
@@ -458,7 +551,7 @@ func makeServerStackAPIServicesHandler(svc target.Service, cache *stackAPICache)
 		}
 		out := collectServerStackAPIServices(r.Context(), srv)
 		if cache != nil && out.Reachable && out.Error == "" {
-			_ = cache.saveServices(r.Context(), srv.ID, srv.Host, out)
+			saveStackAPIServicesFresh(r.Context(), cache, srv.ID, srv.Host, out)
 		}
 		writeJSON(w, http.StatusOK, out)
 	}
