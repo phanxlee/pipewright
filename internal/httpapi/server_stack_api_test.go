@@ -479,3 +479,83 @@ func TestStackAPIServicesRealMobyClientHTTP(t *testing.T) {
 		t.Fatalf("real HTTP task wrong: %+v", out.Services[0].Tasks[0])
 	}
 }
+
+func createTypedServerAPI(t *testing.T, client *http.Client, srvURL, csrf, credID, serverType string) string {
+	t.Helper()
+	body := `{"name":"typed-` + serverType + `","type":"` + serverType + `","host":"127.0.0.1","port":22,"user":"deploy","credentialId":"` + credID + `"}`
+	resp := doJSON(t, client, http.MethodPost, srvURL+"/api/servers", csrf, body)
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var s map[string]any
+	_ = json.Unmarshal(raw, &s)
+	id, _ := s["id"].(string)
+	if id == "" {
+		t.Fatalf("create typed server failed: %s", raw)
+	}
+	return id
+}
+
+func TestStackAPITestEndpoint(t *testing.T) {
+	var gotMethod, gotPath string
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath = r.Method, r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"Version":"27.1.1","ApiVersion":"1.46"}`))
+	}))
+	defer mock.Close()
+	oldEndpoint := stackAPIVersionEndpoint
+	stackAPIVersionEndpoint = func(host string) string {
+		if host != "127.0.0.1" {
+			t.Errorf("version endpoint host = %q, want 127.0.0.1", host)
+		}
+		return mock.URL + "/version"
+	}
+	defer func() { stackAPIVersionEndpoint = oldEndpoint }()
+
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack")
+
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/test", csrf, "")
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", resp.StatusCode, raw)
+	}
+	var out stackAPIVersionDTO
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal: %v: %s", err, raw)
+	}
+	if !out.OK || out.Error != nil || out.Version != "27.1.1" || out.APIVersion != "1.46" || out.Output != "Docker Engine 27.1.1 (API 1.46)" {
+		t.Fatalf("unexpected version test result: %+v", out)
+	}
+	if gotMethod != http.MethodGet || gotPath != "/version" {
+		t.Fatalf("remote probe = %s %s, want GET /version", gotMethod, gotPath)
+	}
+
+	// 非 Stack 节点拒绝。
+	otherID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "container")
+	resp = doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+otherID+"/stack-api/test", csrf, "")
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var rejected stackAPIVersionDTO
+	_ = json.Unmarshal(raw, &rejected)
+	if rejected.OK || rejected.Error == nil || !strings.Contains(*rejected.Error, "Stack") {
+		t.Fatalf("non-stack server should be rejected: %+v", rejected)
+	}
+
+	// 非 200 响应。
+	failMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer failMock.Close()
+	stackAPIVersionEndpoint = func(string) string { return failMock.URL + "/version" }
+	resp = doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/test", csrf, "")
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var failed stackAPIVersionDTO
+	_ = json.Unmarshal(raw, &failed)
+	if failed.OK || failed.Error == nil || !strings.Contains(*failed.Error, "401") {
+		t.Fatalf("non-200 should fail: %+v", failed)
+	}
+}

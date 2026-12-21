@@ -866,6 +866,8 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		// Stack-API 页:经 Docker Engine API(非 SSH)获取服务/task 列表与动作。
 		ar.Get("/servers/{id}/stack-api/services", makeServerStackAPIServicesHandler(target.ForContainerAction(sv, "container.inspect")))
 		ar.Post("/servers/{id}/stack-api/action", makeStackAPIServiceActionHandler(target.ForContainerAction(sv, "container.operate"), aud))
+		// 测试登记 Stack 服务器 Docker Engine API 可用性(GET http://<host>:2375/version)。
+		ar.Post("/servers/{id}/stack-api/test", makeStackAPITestHandler(target.ForContainerAction(sv, "container.inspect")))
 		ar.Get("/servers/{id}/stacks/{name}", makeServerStackDetailHandler(target.ForContainerAction(sv, "container.inspect")))
 		ar.Post("/servers/{id}/stacks/deploy", makeStackDeployHandler(target.ForContainerAction(sv, "container.operate"), aud))
 		ar.Post("/servers/{id}/stacks/action", makeStackActionHandler(target.ForContainerAction(sv, "container.operate"), aud))

@@ -71,3 +71,32 @@ describe('explicit report navigation ownership', () => {
     wrapper.unmount()
   })
 })
+
+describe('Stack-API navigation prefix isolation', () => {
+  it('highlights only Stack-API when on /stacks-api', async () => {
+    const pinia = createPinia()
+    useSessionStore(pinia).setUser({ username: 'admin', multiTenant: false })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/stacks', component: { template: '<div />' } },
+        { path: '/stacks-api', component: { template: '<div />' } },
+        { path: '/:pathMatch(.*)*', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/stacks-api')
+    const wrapper = mount(AppShell, {
+      global: {
+        plugins: [router, pinia],
+        stubs: { ThemeToggle: true, ContinueOnboarding: true },
+      },
+    })
+    await flushPromises()
+    expect(wrapper.findAll('.nav-item--active').map((item) => item.attributes('href'))).toEqual(['/stacks-api'])
+    expect(wrapper.findAll('.nav-item[aria-current="page"]').map((item) => item.attributes('href'))).toEqual(['/stacks-api'])
+    await router.push('/stacks')
+    await flushPromises()
+    expect(wrapper.findAll('.nav-item--active').map((item) => item.attributes('href'))).toEqual(['/stacks'])
+    wrapper.unmount()
+  })
+})

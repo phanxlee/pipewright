@@ -16,6 +16,8 @@ export default {
   credentialDeleted: '(credential deleted)',
   testOk: 'Connected · {ms}ms',
   testing: 'Testing…',
+  testEngineApi: 'Test Docker Engine API',
+  testingEngineApi: 'Testing Engine API…',
   testConnection: 'Test Connection',
   logs: 'Logs',
   terminal: 'Terminal',
@@ -57,5 +59,8 @@ export default {
   errDeleteStatus: 'Delete failed ({status})',
   errDeleteRetry: 'Delete failed. Please try again later.',
   errTestRetry: 'Connection test failed. Please try again later.',
+  engineApiTestOk: 'Docker Engine API available · {ms}ms',
+  errEngineTestRetry: 'Docker Engine API test failed. Please try again later.',
   errTestStatus: 'Connection test failed ({status})',
+  errEngineTestStatus: 'Docker Engine API test failed ({status})',
 }

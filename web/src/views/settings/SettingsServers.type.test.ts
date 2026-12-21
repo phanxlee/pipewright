@@ -1,7 +1,7 @@
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
-import { beforeEach, afterEach, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import SettingsServers from './SettingsServers.vue'
 import { useSessionStore } from '../../stores/session'
 import { usePermissionStore } from '../../stores/permissions'
@@ -19,6 +19,7 @@ vi.mock('../../api/servers', () => ({
   deleteServer: vi.fn(),
   testServer: vi.fn(),
   probeServer: vi.fn(),
+  testServerStackApi: vi.fn(),
 }))
 vi.mock('../../api/credentials', () => ({ listCredentials: vi.fn() }))
 
@@ -151,4 +152,57 @@ it('prefills and updates the server type when editing', async () => {
     expect.objectContaining({ type: 'container' }),
     expect.any(Object),
   )
+})
+
+describe('stack server Docker Engine API test', () => {
+  it('shows the test button only on stack-type server rows', async () => {
+    vi.mocked(api.listServers).mockResolvedValue([
+      { ...server, id: 'vm1', name: 'VM Host', type: 'vm' },
+      { ...server, id: 'c1', name: 'Docker Host', type: 'container' },
+      { ...server, id: 's1', name: 'Stack Host', type: 'stack' },
+    ])
+    const w = view()
+    await flushPromises()
+    const rows = w.findAll('.server-row')
+    expect(rows[0]!.findAll('button').map((b) => b.text())).not.toContain('测试Docker Engine API')
+    expect(rows[1]!.findAll('button').map((b) => b.text())).not.toContain('测试Docker Engine API')
+    expect(rows[2]!.findAll('button').map((b) => b.text())).toContain('测试Docker Engine API')
+  })
+
+  it('calls the Engine API version test for the exact stack server and displays result', async () => {
+    vi.mocked(api.listServers).mockResolvedValue([{ ...server, id: 's1', name: 'Stack Host', type: 'stack' }])
+    vi.mocked(api.testServerStackApi).mockResolvedValue({
+      ok: true,
+      latencyMs: 12,
+      version: '27.1.1',
+      apiVersion: '1.46',
+      output: 'Docker Engine 27.1.1 (API 1.46)',
+      error: null,
+    })
+    const w = view()
+    await flushPromises()
+    await w.findAll('button').find((b) => b.text() === '测试Docker Engine API')!.trigger('click')
+    await flushPromises()
+    expect(api.testServerStackApi).toHaveBeenCalledExactlyOnceWith(
+      's1',
+      expect.objectContaining({ headers: { 'X-Pipewright-Team': 'a' }, signal: expect.any(AbortSignal) }),
+    )
+    expect(w.text()).toContain('Docker Engine API 可用 · 12ms')
+    expect(w.text()).toContain('Docker Engine 27.1.1 (API 1.46)')
+  })
+
+  it('shows failure output when Engine API test fails', async () => {
+    vi.mocked(api.listServers).mockResolvedValue([{ ...server, id: 's1', name: 'Stack Host', type: 'stack' }])
+    vi.mocked(api.testServerStackApi).mockResolvedValue({
+      ok: false,
+      latencyMs: 4,
+      output: '',
+      error: 'Docker Engine API /version 返回状态 401',
+    })
+    const w = view()
+    await flushPromises()
+    await w.findAll('button').find((b) => b.text() === '测试Docker Engine API')!.trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('Docker Engine API /version 返回状态 401')
+  })
 })

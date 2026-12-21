@@ -16,6 +16,8 @@ export default {
   credentialDeleted: '(凭据已删除)',
   testOk: '连接成功 · {ms}ms',
   testing: '测试中…',
+  testEngineApi: '测试Docker Engine API',
+  testingEngineApi: '测试 Engine API 中…',
   testConnection: '测试连接',
   logs: '日志',
   terminal: '终端',
@@ -57,5 +59,8 @@ export default {
   errDeleteStatus: '删除失败({status})',
   errDeleteRetry: '删除失败,请稍后重试',
   errTestRetry: '测试连接失败,请稍后重试',
+  engineApiTestOk: 'Docker Engine API 可用 · {ms}ms',
+  errEngineTestRetry: '测试 Docker Engine API 失败,请稍后重试',
   errTestStatus: '测试连接失败({status})',
+  errEngineTestStatus: '测试 Docker Engine API 失败({status})',
 }

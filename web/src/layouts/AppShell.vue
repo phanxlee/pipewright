@@ -134,7 +134,7 @@ function isActive(item: NavItem): boolean {
   if (item.name === 'overview') {
     return route.name === 'overview'
   }
-  return route.path.startsWith(item.to)
+  return route.path === item.to || route.path.startsWith(item.to + '/')
 }
 function isCurrent(item: NavItem): boolean {
   return isActive(item) && ![...navItems, settingsItem].some((candidate) =>

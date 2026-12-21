@@ -13,7 +13,7 @@ import * as api from '../../api/servers'
 import {listCredentials} from '../../api/credentials'
 vi.mock('vue-router',()=>({useRouter:()=>({resolve:()=>({href:'/terminal'})})}))
 vi.mock('../../api/access',()=>({access:{decisions:vi.fn()}}))
-vi.mock('../../api/servers',()=>({listServers:vi.fn(),createServer:vi.fn(),updateServer:vi.fn(),deleteServer:vi.fn(),testServer:vi.fn()}))
+vi.mock('../../api/servers',()=>({listServers:vi.fn(),createServer:vi.fn(),updateServer:vi.fn(),deleteServer:vi.fn(),testServer:vi.fn(),testServerStackApi:vi.fn()}))
 vi.mock('../../api/credentials',()=>({listCredentials:vi.fn()}))
 let allowed:Set<string>,wrappers:ReturnType<typeof mount>[]=[]
 const server={id:'s',name:'Scoped host',type:'vm' as const,host:'example.invalid',port:22,user:'builder',credentialId:'c',credentialName:'SSH',createdAt:'',updatedAt:''}

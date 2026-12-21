@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"sort"
@@ -570,6 +571,91 @@ func makeStackAPIServiceActionHandler(svc target.Service, aud audit.Recorder) ht
 		}
 		out.OK = true
 		auditOp(true)
+		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+// ─── 测试 Docker Engine API 可用性(GET http://<host>:2375/version) ───────────────
+
+type stackAPIVersionDTO struct {
+	OK         bool    `json:"ok"`
+	LatencyMs  int64   `json:"latencyMs"`
+	Version    string  `json:"version"`
+	APIVersion string  `json:"apiVersion"`
+	Output     string  `json:"output"`
+	Error      *string `json:"error"`
+}
+
+var stackAPIVersionHTTPClient = &http.Client{Timeout: 5 * time.Second}
+
+// stackAPIVersionEndpoint 可在测试中替换;默认按登记服务器 host + 2375 的 /version。
+var stackAPIVersionEndpoint = func(host string) string {
+	return "http://" + net.JoinHostPort(strings.TrimSpace(host), stackAPIEnginePort) + "/version"
+}
+
+func makeStackAPITestHandler(svc target.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if svc == nil {
+			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
+			return
+		}
+		srv, err := svc.Get(r.Context(), chi.URLParam(r, "id"))
+		if err != nil {
+			writeServerError(w, err)
+			return
+		}
+		out := stackAPIVersionDTO{}
+		fail := func(msg string) {
+			m := truncateLog(msg, 512)
+			out.Error = &m
+			writeJSON(w, http.StatusOK, out)
+		}
+		if srv.Type != target.ServerTypeStack {
+			fail("仅 Docker Stack部署节点支持测试 Docker Engine API")
+			return
+		}
+		endpoint := stackAPIVersionEndpoint(srv.Host)
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, endpoint, nil)
+		if err != nil {
+			fail("Docker Engine API 地址无效:" + err.Error())
+			return
+		}
+		started := time.Now()
+		resp, err := stackAPIVersionHTTPClient.Do(req)
+		out.LatencyMs = time.Since(started).Milliseconds()
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				fail("连接 Docker Engine API 超时")
+			} else {
+				fail("无法连接 Docker Engine API:" + err.Error())
+			}
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if resp.StatusCode != http.StatusOK {
+			fail(fmt.Sprintf("Docker Engine API /version 返回状态 %d", resp.StatusCode))
+			return
+		}
+		if readErr != nil {
+			fail("读取 Docker Engine API /version 响应失败:" + readErr.Error())
+			return
+		}
+		var info struct {
+			Version    string `json:"Version"`
+			APIVersion string `json:"ApiVersion"`
+		}
+		if err := json.Unmarshal(body, &info); err != nil || strings.TrimSpace(info.Version) == "" {
+			fail("Docker Engine API /version 响应格式无效")
+			return
+		}
+		out.OK = true
+		out.Version = strings.TrimSpace(info.Version)
+		out.APIVersion = strings.TrimSpace(info.APIVersion)
+		out.Output = "Docker Engine " + out.Version
+		if out.APIVersion != "" {
+			out.Output += " (API " + out.APIVersion + ")"
+		}
 		writeJSON(w, http.StatusOK, out)
 	}
 }

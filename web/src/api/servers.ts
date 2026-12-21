@@ -85,6 +85,20 @@ export async function testServer(id: string, options: HttpOptions = {}): Promise
   return http.post<ServerTestResult>(`/api/servers/${id}/test`,undefined,{...options,throwOnUnauthorized:true})
 }
 
+export interface ServerEngineApiTestResult {
+  ok: boolean
+  latencyMs: number
+  version?: string
+  apiVersion?: string
+  output: string
+  error: string | null
+}
+
+/** Test a Stack node's Docker Engine API via GET http://<host>:2375/version. */
+export async function testServerStackApi(id: string, options: HttpOptions = {}): Promise<ServerEngineApiTestResult> {
+  return http.post<ServerEngineApiTestResult>(`/api/servers/${id}/stack-api/test`, undefined, { ...options, throwOnUnauthorized: true })
+}
+
 // Lightweight login-free awareness probe (TCP SYN half-open scan on Linux,
 // equivalent to `nmap -sS -p <port> --open <host>`). Never reads credentials
 // or establishes an SSH session; the backend throttles per target.

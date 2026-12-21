@@ -13,6 +13,7 @@ import {
   deleteServer,
   testServer,
   probeServer,
+  testServerStackApi,
 } from '../../api/servers'
 import type {
   Server,
@@ -20,6 +21,7 @@ import type {
   CreateServerInput,
   UpdateServerInput,
   ServerTestResult,
+  ServerEngineApiTestResult,
 } from '../../api/servers'
 import { listCredentials } from '../../api/credentials'
 import type { Credential } from '../../api/credentials'
@@ -139,6 +141,8 @@ const deleteBanner = ref('')
 
 const testingId = ref<string | null>(null)
 const testResults = ref<Record<string, ServerTestResult>>({})
+const testingEngineId = ref<string | null>(null)
+const engineTestResults = ref<Record<string, ServerEngineApiTestResult>>({})
 type ProbeState = 'online' | 'offline'
 const probeState = ref<Record<string, ProbeState>>({})
 const probeErrors = ref<Record<string, string>>({})
@@ -212,7 +216,7 @@ async function loadServers(): Promise<void> {
     startProbeTimer()
   } catch (err) {
     if(current!==generation||request!==loadRequest)return
-    servers.value=[];sshCredentials.value=[];testResults.value={};probeState.value={};probeErrors.value={}
+    servers.value=[];sshCredentials.value=[];testResults.value={};engineTestResults.value={};probeState.value={};probeErrors.value={}
     if (err instanceof HttpError) {
       if (err.status === 0) {
         loadError.value = t('settingsServers.errLoadConn')
@@ -231,7 +235,7 @@ async function loadServers(): Promise<void> {
 watch(()=>[session.user?.userId,session.user?.username,session.user?.multiTenant,session.user?.mustChangePassword,session.isNetworkError,permissions.activeTeam],()=>{
  requests.abort()
  requests = new AbortController()
- generation++;servers.value=[];sshCredentials.value=[];testResults.value={};modalOpen.value=false;deleteModalOpen.value=false;editingId.value=null;deletingServer.value=null;formSubmitting.value=false;deleteSubmitting.value=false;testingId.value=null;resetProbeState()
+ generation++;servers.value=[];sshCredentials.value=[];testResults.value={};engineTestResults.value={};testingEngineId.value=null;modalOpen.value=false;deleteModalOpen.value=false;editingId.value=null;deletingServer.value=null;formSubmitting.value=false;deleteSubmitting.value=false;testingId.value=null;resetProbeState()
  if(session.user&&session.user.multiTenant!==undefined&&!session.user.mustChangePassword&&!session.isNetworkError&&(!session.user.multiTenant||permissions.activeTeam))void loadServers()
 },{immediate:true,flush:'sync'})
 
@@ -342,6 +346,7 @@ async function handleFormSubmit(): Promise<void> {
       if(current!==generation)return
       servers.value = servers.value.map((s) => (s.id === updated.id ? updated : s))
       delete testResults.value[updated.id]
+      delete engineTestResults.value[updated.id]
       void probeServerStatus(updated, probeGeneration)
     }
     modalOpen.value = false
@@ -387,6 +392,7 @@ async function confirmDelete(): Promise<void> {
     if(current!==generation)return
     servers.value = servers.value.filter((s) => s.id !== id)
     delete testResults.value[id]
+    delete engineTestResults.value[id]
     delete probeState.value[id]
     delete probeErrors.value[id]
     modalOpen.value = false
@@ -434,6 +440,33 @@ async function handleTest(s: Server): Promise<void> {
     probeErrors.value = { ...probeErrors.value, [s.id]: message }
   } finally {
     if (current===generation && testingId.value === s.id) testingId.value = null
+  }
+}
+
+// ─── test Docker Engine API (GET http://<host>:2375/version) ──────────────────
+
+async function handleEngineApiTest(s: Server): Promise<void> {
+  if (!permits('container.inspect', s.id) || testingEngineId.value === s.id) return
+  const current = generation
+  testingEngineId.value = s.id
+  try {
+    const result = await testServerStackApi(s.id, requestOptions())
+    if (current !== generation || !permits('container.inspect', s.id)) return
+    engineTestResults.value = { ...engineTestResults.value, [s.id]: result }
+  } catch (err) {
+    if (current !== generation || !permits('container.inspect', s.id)) return
+    let message = t('settingsServers.errEngineTestRetry')
+    if (err instanceof HttpError) {
+      message = err.status === 0
+        ? t('settingsServers.errConnRetry')
+        : (err.apiError?.message ?? t('settingsServers.errEngineTestStatus', { status: err.status }))
+    }
+    engineTestResults.value = {
+      ...engineTestResults.value,
+      [s.id]: { ok: false, latencyMs: 0, output: '', error: message },
+    }
+  } finally {
+    if (current === generation && testingEngineId.value === s.id) testingEngineId.value = null
   }
 }
 </script>
@@ -539,11 +572,31 @@ async function handleTest(s: Server): Promise<void> {
                 ✕ {{ testResults[s.id].error }}
               </template>
             </div>
+            <!-- Docker Engine API test result -->
+            <div
+              v-if="engineTestResults[s.id] && permits('container.inspect', s.id)"
+              class="test-result engine-api-result"
+              :class="engineTestResults[s.id].ok ? 'test-result--ok' : 'test-result--fail'"
+              role="status"
+            >
+              <template v-if="engineTestResults[s.id].ok">
+                ✓ {{ t('settingsServers.engineApiTestOk', { ms: engineTestResults[s.id].latencyMs }) }}
+                <span class="mono uname">{{ engineTestResults[s.id].output }}</span>
+              </template>
+              <template v-else>
+                ✕ {{ engineTestResults[s.id].error }}
+              </template>
+            </div>
           </div>
           <div class="server-actions">
             <PermissionGate :query="executionQueries(s)"><button class="btn-ghost" :disabled="testingId === s.id" @click="handleTest(s)">
               {{ testingId === s.id ? t('settingsServers.testing') : t('settingsServers.testConnection') }}
             </button></PermissionGate>
+            <template v-if="normalizeServerType(s.type) === 'stack'">
+              <PermissionGate :query="{action:'container.inspect',resourceId:s.id}"><button class="btn-ghost" :disabled="testingEngineId === s.id" @click="handleEngineApiTest(s)">
+                {{ testingEngineId === s.id ? t('settingsServers.testingEngineApi') : t('settingsServers.testEngineApi') }}
+              </button></PermissionGate>
+            </template>
             <PermissionGate :query="{action:'server.edit',resourceId:s.id}"><button class="btn-ghost" @click="openEditModal(s)">{{ t('settingsServers.edit') }}</button></PermissionGate>
             <PermissionGate :query="{action:'server.delete',resourceId:s.id}"><button class="btn-ghost btn-danger" @click="openDeleteModal(s)">{{ t('settingsServers.delete') }}</button></PermissionGate>
           </div>
