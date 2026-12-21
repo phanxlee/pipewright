@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/api/types/swarm"
@@ -28,6 +29,7 @@ type fakeStackAPIEngine struct {
 
 	nodeUpdateCalls []swarm.NodeSpec
 	taskInspectSeq  []swarm.Task
+	taskInspectErrs []error
 	taskInspectCall int
 
 	serviceListOptions []client.ServiceListOptions
@@ -81,14 +83,17 @@ func (f *fakeStackAPIEngine) NodeUpdate(_ context.Context, nodeID string, opts c
 }
 
 func (f *fakeStackAPIEngine) TaskInspect(_ context.Context, _ string, _ client.TaskInspectOptions) (client.TaskInspectResult, error) {
+	idx := f.taskInspectCall
+	f.taskInspectCall++
+	if idx < len(f.taskInspectErrs) && f.taskInspectErrs[idx] != nil {
+		return client.TaskInspectResult{}, f.taskInspectErrs[idx]
+	}
 	if len(f.taskInspectSeq) == 0 {
 		return client.TaskInspectResult{}, errors.New("no task inspect fixture")
 	}
-	idx := f.taskInspectCall
 	if idx >= len(f.taskInspectSeq) {
 		idx = len(f.taskInspectSeq) - 1
 	}
-	f.taskInspectCall++
 	return client.TaskInspectResult{Task: f.taskInspectSeq[idx]}, nil
 }
 
@@ -557,5 +562,42 @@ func TestStackAPITestEndpoint(t *testing.T) {
 	_ = json.Unmarshal(raw, &failed)
 	if failed.OK || failed.Error == nil || !strings.Contains(*failed.Error, "401") {
 		t.Fatalf("non-200 should fail: %+v", failed)
+	}
+}
+
+func TestStackAPIServiceActionRestartTaskNotFoundTreatedAsStopped(t *testing.T) {
+	fake := &fakeStackAPIEngine{
+		nodes: []swarm.Node{{
+			ID:          "node-id-1",
+			Meta:        swarm.Meta{Version: swarm.Version{Index: 2}},
+			Spec:        swarm.NodeSpec{Annotations: swarm.Annotations{Labels: map[string]string{"stack": "env4-comm-app"}}},
+			Description: swarm.NodeDescription{Hostname: "0-node-env4-022.foo.com"},
+		}},
+		taskInspectErrs: []error{fmt.Errorf("Error response from daemon: task xzz1ht4bbxj412r5vpnxs876j not found: %w", cerrdefs.ErrNotFound)},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createServerAPI(t, clientHTTP, srv.URL, csrf, credID)
+
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/action", csrf,
+		`{"action":"restart","service":"env4-comm-app_app-comm-app","stackName":"env4-comm-app","taskId":"xzz1ht4bbxj412r5vpnxs876j","node":"0-node-env4-022.foo.com"}`)
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", resp.StatusCode, raw)
+	}
+	var out stackServiceActionDTO
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal: %v: %s", err, raw)
+	}
+	if !out.OK || out.Error != "" {
+		t.Fatalf("task-not-found should be treated as stopped: %+v", out)
+	}
+	if len(fake.nodeUpdateCalls) != 2 || fake.nodeUpdateCalls[1].Labels["stack"] != "env4-comm-app" {
+		t.Fatalf("should remove then restore stack label: %+v", fake.nodeUpdateCalls)
+	}
+	if fake.taskInspectCall != 1 {
+		t.Fatalf("TaskInspect calls = %d, want 1 (no polling after not found)", fake.taskInspectCall)
 	}
 }

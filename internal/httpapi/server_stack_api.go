@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/go-chi/chi/v5"
 	"github.com/huangchengsir/pipewright/internal/audit"
 	"github.com/huangchengsir/pipewright/internal/target"
@@ -489,6 +490,11 @@ func makeStackAPIServiceActionHandler(svc target.Service, aud audit.Recorder) ht
 			for {
 				inspect, err := cli.TaskInspect(cctx, req.TaskID, client.TaskInspectOptions{})
 				if err != nil {
+					// 若节点配置了较小的 --task-history-limit(如 1),删除 label 后旧 task
+					// 可能已被历史清理;Engine API 返回 404/not found 同样视为已停止。
+					if cerrdefs.IsNotFound(err) {
+						break
+					}
 					fail(stackAPIErrorText(err))
 					return
 				}
