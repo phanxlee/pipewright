@@ -890,6 +890,32 @@ func TestStackAPIStackActionStop(t *testing.T) {
 	if !byName["comm-app_web"].Stopped || byName["other_app"].Stopped {
 		t.Fatalf("stopped flags wrong: %+v", byName)
 	}
+
+	// 点击刷新(refresh=1)时即使 Docker API 已无该 stack,响应也必须合并保留 Stopped 缓存。
+	refreshResp, _ := clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/services?refresh=1")
+	refreshRaw, _ := io.ReadAll(refreshResp.Body)
+	refreshResp.Body.Close()
+	var refreshedCache serverStackServicesDTO
+	_ = json.Unmarshal(refreshRaw, &refreshedCache)
+	if len(refreshedCache.Services) != 3 {
+		t.Fatalf("services refresh should keep stopped stack in response: %+v", refreshedCache)
+	}
+	refreshedByName := map[string]dockerServiceDTO{}
+	for _, svc := range refreshedCache.Services {
+		refreshedByName[svc.Name] = svc
+	}
+	if !refreshedByName["comm-app_app"].Stopped || !refreshedByName["comm-app_web"].Stopped || refreshedByName["other_app"].Stopped {
+		t.Fatalf("services refresh stopped flags wrong: %+v", refreshedByName)
+	}
+	// 刷新后默认读取 sqlite 仍保留 Stopped。
+	afterResp, _ := clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/services")
+	afterRaw, _ := io.ReadAll(afterResp.Body)
+	afterResp.Body.Close()
+	var afterCache serverStackServicesDTO
+	_ = json.Unmarshal(afterRaw, &afterCache)
+	if len(afterCache.Services) != 3 {
+		t.Fatalf("sqlite cache lost stopped stack after refresh: %+v", afterCache)
+	}
 }
 
 func TestStackAPIStackActionRestartAndMissingAppUser(t *testing.T) {

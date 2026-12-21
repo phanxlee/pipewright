@@ -309,8 +309,43 @@ function nodeUnavailable(id: string): boolean {
   return !!r && (!r.reachable || !!r.error)
 }
 
+// hostname 排序规则:
+//   - FQDN 取 '.' 分隔第一段作为 hostname;
+//   - 若最后一个 '-' 前的部分一致, 且 '-' 后全为数字, 则按数字大小排序(2 < 11);
+//   - 其余按字符串升序。
+function hostnameSortParts(hostname: string): { prefix: string; numeric?: number; full: string } {
+  const short = (hostname || '').trim().split('.')[0]!.toLowerCase()
+  const idx = short.lastIndexOf('-')
+  if (idx >= 0) {
+    const tail = short.slice(idx + 1)
+    if (/^\d+$/.test(tail)) {
+      return { prefix: short.slice(0, idx), numeric: Number(tail), full: short }
+    }
+  }
+  return { prefix: short, full: short }
+}
+
+function compareStackHostnames(a: string, b: string): number {
+  const ap = hostnameSortParts(a)
+  const bp = hostnameSortParts(b)
+  if (ap.prefix !== bp.prefix) return ap.prefix < bp.prefix ? -1 : 1
+  if (ap.numeric !== undefined && bp.numeric !== undefined && ap.numeric !== bp.numeric) {
+    return ap.numeric < bp.numeric ? -1 : 1
+  }
+  if (ap.full !== bp.full) return ap.full < bp.full ? -1 : 1
+  return 0
+}
+
+// 节点 TAB 按 hostname 排序展示(缓存或实时 API 数据均保证)。
 function nodeRows(nodeId: string) {
-  return nodeResults.value[nodeId]?.nodes ?? []
+  const rows = nodeResults.value[nodeId]?.nodes ?? []
+  return [...rows].sort((a, b) => {
+    const byHost = compareStackHostnames(a.hostname || '', b.hostname || '')
+    if (byHost !== 0) return byHost
+    const ai = a.nodeId || ''
+    const bi = b.nodeId || ''
+    return ai < bi ? -1 : ai > bi ? 1 : 0
+  })
 }
 
 function nodeData(nodeId: string) {
@@ -363,9 +398,8 @@ function deploymentGroups(nodeId: string): StackDeploymentGroup[] {
       stackName,
       stopped: stoppedFlags.get(stackName) ?? false,
       rows: rows.sort((a, b) => {
-        const ah = deploymentNode(nodeId, a.task)
-        const bh = deploymentNode(nodeId, b.task)
-        if (ah !== bh) return ah < bh ? -1 : 1
+        const byHost = compareStackHostnames(deploymentNode(nodeId, a.task), deploymentNode(nodeId, b.task))
+        if (byHost !== 0) return byHost
         if (a.task.name !== b.task.name) return a.task.name < b.task.name ? -1 : 1
         return a.task.id < b.task.id ? -1 : a.task.id > b.task.id ? 1 : 0
       }),

@@ -87,7 +87,7 @@ func refreshStackAPIServicesCache(ctx context.Context, srv *target.Server, cache
 	defer cancel()
 	fresh := collectServerStackAPIServices(rctx, srv)
 	if fresh.Reachable && fresh.Error == "" {
-		saveStackAPIServicesFresh(rctx, cache, srv.ID, srv.Host, fresh)
+		saveStackAPIServicesFresh(rctx, cache, srv.ID, srv.Host, &fresh)
 	}
 }
 

@@ -517,8 +517,8 @@ func mergeStackAPIServiceCaches(fresh, previous []dockerServiceDTO) []dockerServ
 }
 
 // saveStackAPIServicesFresh 用 fresh 覆盖服务缓存,同时保留旧缓存中已标记 Stopped 且未恢复的 stack。
-func saveStackAPIServicesFresh(ctx context.Context, cache *stackAPICache, serverID, serverIP string, fresh serverStackServicesDTO) {
-	if cache == nil {
+func saveStackAPIServicesFresh(ctx context.Context, cache *stackAPICache, serverID, serverIP string, fresh *serverStackServicesDTO) {
+	if cache == nil || fresh == nil {
 		return
 	}
 	prev, ok, _ := cache.loadServices(ctx, serverID)
@@ -527,7 +527,7 @@ func saveStackAPIServicesFresh(ctx context.Context, cache *stackAPICache, server
 		previous = prev.Services
 	}
 	fresh.Services = mergeStackAPIServiceCaches(fresh.Services, previous)
-	_ = cache.saveServices(ctx, serverID, serverIP, fresh)
+	_ = cache.saveServices(ctx, serverID, serverIP, *fresh)
 }
 
 func makeServerStackAPIServicesHandler(svc target.Service, cache *stackAPICache) http.HandlerFunc {
@@ -551,7 +551,7 @@ func makeServerStackAPIServicesHandler(svc target.Service, cache *stackAPICache)
 		}
 		out := collectServerStackAPIServices(r.Context(), srv)
 		if cache != nil && out.Reachable && out.Error == "" {
-			saveStackAPIServicesFresh(r.Context(), cache, srv.ID, srv.Host, out)
+			saveStackAPIServicesFresh(r.Context(), cache, srv.ID, srv.Host, &out)
 		}
 		writeJSON(w, http.StatusOK, out)
 	}

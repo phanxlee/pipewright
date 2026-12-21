@@ -759,6 +759,9 @@ it('groups deployments by stack name and sorts expanded instances by node hostna
   const w = view()
   await flushPromises()
   await flushPromises()
+  await w.findAll('.stack-tab')[1]!.trigger('click')
+  const sortedNodeRows = w.get('.stack-table').get('tbody').findAll('tr')
+  expect(sortedNodeRows.map((row) => row.findAll('td')[2]!.text())).toEqual(['node-a', 'node-b'])
   expect(w.findAll('.stack-tab')[2]!.text()).toBe('服务部署 2')
   await w.findAll('.stack-tab')[2]!.trigger('click')
   await flushPromises()
@@ -915,4 +918,26 @@ it('keeps subtable selection and bulk actions scoped to the expanded stack', asy
   for (const call of vi.mocked(stackApiServiceAction).mock.calls) {
     expect(call[1].service).toBe('zeta_app')
   }
+})
+
+it('sorts node hostnames numerically and strips FQDN suffix for comparison', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  vi.mocked(getServerStackApiNodes).mockResolvedValue({
+    serverId: 's1', serverIp: '192.0.2.10', collectedAt: '',
+    nodes: [
+      { serverIp: '192.0.2.10', nodeId: 'n11', nodeIp: '10.0.0.11', hostname: '0-node-env-11.z.example.com', labels: {}, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1' },
+      { serverIp: '192.0.2.10', nodeId: 'n2', nodeIp: '10.0.0.2', hostname: '0-node-env-2.a.example.com', labels: {}, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1' },
+      { serverIp: '192.0.2.10', nodeId: 'n1', nodeIp: '10.0.0.1', hostname: '0-node-env-1.m.example.com', labels: {}, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1' },
+    ],
+  })
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  await w.findAll('.stack-tab')[1]!.trigger('click')
+  const rows = w.get('.stack-table').get('tbody').findAll('tr')
+  expect(rows.map((row) => row.findAll('td')[2]!.text())).toEqual([
+    '0-node-env-1.m.example.com',
+    '0-node-env-2.a.example.com',
+    '0-node-env-11.z.example.com',
+  ])
 })
