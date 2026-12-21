@@ -805,7 +805,7 @@ func TestStackAPIStackActionStart(t *testing.T) {
 	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
 	srv, clientHTTP, csrf := setupServerAPI(t, dialer)
 	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
-	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "deploy")
+	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
 
 	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/stack-action", csrf,
 		`{"action":"start","stackName":"comm-app"}`)
@@ -821,9 +821,20 @@ func TestStackAPIStackActionStart(t *testing.T) {
 	if !out.OK || out.Error != "" || out.Action != "start" || out.StackName != "comm-app" {
 		t.Fatalf("start result wrong: %+v", out)
 	}
-	want := [][]string{{"sh", "-c", "cd /home/deploy/stack/comm/app && /home/deploy/stack/comm/app/start.sh"}}
-	if !reflect.DeepEqual(calls, want) {
-		t.Fatalf("start.sh commands = %#v, want %#v", calls, want)
+	if len(calls) != 1 || len(calls[0]) != 3 || calls[0][0] != "sh" || calls[0][1] != "-c" {
+		t.Fatalf("start.sh commands = %#v, want one sh -c command", calls)
+	}
+	pipeCmd := calls[0][2]
+	for _, wantPart := range []string{
+		"printf '%s' '",
+		"cd /home/commuser/stack/comm/app || exit 1",
+		"set -e",
+		"/home/commuser/stack/comm/app/start.sh",
+		"| sudo -n -i -u commuser -- sh -s",
+	} {
+		if !strings.Contains(pipeCmd, wantPart) {
+			t.Fatalf("start.sh command missing %q: %s", wantPart, pipeCmd)
+		}
 	}
 	// Start 后通过 Docker API 重新获取并写入 sqlite 缓存。
 	if len(fake.serviceListOptions) != 1 {
@@ -950,8 +961,11 @@ func TestStackAPIStackActionRestartAndMissingAppUser(t *testing.T) {
 	if !reflect.DeepEqual(fake.removedServices, []string{"svc-r"}) {
 		t.Fatalf("restart stop phase removed = %v, want [svc-r]", fake.removedServices)
 	}
-	if !reflect.DeepEqual(calls, [][]string{{"sh", "-c", "cd /home/deploy/stack/comm/app && /home/deploy/stack/comm/app/start.sh"}}) {
-		t.Fatalf("restart start commands = %#v", calls)
+	if len(calls) != 1 || len(calls[0]) != 3 || calls[0][0] != "sh" || calls[0][1] != "-c" ||
+		!strings.Contains(calls[0][2], "cd /home/deploy/stack/comm/app || exit 1") ||
+		!strings.Contains(calls[0][2], "/home/deploy/stack/comm/app/start.sh") ||
+		!strings.HasSuffix(calls[0][2], "| sh -s") || strings.Contains(calls[0][2], "sudo") {
+		t.Fatalf("restart start commands wrong: %#v", calls)
 	}
 
 	noUserID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "")

@@ -17,7 +17,8 @@ import (
 )
 
 // Stack-API 页面「服务部署」TAB 的 stack 级动作:
-//   - Start:经 SSH 在登记服务器执行 /home/<appUser>/stack/<stack path>/start.sh
+//   - Start:经 SSH 以应用用户身份(sudo -n -i -u <appUser> -- sh -s,与流水线
+//     Docker Stack 部署相同)cd 到脚本目录后执行 /home/<appUser>/stack/<stack path>/start.sh
 //     (<stack path> 为 stack name 的 '-' 替换为 '/')。
 //   - Stop:通过 Docker Engine API 对 stack 下每个 service 执行 ServiceRemove。
 //   - Restart:Stop + Start。
@@ -70,6 +71,19 @@ func stackAPIStartScriptPath(appUser, stackName string) (string, error) {
 		}
 	}
 	return "/home/" + appUser + "/stack/" + strings.Join(parts, "/") + "/start.sh", nil
+}
+
+func stackAPIShellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// stackAPIAsAppUser 与 deploy.dockerStackAsUser 相同的 sudo 切换规则:
+// 当前 SSH 登录用户与应用用户不同时,使用 sudo -n -i -u <appUser> -- argv 执行。
+func stackAPIAsAppUser(srv *target.Server, appUser string, argv []string) []string {
+	if srv == nil || srv.User == "" || srv.User == appUser {
+		return argv
+	}
+	return append([]string{"sudo", "-n", "-i", "-u", appUser, "--"}, argv...)
 }
 
 func stackAPIMatchStackService(service swarm.Service, stackName string) bool {
@@ -210,13 +224,16 @@ func makeStackAPIStackActionHandler(svc target.Service, cache *stackAPICache, au
 				fail(err.Error())
 				return "", false
 			}
-			// 先 cd 到脚本目录再执行,避免脚本依赖相对路径文件时定位失败。
+			// 与流水线「部署Docker STACK服务」一致:通过 sudo -n -i -u <appUser> -- sh -s
+			// 以应用用户登录环境执行 stdin 脚本;脚本先 cd 到 start.sh 所在目录再执行它。
 			dir := script
 			if i := strings.LastIndex(script, "/"); i >= 0 {
 				dir = script[:i]
 			}
-			remote := "cd " + dir + " && " + script
-			ok, stdout, errText, err := stackActionCmdResult(cctx, svc, id, []string{"sh", "-c", remote})
+			startup := "cd " + dir + " || exit 1\nset -e\n" + script + "\n"
+			runAs := strings.Join(stackAPIAsAppUser(srv, srv.AppUser, []string{"sh", "-s"}), " ")
+			pipeCmd := "printf '%s' " + stackAPIShellQuote(startup) + " | " + runAs
+			ok, stdout, errText, err := stackActionCmdResult(cctx, svc, id, []string{"sh", "-c", pipeCmd})
 			if err != nil {
 				execFailure(err)
 				return "", false
