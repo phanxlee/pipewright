@@ -27,10 +27,12 @@ type fakeStackAPIEngine struct {
 	taskListErr    error
 	nodeListErr    error
 
-	nodeUpdateCalls []swarm.NodeSpec
-	taskInspectSeq  []swarm.Task
-	taskInspectErrs []error
-	taskInspectCall int
+	nodeListCalls    int
+	nodeInspectCalls int
+	nodeUpdateCalls  []swarm.NodeSpec
+	taskInspectSeq   []swarm.Task
+	taskInspectErrs  []error
+	taskInspectCall  int
 
 	serviceListOptions []client.ServiceListOptions
 	containers         []container.Summary
@@ -55,6 +57,7 @@ func (f *fakeStackAPIEngine) TaskList(_ context.Context, _ client.TaskListOption
 }
 
 func (f *fakeStackAPIEngine) NodeList(_ context.Context, _ client.NodeListOptions) (client.NodeListResult, error) {
+	f.nodeListCalls++
 	if f.nodeListErr != nil {
 		return client.NodeListResult{}, f.nodeListErr
 	}
@@ -62,6 +65,7 @@ func (f *fakeStackAPIEngine) NodeList(_ context.Context, _ client.NodeListOption
 }
 
 func (f *fakeStackAPIEngine) NodeInspect(_ context.Context, nodeID string, _ client.NodeInspectOptions) (client.NodeInspectResult, error) {
+	f.nodeInspectCalls++
 	for _, n := range f.nodes {
 		if n.ID == nodeID || n.Description.Hostname == nodeID {
 			return client.NodeInspectResult{Node: n}, nil
@@ -515,6 +519,7 @@ func TestStackAPITestEndpoint(t *testing.T) {
 	}
 	defer func() { stackAPIVersionEndpoint = oldEndpoint }()
 
+	withFakeStackAPIEngine(t, &fakeStackAPIEngine{}, "127.0.0.1:2375")
 	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
 	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
 	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack")
@@ -597,5 +602,123 @@ func TestStackAPIServiceActionRestartTaskNotFoundTreatedAsStopped(t *testing.T) 
 	}
 	if fake.taskInspectCall != 1 {
 		t.Fatalf("TaskInspect calls = %d, want 1 (no polling after not found)", fake.taskInspectCall)
+	}
+}
+
+func TestStackAPINodesAndServicesSQLiteCache(t *testing.T) {
+	fake := &fakeStackAPIEngine{
+		nodes: []swarm.Node{
+			{
+				ID:            "node-1",
+				Description:   swarm.NodeDescription{Hostname: "0-node-env4-021.foo.com", Engine: swarm.EngineDescription{EngineVersion: "27.1.1"}},
+				Spec:          swarm.NodeSpec{Annotations: swarm.Annotations{Labels: map[string]string{"stack": "env4-comm-app"}}, Availability: swarm.NodeAvailabilityActive},
+				Status:        swarm.NodeStatus{State: swarm.NodeStateReady, Addr: "10.0.0.21"},
+				ManagerStatus: &swarm.ManagerStatus{Leader: true, Reachability: swarm.ReachabilityReachable},
+			},
+			{
+				ID:          "node-2",
+				Description: swarm.NodeDescription{Hostname: "0-node-env4-022.foo.com", Engine: swarm.EngineDescription{EngineVersion: "27.1.1"}},
+				Spec:        swarm.NodeSpec{Availability: swarm.NodeAvailabilityActive},
+				Status:      swarm.NodeStatus{State: swarm.NodeStateReady, Addr: "10.0.0.22"},
+			},
+		},
+		services: []swarm.Service{{
+			ID: "svc-1",
+			Spec: swarm.ServiceSpec{
+				Annotations:  swarm.Annotations{Name: "env4-comm-app_app-comm-app", Labels: map[string]string{"com.docker.stack.namespace": "env4-comm-app"}},
+				TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+			},
+		}},
+		tasks: []swarm.Task{{
+			ID: "task-1", ServiceID: "svc-1", Slot: 1, NodeID: "node-1",
+			DesiredState: swarm.TaskStateRunning,
+			Status:       swarm.TaskStatus{State: swarm.TaskStateRunning},
+			Spec:         swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+		}},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack")
+
+	// 节点登记时通过 list node + inspect node 抓取一次并写入 sqlite。
+	if fake.nodeListCalls != 1 || fake.nodeInspectCalls != 2 {
+		t.Fatalf("registration node fetch calls: list=%d inspect=%d, want 1/2", fake.nodeListCalls, fake.nodeInspectCalls)
+	}
+	resp, _ := clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/nodes")
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("nodes status = %d: %s", resp.StatusCode, raw)
+	}
+	var nodesOut stackAPINodesDTO
+	if err := json.Unmarshal(raw, &nodesOut); err != nil {
+		t.Fatalf("unmarshal nodes: %v: %s", err, raw)
+	}
+	if len(nodesOut.Nodes) != 2 || fake.nodeListCalls != 1 || fake.nodeInspectCalls != 2 {
+		t.Fatalf("node cache should serve without API: calls=%d/%d out=%+v", fake.nodeListCalls, fake.nodeInspectCalls, nodesOut)
+	}
+	first := nodesOut.Nodes[0]
+	if first.ServerIP != "127.0.0.1" || first.NodeIP != "10.0.0.21" || first.Hostname != "0-node-env4-021.foo.com" ||
+		first.Labels["stack"] != "env4-comm-app" || first.Status != "Ready" || first.Availability != "Active" ||
+		first.ManagerStatus != "Leader" || first.EngineVersion != "27.1.1" {
+		t.Fatalf("cached node fields wrong: %+v", first)
+	}
+	if nodesOut.Nodes[1].ManagerStatus != "" || nodesOut.Nodes[1].Labels == nil {
+		t.Fatalf("worker node fields wrong: %+v", nodesOut.Nodes[1])
+	}
+
+	// 仅 ?refresh=1 时重新 list/inspect 并覆盖 sqlite 缓存。
+	fake.nodes[0].Spec.Labels["zone"] = "az1"
+	fake.nodes[0].Description.Engine.EngineVersion = "28.0.0"
+	resp, _ = clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/nodes?refresh=1")
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var refreshed stackAPINodesDTO
+	_ = json.Unmarshal(raw, &refreshed)
+	if len(refreshed.Nodes) != 2 || refreshed.Nodes[0].Labels["zone"] != "az1" || refreshed.Nodes[0].EngineVersion != "28.0.0" {
+		t.Fatalf("node refresh wrong: %+v", refreshed)
+	}
+	if fake.nodeListCalls != 2 || fake.nodeInspectCalls != 4 {
+		t.Fatalf("node refresh API calls: list=%d inspect=%d, want 2/4", fake.nodeListCalls, fake.nodeInspectCalls)
+	}
+
+	// 首 TAB 服务列表:首次 API 获取后写 sqlite;默认读缓存;?refresh=1 重新获取并覆盖。
+	resp, _ = clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/services")
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("services status = %d: %s", resp.StatusCode, raw)
+	}
+	var svcOut serverStackServicesDTO
+	_ = json.Unmarshal(raw, &svcOut)
+	if len(svcOut.Services) != 1 || len(svcOut.Services[0].Tasks) != 1 || svcOut.Services[0].Tasks[0].NodeID != "node-1" {
+		t.Fatalf("first services response wrong: %+v", svcOut)
+	}
+	if len(fake.serviceListOptions) != 1 {
+		t.Fatalf("ServiceList calls = %d, want 1", len(fake.serviceListOptions))
+	}
+	fake.services = append(fake.services, swarm.Service{
+		ID: "svc-2",
+		Spec: swarm.ServiceSpec{
+			Annotations:  swarm.Annotations{Name: "env4-comm-app_web"},
+			TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:2"}},
+		},
+	})
+	resp, _ = clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/services")
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var cached serverStackServicesDTO
+	_ = json.Unmarshal(raw, &cached)
+	if len(cached.Services) != 1 || len(fake.serviceListOptions) != 1 {
+		t.Fatalf("services default should use sqlite cache: out=%+v calls=%d", cached, len(fake.serviceListOptions))
+	}
+	resp, _ = clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/services?refresh=1")
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var refreshedServices serverStackServicesDTO
+	_ = json.Unmarshal(raw, &refreshedServices)
+	if len(refreshedServices.Services) != 2 || len(fake.serviceListOptions) != 2 {
+		t.Fatalf("services refresh wrong: out=%+v calls=%d", refreshedServices, len(fake.serviceListOptions))
 	}
 }

@@ -1,4 +1,23 @@
 export default {
   title: 'Stack-API',
   subtitle: 'Inspect Docker Stack services and task nodes on every "Docker Stack Node" server via the Docker Engine API',
+
+  tabsAria: 'Stack-API information tabs',
+  tabServices: 'Services',
+  tabNodes: 'Nodes',
+  tabDeployments: 'Service Deployments',
+  loadingNodes: 'Loading node information…',
+  noNodes: 'No cached node information for this server',
+  noDeployments: 'No service deployments for this server',
+  colServerIp: 'SERVER IP',
+  colNodeIp: 'NODE IP',
+  colHostname: 'HOSTNAME',
+  colLabels: 'LABELS',
+  colStatus: 'STATUS',
+  colAvailability: 'AVAILABILITY',
+  colManagerStatus: 'MANAGER STATUS',
+  colEngineVersion: 'ENGINE VERSION',
+  errNodesStatus: 'Failed to load nodes ({status})',
+  errNodesRetry: 'Failed to load nodes. Please try again later.',
+  emptyValue: '—',
 }

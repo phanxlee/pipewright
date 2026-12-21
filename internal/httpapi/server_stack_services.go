@@ -66,6 +66,7 @@ type serviceTaskDTO struct {
 	Name         string `json:"name"`
 	Image        string `json:"image"`
 	Node         string `json:"node"`
+	NodeID       string `json:"nodeId,omitempty"`
 	DesiredState string `json:"desiredState"`
 	CurrentState string `json:"currentState"`
 	Error        string `json:"error"`

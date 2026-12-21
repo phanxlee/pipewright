@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { Server } from '../api/servers'
-import type { DockerStackService, DockerStackTask, ServerStackServices, StackServiceAction } from '../api/containers'
+import type { DockerStackService, DockerStackTask, ServerStackServices, ServerStackApiNodes, StackServiceAction } from '../api/containers'
 
 interface StacksSnapshot {
   identity: string
@@ -30,7 +30,7 @@ import { useRouter } from 'vue-router'
 import { usePermissionStore } from '../stores/permissions'
 import { useSessionStore } from '../stores/session'
 import { listServers } from '../api/servers'
-import { getServerStackApiServices, stackApiServiceAction } from '../api/containers'
+import { getServerStackApiNodes, getServerStackApiServices, stackApiServiceAction } from '../api/containers'
 import type { PermissionQuery } from '../api/access'
 import { HttpError } from '../api/http'
 import { useToast } from '../composables/useToast'
@@ -83,6 +83,22 @@ const refreshing = ref(false)
 const nodes = ref<Server[]>(restorable?.nodes ?? [])
 const results = ref<Record<string, ServerStackServices>>(restorable?.results ?? {})
 const errors = ref<Record<string, string>>(restorable?.errors ?? {})
+const nodeResults = ref<Record<string, ServerStackApiNodes>>({})
+const nodeErrors = ref<Record<string, string>>({})
+// 每个登记服务器各自维护 TAB:服务 / 节点 / 服务部署。
+type StackApiTab = 'services' | 'nodes' | 'deployments'
+const STACK_API_TABS: ReadonlyArray<{ key: StackApiTab; labelKey: string }> = [
+  { key: 'services', labelKey: 'stackApi.tabServices' },
+  { key: 'nodes', labelKey: 'stackApi.tabNodes' },
+  { key: 'deployments', labelKey: 'stackApi.tabDeployments' },
+]
+const activeTabs = ref<Record<string, StackApiTab>>({})
+function activeTab(nodeId: string): StackApiTab {
+  return activeTabs.value[nodeId] ?? 'services'
+}
+function setActiveTab(nodeId: string, tab: StackApiTab): void {
+  activeTabs.value = { ...activeTabs.value, [nodeId]: tab }
+}
 // 展开的子表格(service 节点清单)完全来自已预取的 tasks,点击不触发额外请求。
 const expandedStacks = ref<Set<string>>(new Set())
 
@@ -185,7 +201,7 @@ function startRestartPoll(node: Server, svc: DockerStackService, task: DockerSta
     attempts++
     const requestSeq = requestSequence
     try {
-      const fresh = await getServerStackApiServices(node.id, requestOptions())
+      const fresh = await getServerStackApiServices(node.id, requestOptions(), true)
       if (restartPollTokens.get(key) !== token || generation !== identity) return
       if (requestSequence !== requestSeq) {
         schedule()
@@ -229,13 +245,14 @@ async function runStackAction(
   action: StackServiceAction,
 ): Promise<void> {
   const key = stackTaskKey(node.id, svc, task)
+  const nodeName = actionNodeName(node.id, task)
   if (!canActOnTask(task) || busyStackAction.value || !permissions.allowed(permissions.activeTeam, operateQuery(node))) return
-  if (!task.node || !svc.stackName || (action === 'restart' && !task.id)) return
+  if (!nodeName || !svc.stackName || (action === 'restart' && !task.id)) return
   const identity = generation
   const input =
     action === 'restart'
-      ? { action, service: svc.name, stackName: svc.stackName, taskId: task.id, node: task.node }
-      : { action, service: svc.name, stackName: svc.stackName, node: task.node }
+      ? { action, service: svc.name, stackName: svc.stackName, taskId: task.id, node: nodeName }
+      : { action, service: svc.name, stackName: svc.stackName, node: nodeName }
   busyStackAction.value = key
   let succeeded = false
   try {
@@ -261,7 +278,7 @@ async function runStackAction(
   }
   if (succeeded) {
     if (action === 'restart') startRestartPoll(node, svc, task)
-    else void load()
+    else void load(true)
   }
 }
 
@@ -292,6 +309,65 @@ function nodeUnavailable(id: string): boolean {
   return !!r && (!r.reachable || !!r.error)
 }
 
+function nodeRows(nodeId: string) {
+  return nodeResults.value[nodeId]?.nodes ?? []
+}
+
+function nodeData(nodeId: string) {
+  return nodeResults.value[nodeId]
+}
+
+function tabCount(nodeId: string, tab: StackApiTab): number {
+  if (tab === 'nodes') return nodeRows(nodeId).length
+  if (tab === 'deployments') return deploymentCount(nodeId)
+  return nodeServices(nodeId).length
+}
+
+interface StackDeploymentRow {
+  svc: DockerStackService
+  task: DockerStackTask
+}
+
+function deploymentRows(nodeId: string): StackDeploymentRow[] {
+  const rows: StackDeploymentRow[] = []
+  for (const svc of nodeServices(nodeId)) {
+    for (const task of stackTasks(svc)) rows.push({ svc, task })
+  }
+  return rows
+}
+
+function deploymentCount(nodeId: string): number {
+  let n = 0
+  for (const svc of nodeServices(nodeId)) n += stackTasks(svc).length
+  return n
+}
+
+function taskNodeRow(nodeId: string, task: DockerStackTask) {
+  const rows = nodeRows(nodeId)
+  if (task.nodeId) {
+    const byID = rows.find((item) => item.nodeId === task.nodeId)
+    if (byID) return byID
+  }
+  return rows.find((item) => item.hostname === task.node)
+}
+
+// 服务部署 TAB 的 NODE 必须来自节点 TAB 缓存关联后的 hostname 字段。
+function deploymentNode(nodeId: string, task: DockerStackTask): string {
+  return taskNodeRow(nodeId, task)?.hostname ?? ''
+}
+
+function actionNodeName(nodeId: string, task: DockerStackTask): string {
+  return taskNodeRow(nodeId, task)?.hostname || task.node
+}
+
+function nodeLabelText(labels: Record<string, string> | undefined): string {
+  if (!labels) return ''
+  return Object.entries(labels)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `${key}=${value}`)
+    .join(', ')
+}
+
 // 与原「服务器」页一致的终端入口:需 server.terminal + credential.use 权限,
 // 在新标签页打开独立全屏终端(保留当前 Stack 页)。
 function terminalQueries(s: Server): PermissionQuery[] {
@@ -316,7 +392,7 @@ function requestError(err: unknown, statusKey: string, fallbackKey: string): str
   return t(fallbackKey)
 }
 
-async function load(): Promise<void> {
+async function load(refresh = false): Promise<void> {
   if (!session.user || session.isNetworkError) return
   const current = ++requestSequence
   const identity = generation
@@ -337,33 +413,60 @@ async function load(): Promise<void> {
     nodes.value = stackNodes
     results.value = retained
     errors.value = {}
+    nodeErrors.value = {}
     loadState.value = 'idle'
     refreshing.value = stackNodes.length > 0
     persistSnapshot(cacheKey)
     // 每台节点各自回显:先返回的节点立即展示,不等待其它节点或最慢超时。
     await Promise.all(
       stackNodes.map(async (node) => {
-        try {
-          const value = await getServerStackApiServices(node.id, opts)
-          if (current !== requestSequence || identity !== generation) return
-          results.value = { ...results.value, [node.id]: value }
-          if (errors.value[node.id]) {
-            const nextErrors = { ...errors.value }
-            delete nextErrors[node.id]
-            errors.value = nextErrors
+        const servicesTask = (async () => {
+          try {
+            const value = await getServerStackApiServices(node.id, opts, refresh)
+            if (current !== requestSequence || identity !== generation) return
+            results.value = { ...results.value, [node.id]: value }
+            if (errors.value[node.id]) {
+              const nextErrors = { ...errors.value }
+              delete nextErrors[node.id]
+              errors.value = nextErrors
+            }
+            persistSnapshot(cacheKey)
+          } catch (err) {
+            if (current !== requestSequence || identity !== generation) return
+            const nextResults = { ...results.value }
+            delete nextResults[node.id]
+            results.value = nextResults
+            errors.value = {
+              ...errors.value,
+              [node.id]: requestError(err, 'stacks.errServicesStatus', 'stacks.errLoadRetry'),
+            }
+            persistSnapshot(cacheKey)
           }
-          persistSnapshot(cacheKey)
-        } catch (err) {
-          if (current !== requestSequence || identity !== generation) return
-          const nextResults = { ...results.value }
-          delete nextResults[node.id]
-          results.value = nextResults
-          errors.value = {
-            ...errors.value,
-            [node.id]: requestError(err, 'stacks.errServicesStatus', 'stacks.errLoadRetry'),
+        })()
+        // 节点 TAB 仅在刷新按钮点击且该服务器当前 TAB=节点时才重新走 Engine API;
+        // 其余情况后端直接返回 sqlite 缓存,不产生远端 API 请求。
+        const refreshNodes = refresh && activeTab(node.id) === 'nodes'
+        const nodesTask = (async () => {
+          try {
+            const value = await getServerStackApiNodes(node.id, opts, refreshNodes)
+            if (current !== requestSequence || identity !== generation) return
+            nodeResults.value = { ...nodeResults.value, [node.id]: value }
+            if (value.error) {
+              nodeErrors.value = { ...nodeErrors.value, [node.id]: value.error }
+            } else if (nodeErrors.value[node.id]) {
+              const next = { ...nodeErrors.value }
+              delete next[node.id]
+              nodeErrors.value = next
+            }
+          } catch (err) {
+            if (current !== requestSequence || identity !== generation) return
+            nodeErrors.value = {
+              ...nodeErrors.value,
+              [node.id]: requestError(err, 'stackApi.errNodesStatus', 'stackApi.errNodesRetry'),
+            }
           }
-          persistSnapshot(cacheKey)
-        }
+        })()
+        await Promise.all([servicesTask, nodesTask])
       }),
     )
   } catch (err) {
@@ -371,6 +474,8 @@ async function load(): Promise<void> {
     nodes.value = []
     results.value = {}
     errors.value = {}
+    nodeResults.value = {}
+    nodeErrors.value = {}
     stackApiSnapshot = null
     loadError.value = requestError(err, 'stacks.errLoadStatus', 'stacks.errLoadRetry')
     loadState.value = 'error'
@@ -390,6 +495,9 @@ watch(
     nodes.value = []
     results.value = {}
     errors.value = {}
+    nodeResults.value = {}
+    nodeErrors.value = {}
+    activeTabs.value = {}
     expandedStacks.value = new Set()
     busyStackAction.value = ''
     clearAllRestartPolls()
@@ -427,7 +535,7 @@ onUnmounted(() => {
         </p>
       </div>
       <div class="header-actions">
-        <AppButton variant="default" :loading="loadState === 'loading' && nodes.length === 0" @click="load">
+        <AppButton variant="default" :loading="loadState === 'loading' && nodes.length === 0" @click="load(true)">
           {{ t('common.refresh') }}
         </AppButton>
       </div>
@@ -445,7 +553,7 @@ onUnmounted(() => {
       v-else-if="loadState === 'error' && nodes.length === 0"
       :title="t('stacks.errTitle')"
       :description="loadError"
-      @retry="load"
+      @retry="load(true)"
     />
 
     <EmptyState
@@ -477,6 +585,21 @@ onUnmounted(() => {
           </div>
         </header>
 
+        <div class="stack-tabs" role="tablist" :aria-label="t('stackApi.tabsAria')">
+          <button
+            v-for="tab in STACK_API_TABS"
+            :key="tab.key"
+            type="button"
+            role="tab"
+            class="stack-tab"
+            :class="{ 'stack-tab--active': activeTab(node.id) === tab.key }"
+            :aria-selected="activeTab(node.id) === tab.key"
+            @click="setActiveTab(node.id, tab.key)"
+          >
+            {{ t(tab.labelKey) }} <span class="stack-tab__n">{{ tabCount(node.id, tab.key) }}</span>
+          </button>
+        </div>
+        <template v-if="activeTab(node.id) === 'services'">
         <p v-if="errors[node.id]" class="stack-hint stack-hint--down" role="alert">⚠ {{ errors[node.id] }}</p>
         <p v-else-if="!results[node.id]" class="stack-hint">{{ t('stacks.loadingServices') }}</p>
         <p v-else-if="nodeUnavailable(node.id)" class="stack-hint stack-hint--down" role="alert">
@@ -625,6 +748,132 @@ onUnmounted(() => {
             </tbody>
           </table>
         </div>
+        </template>
+        <template v-else-if="activeTab(node.id) === 'nodes'">
+          <p v-if="nodeErrors[node.id]" class="stack-hint stack-hint--down" role="alert">⚠ {{ nodeErrors[node.id] }}</p>
+          <p v-else-if="!nodeData(node.id)" class="stack-hint">{{ t('stackApi.loadingNodes') }}</p>
+          <p v-else-if="nodeRows(node.id).length === 0" class="stack-hint">{{ t('stackApi.noNodes') }}</p>
+          <div v-else class="stack-table-wrap">
+            <table class="stack-table">
+              <thead>
+                <tr>
+                  <th>{{ t('stackApi.colServerIp') }}</th>
+                  <th>{{ t('stackApi.colNodeIp') }}</th>
+                  <th>{{ t('stackApi.colHostname') }}</th>
+                  <th>{{ t('stackApi.colLabels') }}</th>
+                  <th>{{ t('stackApi.colStatus') }}</th>
+                  <th>{{ t('stackApi.colAvailability') }}</th>
+                  <th>{{ t('stackApi.colManagerStatus') }}</th>
+                  <th>{{ t('stackApi.colEngineVersion') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in nodeRows(node.id)" :key="item.nodeId || item.hostname">
+                  <td class="mono">{{ item.serverIp || node.host }}</td>
+                  <td class="mono">{{ item.nodeIp || t('stackApi.emptyValue') }}</td>
+                  <td class="mono stack-table__name">{{ item.hostname || t('stackApi.emptyValue') }}</td>
+                  <td class="mono stack-table__labels" :title="nodeLabelText(item.labels)">{{ nodeLabelText(item.labels) || t('stackApi.emptyValue') }}</td>
+                  <td>{{ item.status || t('stackApi.emptyValue') }}</td>
+                  <td>{{ item.availability || t('stackApi.emptyValue') }}</td>
+                  <td>{{ item.managerStatus || t('stackApi.emptyValue') }}</td>
+                  <td class="mono">{{ item.engineVersion || t('stackApi.emptyValue') }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
+        <template v-else>
+          <p v-if="errors[node.id]" class="stack-hint stack-hint--down" role="alert">⚠ {{ errors[node.id] }}</p>
+          <p v-else-if="!results[node.id]" class="stack-hint">{{ t('stacks.loadingServices') }}</p>
+          <p v-else-if="nodeUnavailable(node.id)" class="stack-hint stack-hint--down" role="alert">
+            ⚠ {{ results[node.id]?.error }}
+          </p>
+          <p v-else-if="deploymentRows(node.id).length === 0" class="stack-hint">{{ t('stackApi.noDeployments') }}</p>
+          <div v-else class="stack-table-wrap">
+            <table class="stack-table">
+              <thead>
+                <tr>
+                  <th>{{ t('stacks.colActions') }}</th>
+                  <th>{{ t('stacks.colName') }}</th>
+                  <th>{{ t('stacks.colImage') }}</th>
+                  <th>{{ t('stacks.colNode') }}</th>
+                  <th>{{ t('stacks.colDesiredState') }}</th>
+                  <th>{{ t('stacks.colCurrentState') }}</th>
+                  <th>{{ t('stacks.colPorts') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in deploymentRows(node.id)" :key="(row.svc.id || row.svc.name) + '::' + (row.task.id || row.task.name)">
+                  <td class="stack-table__actions stack-table__actions--first">
+                              <PermissionGate :query="operateQuery(node)">
+                                <div v-if="canActOnTask(row.task) && row.svc.stackName && actionNodeName(node.id, row.task)" class="stack-actions">
+                                  <button
+                                    type="button"
+                                    class="stack-action stack-action--restart"
+                                    :disabled="busyStackAction === stackTaskKey(node.id, row.svc, row.task)"
+                                    :aria-label="t('stacks.restart')"
+                                    :title="t('stacks.restart')"
+                                    @click="runStackAction(node, row.svc, row.task, 'restart')"
+                                  >
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      width="16"
+                                      height="16"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      stroke-width="2"
+                                      stroke-linecap="round"
+                                      stroke-linejoin="round"
+                                      aria-hidden="true"
+                                      focusable="false"
+                                    >
+                                      <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+                                      <path d="M21 3v5h-5" />
+                                      <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+                                      <path d="M8 16H3v5" />
+                                    </svg>
+                                    <span class="sr-only">{{ t('stacks.restart') }}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="stack-action stack-action--stop"
+                                    :disabled="busyStackAction === stackTaskKey(node.id, row.svc, row.task)"
+                                    :aria-label="t('stacks.stop')"
+                                    :title="t('stacks.stop')"
+                                    @click="runStackAction(node, row.svc, row.task, 'stop')"
+                                  >
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      width="16"
+                                      height="16"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      stroke-width="2"
+                                      stroke-linecap="round"
+                                      stroke-linejoin="round"
+                                      aria-hidden="true"
+                                      focusable="false"
+                                    >
+                                      <rect width="18" height="18" x="3" y="3" rx="2" />
+                                    </svg>
+                                    <span class="sr-only">{{ t('stacks.stop') }}</span>
+                                  </button>
+                                </div>
+                              </PermissionGate>
+                  </td>
+                  <td class="mono stack-table__name">{{ row.task.name }}</td>
+                  <td class="mono stack-table__image" :title="row.task.image">{{ row.task.image }}</td>
+                  <td class="mono">{{ deploymentNode(node.id, row.task) || t('stackApi.emptyValue') }}</td>
+                  <td>{{ row.task.desiredState }}</td>
+                  <td>{{ row.task.currentState }}</td>
+                  <td class="mono">{{ row.task.ports || t('stacks.emptyPorts') }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
       </article>
     </section>
   </div>
@@ -758,6 +1007,47 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
+.stack-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-card);
+}
+.stack-tab {
+  padding: 9px 14px;
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--color-faint);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out-expo);
+}
+.stack-tab:hover {
+  color: var(--color-dim);
+}
+.stack-tab--active {
+  color: var(--color-text);
+  border-bottom-color: var(--color-primary);
+}
+.stack-tab__n {
+  font-size: var(--text-micro);
+  color: var(--color-faint);
+  font-variant-numeric: tabular-nums;
+}
+.stack-table__labels {
+  max-width: 28rem;
+  white-space: normal;
+  word-break: break-word;
+}
+.stack-table__actions--first {
+  text-align: left;
+}
 .stack-hint {
   margin: 0;
   padding: 16px 18px;

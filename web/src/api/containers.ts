@@ -167,6 +167,8 @@ export interface DockerStackTask {
   name: string
   image: string
   node: string
+  /** Swarm node ID from Engine API; used to join the cached node hostname. */
+  nodeId?: string
   desiredState: string
   currentState: string
   error: string
@@ -237,9 +239,34 @@ export async function stackServiceAction(
 
 // ─── Stack-API (Docker Engine API) ──────────────────────────────────────────
 
-/** List swarm services + prefetched tasks through Docker Engine API (no SSH). */
-export async function getServerStackApiServices(id: string, options?: HttpOptions): Promise<ServerStackServices> {
-  return http.get<ServerStackServices>(`/api/servers/${id}/stack-api/services`, options)
+/** List swarm services + prefetched tasks (cached by server; refresh=1 re-fetches via Engine API). */
+export async function getServerStackApiServices(id: string, options?: HttpOptions, refresh = false): Promise<ServerStackServices> {
+  return http.get<ServerStackServices>(`/api/servers/${id}/stack-api/services${refresh ? '?refresh=1' : ''}`, options)
+}
+
+export interface DockerStackNode {
+  serverIp: string
+  nodeId: string
+  nodeIp: string
+  hostname: string
+  labels: Record<string, string>
+  status: string
+  availability: string
+  managerStatus: string
+  engineVersion: string
+}
+
+export interface ServerStackApiNodes {
+  serverId: string
+  serverIp: string
+  nodes: DockerStackNode[]
+  collectedAt: string
+  error?: string
+}
+
+/** Read cached swarm nodes from sqlite; refresh=1 re-fetches list/inspect node via Engine API. */
+export async function getServerStackApiNodes(id: string, options?: HttpOptions, refresh = false): Promise<ServerStackApiNodes> {
+  return http.get<ServerStackApiNodes>(`/api/servers/${id}/stack-api/nodes${refresh ? '?refresh=1' : ''}`, options)
 }
 
 /** Restart/Stop a task through Docker Engine API (no SSH). */

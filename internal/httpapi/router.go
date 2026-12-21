@@ -144,6 +144,7 @@ type options struct {
 	proxy                  proxy.Service
 	dnsProviders           dnsprovider.Service
 	previewEnvs            PreviewService
+	stackAPICacheDB        *sql.DB
 }
 
 func WithSelfUpdate(s *selfupdate.Service) Option { return func(o *options) { o.selfUpdate = s } }
@@ -361,6 +362,11 @@ func WithServers(s target.Service) Option {
 	return func(o *options) { o.servers = s }
 }
 
+// WithStackAPICache 注入 Stack-API 的 sqlite 缓存(首 TAB 服务/部署快照 + swarm 节点信息)。
+func WithStackAPICache(db *sql.DB) Option {
+	return func(o *options) { o.stackAPICacheDB = db }
+}
+
 // WithDeploy 注入部署执行服务(Story 4.2;internal/deploy,FR-10),挂载
 // POST /api/runs/{id}/deploy 路由(认证 + CSRF;本期同步执行返回最终 targets)。
 // 经 target.Exec 把产物按 type 部署到目标机(命令 array 化,AC-SEC-02);输出/message 绝无明文密钥。
@@ -449,6 +455,7 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 	for _, opt := range opts {
 		opt(&o)
 	}
+	stackCache := newStackAPICache(o.stackAPICacheDB)
 
 	// 更新检查器:进程级单例,内含 TTL 缓存(跨请求复用,避免反复点击打爆 GitHub 限流)。
 	updateChecker := version.NewCheckerWithSources(o.releaseSources, o.releaseSourceSettings)
@@ -811,10 +818,10 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		// SSH 私钥/口令经 vault 即用即弃,响应/错误绝无明文(AC-SEC-01/02)。
 		sv := o.servers
 		ar.Get("/servers", makeListServersHandler(sv))
-		ar.Post("/servers", makeCreateServerHandler(sv))
+		ar.Post("/servers", makeCreateServerHandler(sv, stackCache))
 		ar.Get("/servers/{id}", makeGetServerHandler(sv))
-		ar.Put("/servers/{id}", makeUpdateServerHandler(sv))
-		ar.Delete("/servers/{id}", makeDeleteServerHandler(sv))
+		ar.Put("/servers/{id}", makeUpdateServerHandler(sv, stackCache))
+		ar.Delete("/servers/{id}", makeDeleteServerHandler(sv, stackCache))
 		ar.Post("/servers/{id}/test", makeTestServerHandler(sv))
 		// 状态页无登录探测:TCP SYN 半开(类似 nmap -sS -p <port> --open),
 		// 不取凭据/不建立 SSH 会话;GET 只读豁免 CSRF,目标侧有冷却与并发限流。
@@ -864,7 +871,8 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		// Stack 页 task 级动作:Restart(node label-rm stack → service ps 确认 Shutdown → label-add stack=<stack>) / Stop(仅 node label-rm stack,Swarm 自动删除容器)。
 		ar.Post("/servers/{id}/stack-services/action", makeStackServiceActionHandler(target.ForContainerAction(sv, "container.operate"), aud))
 		// Stack-API 页:经 Docker Engine API(非 SSH)获取服务/task 列表与动作。
-		ar.Get("/servers/{id}/stack-api/services", makeServerStackAPIServicesHandler(target.ForContainerAction(sv, "container.inspect")))
+		ar.Get("/servers/{id}/stack-api/services", makeServerStackAPIServicesHandler(target.ForContainerAction(sv, "container.inspect"), stackCache))
+		ar.Get("/servers/{id}/stack-api/nodes", makeServerStackAPINodesHandler(target.ForContainerAction(sv, "container.inspect"), stackCache))
 		ar.Post("/servers/{id}/stack-api/action", makeStackAPIServiceActionHandler(target.ForContainerAction(sv, "container.operate"), aud))
 		// 测试登记 Stack 服务器 Docker Engine API 可用性(GET http://<host>:2375/version)。
 		ar.Post("/servers/{id}/stack-api/test", makeStackAPITestHandler(target.ForContainerAction(sv, "container.inspect")))

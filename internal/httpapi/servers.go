@@ -146,7 +146,7 @@ func makeGetServerHandler(svc target.Service) http.HandlerFunc {
 }
 
 // makeCreateServerHandler 返回 POST /api/servers handler。
-func makeCreateServerHandler(svc target.Service) http.HandlerFunc {
+func makeCreateServerHandler(svc target.Service, cache *stackAPICache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if svc == nil {
 			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
@@ -182,12 +182,15 @@ func makeCreateServerHandler(svc target.Service) http.HandlerFunc {
 			writeServerError(w, e)
 			return
 		}
+		if s.Type == target.ServerTypeStack {
+			syncStackNodesForServer(r.Context(), s, cache)
+		}
 		writeJSON(w, http.StatusCreated, view)
 	}
 }
 
 // makeUpdateServerHandler 返回 PUT /api/servers/{id} handler。
-func makeUpdateServerHandler(svc target.Service) http.HandlerFunc {
+func makeUpdateServerHandler(svc target.Service, cache *stackAPICache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if svc == nil {
 			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
@@ -224,20 +227,31 @@ func makeUpdateServerHandler(svc target.Service) http.HandlerFunc {
 			writeServerError(w, e)
 			return
 		}
+		if cache != nil {
+			if s.Type == target.ServerTypeStack {
+				syncStackNodesForServer(r.Context(), s, cache)
+			} else {
+				_ = cache.deleteServer(r.Context(), s.ID)
+			}
+		}
 		writeJSON(w, http.StatusOK, view)
 	}
 }
 
 // makeDeleteServerHandler 返回 DELETE /api/servers/{id} handler。
-func makeDeleteServerHandler(svc target.Service) http.HandlerFunc {
+func makeDeleteServerHandler(svc target.Service, cache *stackAPICache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if svc == nil {
 			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
 			return
 		}
-		if err := svc.Delete(r.Context(), chi.URLParam(r, "id")); err != nil {
+		id := chi.URLParam(r, "id")
+		if err := svc.Delete(r.Context(), id); err != nil {
 			writeServerError(w, err)
 			return
+		}
+		if cache != nil {
+			_ = cache.deleteServer(r.Context(), id)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}

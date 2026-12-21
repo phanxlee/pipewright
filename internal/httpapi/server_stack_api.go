@@ -28,9 +28,30 @@ import (
 const (
 	stackAPIEnginePort        = "2375"
 	stackAPIListTimeout       = 12 * time.Second
+	stackAPINodeSyncTimeout   = 10 * time.Second
 	stackAPIActionTimeout     = 60 * time.Second
 	stackAPIShutdownWaitLimit = 30 * time.Second
 )
+
+type stackAPINodeDTO struct {
+	ServerIP      string            `json:"serverIp"`
+	NodeID        string            `json:"nodeId"`
+	NodeIP        string            `json:"nodeIp"`
+	Hostname      string            `json:"hostname"`
+	Labels        map[string]string `json:"labels"`
+	Status        string            `json:"status"`
+	Availability  string            `json:"availability"`
+	ManagerStatus string            `json:"managerStatus"`
+	EngineVersion string            `json:"engineVersion"`
+}
+
+type stackAPINodesDTO struct {
+	ServerID    string            `json:"serverId"`
+	ServerIP    string            `json:"serverIp"`
+	Nodes       []stackAPINodeDTO `json:"nodes"`
+	CollectedAt string            `json:"collectedAt"`
+	Error       string            `json:"error,omitempty"`
+}
 
 // stackAPIClient 是 moby Client 中本模块用到的子集(便于测试注入 fake)。
 type stackAPIClient interface {
@@ -244,6 +265,7 @@ func stackAPIServiceTasks(service swarm.Service, tasks []swarm.Task, nodeNames m
 			Name:         name,
 			Image:        image,
 			Node:         node,
+			NodeID:       task.NodeID,
 			DesiredState: desired,
 			CurrentState: current,
 			Error:        task.Status.Err,
@@ -326,7 +348,96 @@ func collectServerStackAPIServices(ctx context.Context, srv *target.Server) serv
 	return out
 }
 
-func makeServerStackAPIServicesHandler(svc target.Service) http.HandlerFunc {
+func stackAPINodeStatus(node swarm.Node) string {
+	return stackAPICapitalizeState(string(node.Status.State))
+}
+
+func stackAPINodeAvailability(node swarm.Node) string {
+	return stackAPICapitalizeState(string(node.Spec.Availability))
+}
+
+func stackAPIManagerStatus(node swarm.Node) string {
+	if node.ManagerStatus == nil {
+		return ""
+	}
+	if node.ManagerStatus.Leader {
+		return "Leader"
+	}
+	return stackAPICapitalizeState(string(node.ManagerStatus.Reachability))
+}
+
+// collectStackAPINodes 通过 Engine API list node 获取集群全部节点,再逐个 inspect node
+// 取得节点 label 等详细信息。
+func collectStackAPINodes(ctx context.Context, srv *target.Server) stackAPINodesDTO {
+	out := stackAPINodesDTO{
+		ServerID:    srv.ID,
+		ServerIP:    srv.Host,
+		Nodes:       []stackAPINodeDTO{},
+		CollectedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	cli, err := stackAPIClientFactory(stackAPIHostPort(srv.Host))
+	if err != nil {
+		out.Error = stackAPIErrorText(err)
+		return out
+	}
+	defer func() { _ = cli.Close() }()
+	cctx, cancel := context.WithTimeout(ctx, stackAPIListTimeout)
+	defer cancel()
+	list, err := cli.NodeList(cctx, client.NodeListOptions{})
+	if err != nil {
+		out.Error = stackAPIErrorText(err)
+		return out
+	}
+	nodes := make([]stackAPINodeDTO, 0, len(list.Items))
+	for _, listed := range list.Items {
+		inspect, err := cli.NodeInspect(cctx, listed.ID, client.NodeInspectOptions{})
+		if err != nil {
+			out.Error = stackAPIErrorText(err)
+			return out
+		}
+		node := inspect.Node
+		labels := make(map[string]string, len(node.Spec.Labels))
+		for k, v := range node.Spec.Labels {
+			labels[k] = v
+		}
+		nodes = append(nodes, stackAPINodeDTO{
+			ServerIP:      srv.Host,
+			NodeID:        node.ID,
+			NodeIP:        node.Status.Addr,
+			Hostname:      node.Description.Hostname,
+			Labels:        labels,
+			Status:        stackAPINodeStatus(node),
+			Availability:  stackAPINodeAvailability(node),
+			ManagerStatus: stackAPIManagerStatus(node),
+			EngineVersion: node.Description.Engine.EngineVersion,
+		})
+	}
+	sort.SliceStable(nodes, func(i, j int) bool {
+		if nodes[i].Hostname != nodes[j].Hostname {
+			return nodes[i].Hostname < nodes[j].Hostname
+		}
+		return nodes[i].NodeID < nodes[j].NodeID
+	})
+	out.Nodes = nodes
+	return out
+}
+
+// syncStackNodesForServer 在 Stack 服务器登记/修改时抓取 swarm 节点并写入 sqlite 缓存。
+// 抓取失败不阻塞服务器登记(缓存保留旧值/为空,可在节点 TAB 点击刷新重试)。
+func syncStackNodesForServer(ctx context.Context, srv *target.Server, cache *stackAPICache) {
+	if cache == nil || srv == nil || srv.Type != target.ServerTypeStack {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, stackAPINodeSyncTimeout)
+	defer cancel()
+	out := collectStackAPINodes(cctx, srv)
+	if out.Error != "" {
+		return
+	}
+	_ = cache.replaceNodes(ctx, srv.ID, srv.Host, out.Nodes, out.CollectedAt)
+}
+
+func makeServerStackAPIServicesHandler(svc target.Service, cache *stackAPICache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if svc == nil {
 			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
@@ -338,7 +449,66 @@ func makeServerStackAPIServicesHandler(svc target.Service) http.HandlerFunc {
 			writeServerError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, collectServerStackAPIServices(r.Context(), srv))
+		refresh := r.URL.Query().Get("refresh") == "1"
+		if !refresh && cache != nil {
+			if cached, ok, err := cache.loadServices(r.Context(), srv.ID); err == nil && ok {
+				writeJSON(w, http.StatusOK, cached)
+				return
+			}
+		}
+		out := collectServerStackAPIServices(r.Context(), srv)
+		if cache != nil && out.Reachable && out.Error == "" {
+			_ = cache.saveServices(r.Context(), srv.ID, srv.Host, out)
+		}
+		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+// makeServerStackAPINodesHandler 返回 GET /api/servers/{id}/stack-api/nodes。
+// 默认直接读取 sqlite 缓存的节点信息;?refresh=1 时通过 Engine API 重新抓取并覆盖缓存。
+func makeServerStackAPINodesHandler(svc target.Service, cache *stackAPICache) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if svc == nil {
+			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
+			return
+		}
+		id := chi.URLParam(r, "id")
+		srv, err := svc.Get(r.Context(), id)
+		if err != nil {
+			writeServerError(w, err)
+			return
+		}
+		refresh := r.URL.Query().Get("refresh") == "1"
+		if refresh || cache == nil {
+			out := collectStackAPINodes(r.Context(), srv)
+			if out.Error == "" {
+				if cache != nil {
+					_ = cache.replaceNodes(r.Context(), srv.ID, srv.Host, out.Nodes, out.CollectedAt)
+				}
+				writeJSON(w, http.StatusOK, out)
+				return
+			}
+			// 刷新失败:如有缓存则回退缓存并附带错误信息。
+			if cache != nil {
+				if nodes, collectedAt, err := cache.loadNodes(r.Context(), srv.ID); err == nil && len(nodes) > 0 {
+					out.Nodes = nodes
+					out.CollectedAt = collectedAt
+				}
+			}
+			writeJSON(w, http.StatusOK, out)
+			return
+		}
+		nodes, collectedAt, err := cache.loadNodes(r.Context(), srv.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", "读取节点缓存失败")
+			return
+		}
+		writeJSON(w, http.StatusOK, stackAPINodesDTO{
+			ServerID:    srv.ID,
+			ServerIP:    srv.Host,
+			Nodes:       nodes,
+			CollectedAt: collectedAt,
+		})
 	}
 }
 

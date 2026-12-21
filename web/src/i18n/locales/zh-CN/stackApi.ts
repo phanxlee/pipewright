@@ -1,4 +1,23 @@
 export default {
   title: 'Stack-API',
   subtitle: '跨所有「Docker Stack部署节点」服务器，通过 Docker Engine API 获取其 Stack 服务与节点信息',
+
+  tabsAria: 'Stack-API 信息标签',
+  tabServices: '服务',
+  tabNodes: '节点',
+  tabDeployments: '服务部署',
+  loadingNodes: '正在加载节点信息…',
+  noNodes: '该服务器暂无缓存节点信息',
+  noDeployments: '该服务器暂无服务部署',
+  colServerIp: 'SERVER IP',
+  colNodeIp: 'NODE IP',
+  colHostname: 'HOSTNAME',
+  colLabels: 'LABELS',
+  colStatus: 'STATUS',
+  colAvailability: 'AVAILABILITY',
+  colManagerStatus: 'MANAGER STATUS',
+  colEngineVersion: 'ENGINE VERSION',
+  errNodesStatus: '获取节点信息失败({status})',
+  errNodesRetry: '获取节点信息失败,请稍后重试',
+  emptyValue: '—',
 }

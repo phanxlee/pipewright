@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import StackApi from './StackApi.vue'
-import { getServerStackApiServices, stackApiServiceAction, type ServerStackServices } from '../api/containers'
+import { getServerStackApiNodes, getServerStackApiServices, stackApiServiceAction, type ServerStackServices } from '../api/containers'
 import { listServers, type Server } from '../api/servers'
 import { HttpError } from '../api/http'
 import { access } from '../api/access'
@@ -15,7 +15,7 @@ import zhStackApi from '../i18n/locales/zh-CN/stackApi'
 const { resolve } = vi.hoisted(() => ({ resolve: vi.fn() }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ resolve }) }))
 vi.mock('../api/servers', () => ({ listServers: vi.fn() }))
-vi.mock('../api/containers', () => ({ getServerStackApiServices: vi.fn(), stackApiServiceAction: vi.fn() }))
+vi.mock('../api/containers', () => ({ getServerStackApiNodes: vi.fn(), getServerStackApiServices: vi.fn(), stackApiServiceAction: vi.fn() }))
 vi.mock('../api/access', () => ({ access: { decisions: vi.fn() } }))
 
 const node = (id: string, type: Server['type'] = 'stack'): Server => ({
@@ -59,6 +59,12 @@ beforeEach(() => {
     allowed: queries.map(() => true),
   }))
   vi.mocked(listServers).mockResolvedValue([node('s1'), node('s2'), node('c1', 'container'), node('v1', 'vm')])
+  vi.mocked(getServerStackApiNodes).mockImplementation(async (id) => ({
+    serverId: id,
+    serverIp: '192.0.2.10',
+    nodes: [],
+    collectedAt: '',
+  }))
   vi.mocked(getServerStackApiServices).mockImplementation(async (id) =>
     id === 's1'
       ? result('s1', [
@@ -560,4 +566,112 @@ it('stops Restart polling after 30 refreshes without the expected Running task',
   await vi.advanceTimersByTimeAsync(5000)
   await flushPromises()
   expect(getServerStackApiServices).toHaveBeenCalledTimes(31)
+})
+
+it('renders Service / Node / Deployment tabs with sqlite node hostname association and tab-aware refresh', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  const task = {
+    id: 'task00000001',
+    name: 'env4-comm-app_app-comm-app.1',
+    image: 'img:1',
+    node: 'raw-task-node',
+    nodeId: 'node-id-1',
+    desiredState: 'Running',
+    currentState: 'Running 1 minute ago',
+    error: '',
+    ports: '8080:80',
+  }
+  vi.mocked(getServerStackApiServices).mockResolvedValue(
+    result('s1', [
+      {
+        id: 'svc-1',
+        name: 'env4-comm-app_app-comm-app',
+        stackName: 'env4-comm-app',
+        mode: 'replicated',
+        replicas: '1/1',
+        image: 'img:1',
+        ports: '8080:80',
+        tasks: [task],
+      },
+    ]),
+  )
+  const nodePayload = {
+    serverId: 's1',
+    serverIp: '192.0.2.10',
+    nodes: [
+      {
+        serverIp: '192.0.2.10',
+        nodeId: 'node-id-1',
+        nodeIp: '10.0.0.21',
+        hostname: '0-node-env4-021.foo.com',
+        labels: { stack: 'env4-comm-app', zone: 'az1' },
+        status: 'Ready',
+        availability: 'Active',
+        managerStatus: 'Leader',
+        engineVersion: '27.1.1',
+      },
+    ],
+    collectedAt: '2026-12-21T00:00:00Z',
+  }
+  vi.mocked(getServerStackApiNodes).mockResolvedValue(nodePayload)
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+
+  const tabs = w.findAll('.stack-tab')
+  expect(tabs.map((tab) => tab.text())).toEqual(['服务 1', '节点 1', '服务部署 1'])
+  expect(w.text()).toContain('1 个服务')
+  expect(getServerStackApiNodes).toHaveBeenCalledWith('s1', expect.any(Object), false)
+
+  await tabs[1]!.trigger('click')
+  const nodeHeaders = w.findAll('.stack-table thead th').map((th) => th.text())
+  expect(nodeHeaders).toEqual([
+    'SERVER IP',
+    'NODE IP',
+    'HOSTNAME',
+    'LABELS',
+    'STATUS',
+    'AVAILABILITY',
+    'MANAGER STATUS',
+    'ENGINE VERSION',
+  ])
+  const nodeRow = w.get('.stack-table tbody tr')
+  expect(nodeRow.text()).toContain('192.0.2.10')
+  expect(nodeRow.text()).toContain('10.0.0.21')
+  expect(nodeRow.text()).toContain('0-node-env4-021.foo.com')
+  expect(nodeRow.text()).toContain('stack=env4-comm-app, zone=az1')
+  expect(nodeRow.text()).toContain('Ready')
+  expect(nodeRow.text()).toContain('Active')
+  expect(nodeRow.text()).toContain('Leader')
+  expect(nodeRow.text()).toContain('27.1.1')
+
+  vi.mocked(getServerStackApiNodes).mockClear()
+  vi.mocked(getServerStackApiServices).mockClear()
+  await w.findAll('.header-actions button').find((b) => b.text().includes('刷新'))!.trigger('click')
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledWith('s1', expect.any(Object), true)
+  expect(getServerStackApiNodes).toHaveBeenCalledWith('s1', expect.any(Object), true)
+
+  await w.findAll('.stack-tab')[0]!.trigger('click')
+  vi.mocked(getServerStackApiNodes).mockClear()
+  vi.mocked(getServerStackApiServices).mockClear()
+  await w.findAll('.header-actions button').find((b) => b.text().includes('刷新'))!.trigger('click')
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledWith('s1', expect.any(Object), true)
+  expect(getServerStackApiNodes).toHaveBeenCalledWith('s1', expect.any(Object), false)
+
+  await w.findAll('.stack-tab')[2]!.trigger('click')
+  await flushPromises()
+  await flushPromises()
+  const deployHeaders = w.findAll('.stack-table thead th').map((th) => th.text())
+  expect(deployHeaders).toEqual(['ACTION', 'NAME', 'IMAGE', 'NODE', 'DESIRED STATE', 'CURRENT STATE', 'PORTS'])
+  const deployRow = w.get('.stack-table tbody tr')
+  expect(deployRow.text()).toContain('env4-comm-app_app-comm-app.1')
+  expect(deployRow.text()).toContain('img:1')
+  expect(deployRow.text()).toContain('0-node-env4-021.foo.com')
+  expect(deployRow.text()).not.toContain('raw-task-node')
+  expect(deployRow.text()).toContain('Running 1 minute ago')
+  expect(deployRow.text()).toContain('8080:80')
+  expect(deployRow.find('.stack-action--restart').exists()).toBe(true)
+  expect(deployRow.find('.stack-action--stop').exists()).toBe(true)
 })
