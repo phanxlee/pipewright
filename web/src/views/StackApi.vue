@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { Server } from '../api/servers'
-import type { DockerStackService, DockerStackTask, ServerStackServices, ServerStackApiNodes, StackServiceAction, StackApiStackAction } from '../api/containers'
+import type { DockerStackNode, DockerStackService, DockerStackTask, ServerStackServices, ServerStackApiNodes, StackServiceAction, StackApiStackAction } from '../api/containers'
 
 interface StacksSnapshot {
   identity: string
@@ -357,16 +357,42 @@ function compareStackHostnames(a: string, b: string): number {
   return 0
 }
 
-// 节点 TAB 按 hostname 排序展示(缓存或实时 API 数据均保证)。
-function nodeRows(nodeId: string) {
-  const rows = nodeResults.value[nodeId]?.nodes ?? []
-  return [...rows].sort((a, b) => {
-    const byHost = compareStackHostnames(a.hostname || '', b.hostname || '')
-    if (byHost !== 0) return byHost
-    const ai = a.nodeId || ''
-    const bi = b.nodeId || ''
-    return ai < bi ? -1 : ai > bi ? 1 : 0
-  })
+interface StackNodeView {
+  sorted: DockerStackNode[]
+  byNodeId: Map<string, DockerStackNode>
+  byHostname: Map<string, DockerStackNode>
+}
+
+const EMPTY_NODES: DockerStackNode[] = []
+const EMPTY_DEPLOYMENT_GROUPS: StackDeploymentGroup[] = []
+const EMPTY_SELECTION = new Set<string>()
+
+// 节点排序与关联索引按 nodeResults 变化计算一次,避免每次渲染/TAB 切换重复排序
+// (196+ 节点时多次 nodeRows 排序会导致数秒渲染卡顿)。
+const nodeViews = computed<Record<string, StackNodeView>>(() => {
+  const out: Record<string, StackNodeView> = {}
+  for (const [nodeId, data] of Object.entries(nodeResults.value)) {
+    const sorted = [...(data.nodes ?? [])].sort((a, b) => {
+      const byHost = compareStackHostnames(a.hostname || '', b.hostname || '')
+      if (byHost !== 0) return byHost
+      const ai = a.nodeId || ''
+      const bi = b.nodeId || ''
+      return ai < bi ? -1 : ai > bi ? 1 : 0
+    })
+    const byNodeId = new Map<string, DockerStackNode>()
+    const byHostname = new Map<string, DockerStackNode>()
+    for (const item of sorted) {
+      if (item.nodeId) byNodeId.set(item.nodeId, item)
+      if (item.hostname) byHostname.set(item.hostname, item)
+    }
+    out[nodeId] = { sorted, byNodeId, byHostname }
+  }
+  return out
+})
+
+// 节点 TAB 按 hostname 排序展示(使用按数据缓存的排序结果,不在渲染中重复排序)。
+function nodeRows(nodeId: string): DockerStackNode[] {
+  return nodeViews.value[nodeId]?.sorted ?? EMPTY_NODES
 }
 
 function nodeData(nodeId: string) {
@@ -397,34 +423,55 @@ interface StackDeploymentGroup {
 
 // 服务部署 TAB:按 stack name 分组(主表按 stack name 排序),组内为当前实例,
 // 按关联节点的 hostname 排序;所有 `\_` 历史实例在分组前已过滤。
-function deploymentGroups(nodeId: string): StackDeploymentGroup[] {
-  const groups = new Map<string, StackDeploymentRow[]>()
-  const stoppedFlags = new Map<string, boolean>()
-  for (const svc of nodeServices(nodeId)) {
-    const stackName = (svc.stackName || svc.name).trim()
-    if (!stackName) continue
-    if (!groups.has(stackName)) {
-      groups.set(stackName, [])
-      stoppedFlags.set(stackName, true)
+// 分组/过滤/排序按 results + nodeViews 变化计算一次并缓存,不在每次渲染时重算。
+const deploymentGroupsByServer = computed<Record<string, StackDeploymentGroup[]>>(() => {
+  const out: Record<string, StackDeploymentGroup[]> = {}
+  const views = nodeViews.value
+  const lookupHostname = (nodeId: string, task: DockerStackTask): string => {
+    const view = views[nodeId]
+    if (!view) return ''
+    if (task.nodeId) {
+      const byId = view.byNodeId.get(task.nodeId)
+      if (byId) return byId.hostname
     }
-    stoppedFlags.set(stackName, stoppedFlags.get(stackName)! && svc.stopped === true)
-    const rows = groups.get(stackName)!
-    for (const task of stackTasks(svc)) {
-      if (!isHistoricalTask(task)) rows.push({ svc, task })
-    }
+    return view.byHostname.get(task.node)?.hostname ?? ''
   }
-  return Array.from(groups.entries())
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([stackName, rows]) => ({
-      stackName,
-      stopped: stoppedFlags.get(stackName) ?? false,
-      rows: rows.sort((a, b) => {
-        const byHost = compareStackHostnames(deploymentNode(nodeId, a.task), deploymentNode(nodeId, b.task))
-        if (byHost !== 0) return byHost
-        if (a.task.name !== b.task.name) return a.task.name < b.task.name ? -1 : 1
-        return a.task.id < b.task.id ? -1 : a.task.id > b.task.id ? 1 : 0
-      }),
-    }))
+  for (const [nodeId, serviceResult] of Object.entries(results.value)) {
+    const groups = new Map<string, StackDeploymentRow[]>()
+    const stoppedFlags = new Map<string, boolean>()
+    for (const svc of serviceResult.services ?? []) {
+      const stackName = (svc.stackName || svc.name).trim()
+      if (!stackName) continue
+      if (!groups.has(stackName)) {
+        groups.set(stackName, [])
+        stoppedFlags.set(stackName, true)
+      }
+      stoppedFlags.set(stackName, stoppedFlags.get(stackName)! && svc.stopped === true)
+      const rows = groups.get(stackName)!
+      for (const task of stackTasks(svc)) {
+        if (!isHistoricalTask(task)) rows.push({ svc, task })
+      }
+    }
+    out[nodeId] = Array.from(groups.entries())
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([stackName, rows]) => ({
+        stackName,
+        stopped: stoppedFlags.get(stackName) ?? false,
+        rows: rows.sort((a, b) => {
+          const ah = lookupHostname(nodeId, a.task)
+          const bh = lookupHostname(nodeId, b.task)
+          const byHost = compareStackHostnames(ah, bh)
+          if (byHost !== 0) return byHost
+          if (a.task.name !== b.task.name) return a.task.name < b.task.name ? -1 : 1
+          return a.task.id < b.task.id ? -1 : a.task.id > b.task.id ? 1 : 0
+        }),
+      }))
+  }
+  return out
+})
+
+function deploymentGroups(nodeId: string): StackDeploymentGroup[] {
+  return deploymentGroupsByServer.value[nodeId] ?? EMPTY_DEPLOYMENT_GROUPS
 }
 
 function deploymentStackCount(nodeId: string): number {
@@ -455,7 +502,7 @@ const busyStackLevelAction = ref('')
 const busyDeploymentBulk = ref('')
 
 function deploymentSelectionSet(nodeId: string, stackName: string): Set<string> {
-  return selectedDeployments.value[deploymentGroupKey(nodeId, stackName)] ?? new Set()
+  return selectedDeployments.value[deploymentGroupKey(nodeId, stackName)] ?? EMPTY_SELECTION
 }
 
 function isDeploymentSelected(nodeId: string, stackName: string, svc: DockerStackService, task: DockerStackTask): boolean {
@@ -624,12 +671,13 @@ async function runBulkDeploymentAction(
 }
 
 function taskNodeRow(nodeId: string, task: DockerStackTask) {
-  const rows = nodeRows(nodeId)
+  const view = nodeViews.value[nodeId]
+  if (!view) return undefined
   if (task.nodeId) {
-    const byID = rows.find((item) => item.nodeId === task.nodeId)
+    const byID = view.byNodeId.get(task.nodeId)
     if (byID) return byID
   }
-  return rows.find((item) => item.hostname === task.node)
+  return view.byHostname.get(task.node)
 }
 
 // 服务部署 TAB 的 NODE 必须来自节点 TAB 缓存关联后的 hostname 字段。
