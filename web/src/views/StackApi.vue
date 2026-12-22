@@ -1112,6 +1112,7 @@ onUnmounted(() => {
                                   <button
                                     type="button"
                                     class="stack-action stack-action--restart"
+                                    :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, svc, task) }"
                                     :disabled="busyStackAction === stackTaskKey(node.id, svc, task)"
                                     :aria-label="t('stacks.restart')"
                                     :title="t('stacks.restart')"
@@ -1140,6 +1141,7 @@ onUnmounted(() => {
                                   <button
                                     type="button"
                                     class="stack-action stack-action--stop"
+                                    :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, svc, task) }"
                                     :disabled="busyStackAction === stackTaskKey(node.id, svc, task)"
                                     :aria-label="t('stacks.stop')"
                                     :title="t('stacks.stop')"
@@ -1251,7 +1253,8 @@ onUnmounted(() => {
                         <div class="stack-actions stack-actions--text">
                           <button
                             type="button"
-                            class="stack-action-text"
+                            class="stack-action-text stack-action-text--start"
+                            :class="{ 'stack-action-text--busy': busyStackLevelAction === deploymentGroupKey(node.id, group.stackName) }"
                             :disabled="busyStackLevelAction === deploymentGroupKey(node.id, group.stackName)"
                             :aria-label="t('stackApi.start')"
                             @click="runStackLevelAction(node, group, 'start')"
@@ -1275,7 +1278,8 @@ onUnmounted(() => {
                           </button>
                           <button
                             type="button"
-                            class="stack-action-text"
+                            class="stack-action-text stack-action-text--stop"
+                            :class="{ 'stack-action-text--busy': busyStackLevelAction === deploymentGroupKey(node.id, group.stackName) }"
                             :disabled="busyStackLevelAction === deploymentGroupKey(node.id, group.stackName)"
                             :aria-label="t('stacks.stop')"
                             @click="runStackLevelAction(node, group, 'stop')"
@@ -1299,7 +1303,8 @@ onUnmounted(() => {
                           </button>
                           <button
                             type="button"
-                            class="stack-action-text"
+                            class="stack-action-text stack-action-text--restart"
+                            :class="{ 'stack-action-text--busy': busyStackLevelAction === deploymentGroupKey(node.id, group.stackName) }"
                             :disabled="busyStackLevelAction === deploymentGroupKey(node.id, group.stackName)"
                             :aria-label="t('stacks.restart')"
                             @click="runStackLevelAction(node, group, 'restart')"
@@ -1358,6 +1363,7 @@ onUnmounted(() => {
                                     <button
                                       type="button"
                                       class="stack-action stack-action--restart"
+                                      :class="{ 'stack-action--busy': busyDeploymentBulk === deploymentGroupKey(node.id, group.stackName) }"
                                       :disabled="!hasDeploymentSelection(node.id, group) || busyDeploymentBulk === deploymentGroupKey(node.id, group.stackName)"
                                       :aria-label="t('stacks.restart')"
                                       :title="t('stacks.restart')"
@@ -1386,6 +1392,7 @@ onUnmounted(() => {
                                     <button
                                       type="button"
                                       class="stack-action stack-action--stop"
+                                      :class="{ 'stack-action--busy': busyDeploymentBulk === deploymentGroupKey(node.id, group.stackName) }"
                                       :disabled="!hasDeploymentSelection(node.id, group) || busyDeploymentBulk === deploymentGroupKey(node.id, group.stackName)"
                                       :aria-label="t('stacks.stop')"
                                       :title="t('stacks.stop')"
@@ -1436,6 +1443,7 @@ onUnmounted(() => {
                                   <button
                                     type="button"
                                     class="stack-action stack-action--restart"
+                                    :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, row.svc, row.task) }"
                                     :disabled="busyStackAction === stackTaskKey(node.id, row.svc, row.task)"
                                     :aria-label="t('stacks.restart')"
                                     :title="t('stacks.restart')"
@@ -1464,6 +1472,7 @@ onUnmounted(() => {
                                   <button
                                     type="button"
                                     class="stack-action stack-action--stop"
+                                    :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, row.svc, row.task) }"
                                     :disabled="busyStackAction === stackTaskKey(node.id, row.svc, row.task)"
                                     :aria-label="t('stacks.stop')"
                                     :title="t('stacks.stop')"
@@ -1726,12 +1735,25 @@ onUnmounted(() => {
   border-color: var(--color-border-strong);
   background: var(--color-card-2);
 }
+.stack-action-text--start:hover:not(:disabled) svg {
+  color: var(--color-green, var(--color-success, #16a34a));
+}
+.stack-action-text--stop:hover:not(:disabled) svg {
+  color: var(--color-danger, #d4503e);
+}
+.stack-action-text--restart:hover:not(:disabled) svg {
+  color: var(--color-primary);
+}
 .stack-action-text svg {
   display: block;
   flex: 0 0 auto;
+  transition: color var(--duration-fast);
 }
 .stack-action-text:disabled {
   opacity: 0.5;
+  cursor: not-allowed;
+}
+.stack-action-text--busy:disabled {
   cursor: wait;
 }
 .stack-stopped-badge {
@@ -1884,6 +1906,10 @@ onUnmounted(() => {
 }
 .stack-action:disabled {
   opacity: 0.5;
+  cursor: not-allowed;
+}
+.stack-action--busy:disabled,
+.stack-tab-refresh--spinning:disabled {
   cursor: wait;
 }
 .sr-only {

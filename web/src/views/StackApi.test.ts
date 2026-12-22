@@ -824,6 +824,9 @@ it('runs parent stack Start/Stop/Restart only for the clicked stack and shows St
   const alphaButtons = alphaButtonWrappers.map((b) => b.text().trim())
   expect(alphaButtons).toEqual(['Start', 'Stop', 'Restart'])
   expect(alphaButtonWrappers.map((b) => b.findAll('svg').length)).toEqual([1, 1, 1])
+  expect(alphaButtonWrappers[0]!.classes()).toContain('stack-action-text--start')
+  expect(alphaButtonWrappers[1]!.classes()).toContain('stack-action-text--stop')
+  expect(alphaButtonWrappers[2]!.classes()).toContain('stack-action-text--restart')
   expect(alphaButtonWrappers[0]!.get('svg path').attributes('d')).toBe(
     'M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z',
   )
