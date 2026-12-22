@@ -721,6 +721,71 @@ function requestError(err: unknown, statusKey: string, fallbackKey: string): str
   return t(fallbackKey)
 }
 
+const refreshingServers = ref<Record<string, boolean>>({})
+
+function isRefreshingServer(nodeId: string): boolean {
+  return refreshingServers.value[nodeId] === true
+}
+
+// 仅刷新单个登记服务器(Stack)的信息:服务/task 强制从 Docker API 重新获取并更新 sqlite;
+// 节点信息仅在当前 TAB=节点时同样强制刷新,其余 TAB 读取 sqlite 缓存。
+// 后端合并逻辑会保留处于 Stopped 状态的 stack 缓存条目。
+async function refreshServer(node: Server): Promise<void> {
+  if (isRefreshingServer(node.id)) return
+  const identity = generation
+  const seq = requestSequence
+  const cacheKey = cacheIdentity()
+  const opts = requestOptions()
+  refreshingServers.value = { ...refreshingServers.value, [node.id]: true }
+  try {
+    const refreshNodes = activeTab(node.id) === 'nodes'
+    const [serviceResult, nodeResult] = await Promise.allSettled([
+      getServerStackApiServices(node.id, opts, true),
+      getServerStackApiNodes(node.id, opts, refreshNodes),
+    ])
+    if (identity !== generation || seq !== requestSequence) return
+    if (serviceResult.status === 'fulfilled') {
+      results.value = { ...results.value, [node.id]: serviceResult.value }
+      if (errors.value[node.id]) {
+        const nextErrors = { ...errors.value }
+        delete nextErrors[node.id]
+        errors.value = nextErrors
+      }
+      persistSnapshot(cacheKey)
+    } else {
+      const nextResults = { ...results.value }
+      delete nextResults[node.id]
+      results.value = nextResults
+      errors.value = {
+        ...errors.value,
+        [node.id]: requestError(serviceResult.reason, 'stacks.errServicesStatus', 'stacks.errLoadRetry'),
+      }
+      persistSnapshot(cacheKey)
+    }
+    if (nodeResult.status === 'fulfilled') {
+      nodeResults.value = { ...nodeResults.value, [node.id]: nodeResult.value }
+      if (nodeResult.value.error) {
+        nodeErrors.value = { ...nodeErrors.value, [node.id]: nodeResult.value.error }
+      } else if (nodeErrors.value[node.id]) {
+        const nextNodeErrors = { ...nodeErrors.value }
+        delete nextNodeErrors[node.id]
+        nodeErrors.value = nextNodeErrors
+      }
+    } else {
+      nodeErrors.value = {
+        ...nodeErrors.value,
+        [node.id]: requestError(nodeResult.reason, 'stackApi.errNodesStatus', 'stackApi.errNodesRetry'),
+      }
+    }
+  } finally {
+    if (identity === generation) {
+      const next = { ...refreshingServers.value }
+      delete next[node.id]
+      refreshingServers.value = next
+    }
+  }
+}
+
 async function load(refresh = false): Promise<void> {
   if (!session.user || session.isNetworkError) return
   const current = ++requestSequence
@@ -833,6 +898,7 @@ watch(
     busyStackLevelAction.value = ''
     busyDeploymentBulk.value = ''
     busyStackAction.value = ''
+    refreshingServers.value = {}
     clearAllRestartPolls()
     refreshing.value = false
     loadError.value = ''
@@ -930,6 +996,34 @@ onUnmounted(() => {
             @click="setActiveTab(node.id, tab.key)"
           >
             {{ t(tab.labelKey) }} <span class="stack-tab__n">{{ tabCount(node.id, tab.key) }}</span>
+          </button>
+          <button
+            type="button"
+            class="stack-action stack-tab-refresh"
+            :class="{ 'stack-tab-refresh--spinning': isRefreshingServer(node.id) }"
+            :disabled="isRefreshingServer(node.id)"
+            :aria-label="t('stackApi.refreshServerAria', { name: node.name })"
+            :title="t('stackApi.refresh')"
+            @click="refreshServer(node)"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path
+                d="M21 3V8M21 8H16M21 8L18 5.29168C16.4077 3.86656 14.3051 3 12 3C7.02944 3 3 7.02944 3 12C3 16.9706 7.02944 21 12 21C16.2832 21 19.8675 18.008 20.777 14"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span class="sr-only">{{ t('stackApi.refresh') }}</span>
           </button>
         </div>
         <template v-if="activeTab(node.id) === 'services'">
@@ -1161,21 +1255,75 @@ onUnmounted(() => {
                             :disabled="busyStackLevelAction === deploymentGroupKey(node.id, group.stackName)"
                             :aria-label="t('stackApi.start')"
                             @click="runStackLevelAction(node, group, 'start')"
-                          >{{ t('stackApi.start') }}</button>
+                          >
+                            <svg
+                              xmlns="http://www.w3.org/2000/svg"
+                              width="16"
+                              height="16"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="2"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              aria-hidden="true"
+                              focusable="false"
+                            >
+                              <path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />
+                            </svg>
+                            {{ t('stackApi.start') }}
+                          </button>
                           <button
                             type="button"
                             class="stack-action-text"
                             :disabled="busyStackLevelAction === deploymentGroupKey(node.id, group.stackName)"
                             :aria-label="t('stacks.stop')"
                             @click="runStackLevelAction(node, group, 'stop')"
-                          >{{ t('stacks.stop') }}</button>
+                          >
+                            <svg
+                              xmlns="http://www.w3.org/2000/svg"
+                              width="16"
+                              height="16"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="2"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              aria-hidden="true"
+                              focusable="false"
+                            >
+                              <rect width="18" height="18" x="3" y="3" rx="2" />
+                            </svg>
+                            {{ t('stacks.stop') }}
+                          </button>
                           <button
                             type="button"
                             class="stack-action-text"
                             :disabled="busyStackLevelAction === deploymentGroupKey(node.id, group.stackName)"
                             :aria-label="t('stacks.restart')"
                             @click="runStackLevelAction(node, group, 'restart')"
-                          >{{ t('stacks.restart') }}</button>
+                          >
+                            <svg
+                              xmlns="http://www.w3.org/2000/svg"
+                              width="16"
+                              height="16"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="2"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              aria-hidden="true"
+                              focusable="false"
+                            >
+                              <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+                              <path d="M21 3v5h-5" />
+                              <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+                              <path d="M8 16H3v5" />
+                            </svg>
+                            {{ t('stacks.restart') }}
+                          </button>
                         </div>
                       </PermissionGate>
                     </td>
@@ -1532,13 +1680,36 @@ onUnmounted(() => {
 .stack-table__actions--first {
   text-align: left;
 }
+.stack-tab-refresh {
+  margin-left: auto;
+  margin-right: 2px;
+  flex: 0 0 auto;
+}
+.stack-tab-refresh:hover:not(:disabled) {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+.stack-tab-refresh--spinning svg {
+  animation: stack-refresh-spin 0.8s linear infinite;
+}
+@keyframes stack-refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .stack-actions--text {
   gap: 4px;
 }
 .stack-action-text {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   padding: 4px 8px;
   font-size: var(--text-label);
   font-weight: 600;
+  line-height: 1;
   color: var(--color-dim);
   background: var(--color-card);
   border: 1px solid var(--color-border);
@@ -1554,6 +1725,10 @@ onUnmounted(() => {
   color: var(--color-text);
   border-color: var(--color-border-strong);
   background: var(--color-card-2);
+}
+.stack-action-text svg {
+  display: block;
+  flex: 0 0 auto;
 }
 .stack-action-text:disabled {
   opacity: 0.5;

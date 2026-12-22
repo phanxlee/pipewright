@@ -12,6 +12,8 @@ export default {
   start: 'Start',
   startDone: 'Start executed',
   statusStopped: 'Stopped',
+  refresh: 'Refresh',
+  refreshServerAria: 'Refresh information for {name}',
   selectAllAria: 'Select all current instances in this stack',
   selectRowAria: 'Select instance {name}',
   bulkPartial: 'Some instances failed',

@@ -820,8 +820,15 @@ it('runs parent stack Start/Stop/Restart only for the clicked stack and shows St
   expect(rows).toHaveLength(2)
   expect(rows[0]!.text()).toContain('alpha')
   expect(rows[0]!.get('.stack-stopped-badge').text()).toBe('Stopped')
-  const alphaButtons = rows[0]!.findAll('.stack-action-text').map((b) => b.text())
+  const alphaButtonWrappers = rows[0]!.findAll('.stack-action-text')
+  const alphaButtons = alphaButtonWrappers.map((b) => b.text().trim())
   expect(alphaButtons).toEqual(['Start', 'Stop', 'Restart'])
+  expect(alphaButtonWrappers.map((b) => b.findAll('svg').length)).toEqual([1, 1, 1])
+  expect(alphaButtonWrappers[0]!.get('svg path').attributes('d')).toBe(
+    'M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z',
+  )
+  expect(alphaButtonWrappers[1]!.findAll('svg rect')).toHaveLength(1)
+  expect(alphaButtonWrappers[2]!.findAll('svg path')).toHaveLength(4)
   await rows[0]!.findAll('.stack-action-text').find((b) => b.text() === 'Start')!.trigger('click')
   await flushPromises()
   expect(stackApiStackAction).toHaveBeenLastCalledWith(
@@ -962,4 +969,53 @@ it('sorts letter+digit hostname tails naturally (dev2 before dev10)', async () =
     '0-node-dev2.bar.com',
     '0-node-dev10.foo.com',
   ])
+})
+
+it('refreshes only the clicked server via its tab-row Refresh and keeps top Refresh global', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1'), node('s2')])
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  const cards = w.findAll('.stack-card')
+  expect(cards).toHaveLength(2)
+
+  const refreshBtn = cards[0]!.get('.stack-tab-refresh')
+  expect(refreshBtn.classes()).toEqual(expect.arrayContaining(['stack-action', 'stack-tab-refresh']))
+  const iconPath = refreshBtn.get('svg path')
+  expect(iconPath.attributes('d')).toContain('M21 3V8M21 8H16M21 8L18 5.29168')
+  expect(refreshBtn.text()).toBe('Refresh')
+  // Refresh 按钮位于三个 TAB 之后。
+  const tabRowChildren = cards[0]!.get('.stack-tabs').findAll('button')
+  expect(tabRowChildren).toHaveLength(4)
+  expect(tabRowChildren[3]!.classes()).toContain('stack-tab-refresh')
+
+  vi.mocked(getServerStackApiServices).mockClear()
+  vi.mocked(getServerStackApiNodes).mockClear()
+  await refreshBtn.trigger('click')
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledExactlyOnceWith('s1', expect.any(Object), true)
+  expect(getServerStackApiNodes).toHaveBeenCalledExactlyOnceWith('s1', expect.any(Object), false)
+  expect(vi.mocked(getServerStackApiServices).mock.calls.some((call) => call[0] === 's2')).toBe(false)
+
+  // 切到节点 TAB 后,该服务器自己的 Refresh 同时强制刷新节点。
+  await cards[0]!.findAll('.stack-tab')[1]!.trigger('click')
+  await flushPromises()
+  vi.mocked(getServerStackApiServices).mockClear()
+  vi.mocked(getServerStackApiNodes).mockClear()
+  await cards[0]!.get('.stack-tab-refresh').trigger('click')
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledExactlyOnceWith('s1', expect.any(Object), true)
+  expect(getServerStackApiNodes).toHaveBeenCalledExactlyOnceWith('s1', expect.any(Object), true)
+
+  // 顶部刷新为全局刷新:对全部节点执行刷新动作(s1 在节点 TAB,节点强制刷新; s2 在服务 TAB,节点读缓存)。
+  vi.mocked(getServerStackApiServices).mockClear()
+  vi.mocked(getServerStackApiNodes).mockClear()
+  await w.findAll('.header-actions button').find((b) => b.text().includes('刷新'))!.trigger('click')
+  await flushPromises()
+  expect(vi.mocked(getServerStackApiServices).mock.calls.map((call) => call[0]).sort()).toEqual(['s1', 's2'])
+  for (const call of vi.mocked(getServerStackApiServices).mock.calls) {
+    expect(call[2]).toBe(true)
+  }
+  expect(getServerStackApiNodes).toHaveBeenCalledWith('s1', expect.any(Object), true)
+  expect(getServerStackApiNodes).toHaveBeenCalledWith('s2', expect.any(Object), false)
 })

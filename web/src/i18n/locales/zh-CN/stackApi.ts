@@ -12,6 +12,8 @@ export default {
   start: 'Start',
   startDone: 'Start 已执行',
   statusStopped: 'Stopped',
+  refresh: 'Refresh',
+  refreshServerAria: '刷新服务器 {name} 的信息',
   selectAllAria: '选择当前 Stack 的全部实例',
   selectRowAria: '选择实例 {name}',
   bulkPartial: '部分实例操作失败',
