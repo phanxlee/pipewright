@@ -53,7 +53,7 @@ func setupServerAPI(t *testing.T, dialer target.SSHDialer) (*httptest.Server, *h
 	}
 	v := vault.New(st.DB, testMasterKey())
 	tsvc := target.New(st.DB, v, dialer)
-	srv := httptest.NewServer(New(testWebFSAuth(), svc, WithVault(v), WithServers(tsvc), WithStackAPICache(st.DB)))
+	srv := httptest.NewServer(New(testWebFSAuth(), svc, WithVault(v), WithServers(tsvc), WithStackAPICache(st.DB), WithStackServices(st.DB)))
 	t.Cleanup(srv.Close)
 
 	client := newTestClient(t)

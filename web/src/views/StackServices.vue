@@ -1,0 +1,790 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useSessionStore } from '../stores/session'
+import { usePermissionStore } from '../stores/permissions'
+import { HttpError, type HttpOptions } from '../api/http'
+import { listServers, type Server } from '../api/servers'
+import {
+  createStackService,
+  deleteStackService,
+  listStackServices,
+  stackServiceAction,
+  updateStackService,
+  type StackServiceActionKind,
+  type StackServiceDeployScript,
+  type StackServiceInput,
+  type StackServiceRecord,
+} from '../api/stackServices'
+import { useToast } from '../composables/useToast'
+import AppSelect from '../components/ui/AppSelect.vue'
+import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
+
+const { t } = useI18n()
+const session = useSessionStore()
+const permissions = usePermissionStore()
+const toast = useToast()
+
+let generation = 0
+let requestSequence = 0
+let controller = new AbortController()
+
+function requestOptions(): HttpOptions {
+  const team = permissions.activeTeam
+  return {
+    signal: controller.signal,
+    headers: session.user?.multiTenant ? { 'X-Pipewright-Team': team } : undefined,
+    throwOnUnauthorized: true,
+  }
+}
+
+// 与 Stack-API 节点 TAB 一致的 hostname 排序规则。
+function hostnameSortParts(hostname: string): { prefix: string; tail: string; full: string } {
+  const short = (hostname || '').trim().split('.')[0]!.toLowerCase()
+  const idx = short.lastIndexOf('-')
+  if (idx >= 0) {
+    return { prefix: short.slice(0, idx), tail: short.slice(idx + 1), full: short }
+  }
+  return { prefix: short, tail: '', full: short }
+}
+
+function naturalCompare(a: string, b: string): number {
+  const tokenize = (value: string): string[] => value.match(/\d+|\D+/g) ?? []
+  const at = tokenize(a)
+  const bt = tokenize(b)
+  const len = Math.max(at.length, bt.length)
+  for (let i = 0; i < len; i++) {
+    const av = at[i]
+    const bv = bt[i]
+    if (av === undefined) return -1
+    if (bv === undefined) return 1
+    const aNum = /^\d+$/.test(av)
+    const bNum = /^\d+$/.test(bv)
+    if (aNum && bNum) {
+      const an = Number(av)
+      const bn = Number(bv)
+      if (an !== bn) return an < bn ? -1 : 1
+      if (av.length !== bv.length) return av.length < bv.length ? -1 : 1
+    } else if (av !== bv) {
+      return av < bv ? -1 : 1
+    }
+  }
+  return 0
+}
+
+function compareStackHostnames(a: string, b: string): number {
+  const ap = hostnameSortParts(a)
+  const bp = hostnameSortParts(b)
+  if (ap.prefix !== bp.prefix) return ap.prefix < bp.prefix ? -1 : 1
+  const byTail = naturalCompare(ap.tail, bp.tail)
+  if (byTail !== 0) return byTail
+  if (ap.full !== bp.full) return ap.full < bp.full ? -1 : 1
+  return 0
+}
+
+const services = ref<StackServiceRecord[]>([])
+const servers = ref<Server[]>([])
+const loadState = ref<'loading' | 'idle' | 'error'>('loading')
+const loadError = ref('')
+
+const stackServers = computed(() =>
+  servers.value
+    .filter((s) => s.type === 'stack')
+    .slice()
+    .sort((a, b) => {
+      const byHost = compareStackHostnames(a.name || a.host, b.name || b.host)
+      if (byHost !== 0) return byHost
+      return a.host < b.host ? -1 : a.host > b.host ? 1 : 0
+    }),
+)
+
+const serverOptions = computed(() =>
+  stackServers.value.map((s) => ({
+    value: s.id,
+    label: s.name ? `${s.name} (${s.host})` : s.host,
+  })),
+)
+
+const serverLabelMap = computed(() => {
+  const map = new Map<string, string>()
+  for (const s of servers.value) {
+    map.set(s.id, s.name ? `${s.name} (${s.host})` : s.host)
+  }
+  return map
+})
+
+function serverLabel(serverId: string): string {
+  return serverLabelMap.value.get(serverId) ?? serverId
+}
+
+function errorDetail(err: unknown, fallback: string): string {
+  if (err instanceof HttpError) {
+    if (err.status === 0) return t('stackServices.errLoad')
+    return err.apiError?.message ?? fallback
+  }
+  return fallback
+}
+
+async function load(): Promise<void> {
+  if (!session.user || session.isNetworkError) return
+  const current = ++requestSequence
+  const identity = generation
+  const opts = requestOptions()
+  loadState.value = 'loading'
+  loadError.value = ''
+  try {
+    const [items, srvs] = await Promise.all([listStackServices(opts), listServers(opts)])
+    if (current !== requestSequence || identity !== generation) return
+    services.value = items
+    servers.value = srvs
+    loadState.value = 'idle'
+  } catch (err) {
+    if (current !== requestSequence || identity !== generation) return
+    loadState.value = 'error'
+    loadError.value = errorDetail(err, t('stackServices.errLoad'))
+  }
+}
+
+watch(
+  [() => session.user, () => session.isNetworkError, () => permissions.activeTeam],
+  () => {
+    controller.abort()
+    controller = new AbortController()
+    generation++
+    requestSequence++
+    services.value = []
+    servers.value = []
+    modalOpen.value = false
+    deleteOpen.value = false
+    if (session.user && !session.isNetworkError) void load()
+    else loadState.value = 'idle'
+  },
+  { flush: 'sync' },
+)
+
+onMounted(() => {
+  void load()
+})
+
+onBeforeUnmount(() => {
+  controller.abort()
+  generation++
+  requestSequence++
+})
+
+// ─── create / edit modal ────────────────────────────────────────────────────
+
+const deployScriptOptions: Array<{ value: StackServiceDeployScript; label: string }> = [
+  { value: 'deploy.sh', label: 'deploy.sh' },
+  { value: 'start.sh/stop.sh', label: 'start.sh/stop.sh' },
+]
+
+const modalOpen = ref(false)
+const modalMode = ref<'add' | 'edit'>('add')
+const editingId = ref('')
+const formBanner = ref('')
+const saving = ref(false)
+const form = ref({
+  name: '',
+  template: '',
+  serverId: '',
+  scriptPackage: '',
+  deployScript: 'deploy.sh' as StackServiceDeployScript,
+})
+const formErrors = ref({ name: '', template: '', serverId: '', scriptPackage: '' })
+
+function clearErrors(): void {
+  formErrors.value = { name: '', template: '', serverId: '', scriptPackage: '' }
+}
+
+function openAddModal(): void {
+  modalMode.value = 'add'
+  editingId.value = ''
+  form.value = {
+    name: '',
+    template: '',
+    serverId: stackServers.value[0]?.id ?? '',
+    scriptPackage: '',
+    deployScript: 'deploy.sh',
+  }
+  clearErrors()
+  formBanner.value = ''
+  modalOpen.value = true
+}
+
+function openEditModal(item: StackServiceRecord): void {
+  modalMode.value = 'edit'
+  editingId.value = item.id
+  form.value = {
+    name: item.name,
+    template: item.template,
+    serverId: item.serverId,
+    scriptPackage: item.scriptPackage,
+    deployScript: item.deployScript,
+  }
+  clearErrors()
+  formBanner.value = ''
+  modalOpen.value = true
+}
+
+function closeModal(): void {
+  if (saving.value) return
+  modalOpen.value = false
+}
+
+function validateForm(): boolean {
+  clearErrors()
+  let ok = true
+  const name = form.value.name.trim()
+  if (!name) {
+    formErrors.value.name = t('stackServices.errNameRequired')
+    ok = false
+  } else if (name === '.' || name === '..' || !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) {
+    formErrors.value.name = t('stackServices.errNameInvalid')
+    ok = false
+  }
+  if (!form.value.template.trim()) {
+    formErrors.value.template = t('stackServices.errTemplateRequired')
+    ok = false
+  }
+  if (!form.value.serverId) {
+    formErrors.value.serverId = t('stackServices.errServerRequired')
+    ok = false
+  }
+  const scriptPackage = form.value.scriptPackage.trim()
+  if (!scriptPackage) {
+    formErrors.value.scriptPackage = t('stackServices.errScriptPackageRequired')
+    ok = false
+  } else if (scriptPackage === '.' || scriptPackage === '..' || /[\\/\r\n]/.test(scriptPackage) || scriptPackage.includes('\u0000')) {
+    formErrors.value.scriptPackage = t('stackServices.errScriptPackageInvalid')
+    ok = false
+  }
+  return ok
+}
+
+async function handleSubmit(): Promise<void> {
+  if (saving.value || !validateForm()) return
+  saving.value = true
+  formBanner.value = ''
+  const identity = generation
+  const input: StackServiceInput = {
+    name: form.value.name.trim(),
+    template: form.value.template,
+    serverId: form.value.serverId,
+    scriptPackage: form.value.scriptPackage.trim(),
+    deployScript: form.value.deployScript,
+  }
+  try {
+    if (modalMode.value === 'add') {
+      const created = await createStackService(input, requestOptions())
+      if (identity !== generation) return
+      services.value = [...services.value, created].sort((a, b) => a.name.localeCompare(b.name))
+      toast.success(t('stackServices.pushDone'), { detail: created.name })
+    } else {
+      const updated = await updateStackService(editingId.value, input, requestOptions())
+      if (identity !== generation) return
+      services.value = services.value.map((item) => (item.id === updated.id ? updated : item))
+      toast.success(t('stackServices.saved'), { detail: updated.name })
+    }
+    modalOpen.value = false
+  } catch (err) {
+    if (identity !== generation) return
+    formBanner.value = errorDetail(err, t('stackServices.errSave'))
+  } finally {
+    if (identity === generation) saving.value = false
+  }
+}
+
+// ─── delete ─────────────────────────────────────────────────────────────────
+
+const deleteOpen = ref(false)
+const deleteTarget = ref<StackServiceRecord | null>(null)
+const deleteBanner = ref('')
+const deleting = ref(false)
+
+function openDeleteModal(item: StackServiceRecord): void {
+  deleteTarget.value = item
+  deleteBanner.value = ''
+  deleteOpen.value = true
+}
+
+function closeDeleteModal(): void {
+  if (deleting.value) return
+  deleteOpen.value = false
+  deleteTarget.value = null
+}
+
+async function confirmDelete(): Promise<void> {
+  if (!deleteTarget.value || deleting.value) return
+  const target = deleteTarget.value
+  const identity = generation
+  deleting.value = true
+  deleteBanner.value = ''
+  try {
+    await deleteStackService(target.id, requestOptions())
+    if (identity !== generation) return
+    services.value = services.value.filter((item) => item.id !== target.id)
+    deleteOpen.value = false
+    deleteTarget.value = null
+  } catch (err) {
+    if (identity !== generation) return
+    deleteBanner.value = errorDetail(err, t('stackServices.errDelete'))
+  } finally {
+    if (identity === generation) deleting.value = false
+  }
+}
+
+// ─── row actions ────────────────────────────────────────────────────────────
+
+const actionBusy = ref('')
+
+async function runAction(item: StackServiceRecord, action: StackServiceActionKind): Promise<void> {
+  const key = `${item.id}:${action}`
+  if (actionBusy.value) return
+  const identity = generation
+  actionBusy.value = key
+  try {
+    const result = await stackServiceAction(item.id, action, requestOptions())
+    if (identity !== generation) return
+    if (result.ok) {
+      const doneKey = action === 'push' ? 'stackServices.pushDone' : action === 'validate' ? 'stackServices.validateDone' : 'stackServices.deployDone'
+      toast.success(t(doneKey), { detail: result.output || item.name })
+    } else {
+      toast.error(t('stackServices.actionFailed'), { detail: result.error || item.name })
+    }
+  } catch (err) {
+    if (identity !== generation) return
+    toast.error(t('stackServices.actionFailed'), { detail: errorDetail(err, t('stackServices.errActionRetry')) })
+  } finally {
+    if (identity === generation && actionBusy.value === key) actionBusy.value = ''
+  }
+}
+</script>
+
+<template>
+  <div class="ss-root">
+    <div class="section-head">
+      <div class="section-head-text">
+        <h2 class="section-title">{{ t('stackServices.title') }}</h2>
+        <p class="section-desc">{{ t('stackServices.desc') }}</p>
+      </div>
+      <button type="button" class="btn-primary" @click="openAddModal">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+        {{ t('stackServices.add') }}
+      </button>
+    </div>
+
+    <div v-if="loadState === 'error'" class="banner banner--error" role="alert">
+      <span>{{ loadError }}</span>
+      <button type="button" class="banner-retry" @click="load">↻ {{ t('stackServices.retry') }}</button>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <span>{{ t('stackServices.registered') }}</span>
+        <span class="panel-meta">{{ t('stackServices.count', { n: services.length }) }}</span>
+      </div>
+
+      <template v-if="loadState === 'loading'">
+        <div v-for="i in 3" :key="i" class="skel-row" aria-hidden="true">
+          <SkeletonBlock :height="18" width="100%" />
+        </div>
+      </template>
+      <div v-else-if="loadState === 'idle' && services.length === 0" class="empty-row" role="status">
+        {{ t('stackServices.emptyList') }}
+      </div>
+      <div v-else class="table-wrap">
+        <table class="ss-table">
+          <thead>
+            <tr>
+              <th>{{ t('stackServices.colName') }}</th>
+              <th>{{ t('stackServices.colServer') }}</th>
+              <th>{{ t('stackServices.colScriptPackage') }}</th>
+              <th>{{ t('stackServices.colDeployScript') }}</th>
+              <th>{{ t('stackServices.colAction') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in services" :key="item.id">
+              <td class="mono ss-name">{{ item.name }}</td>
+              <td>{{ serverLabel(item.serverId) }}</td>
+              <td class="mono">{{ item.scriptPackage }}</td>
+              <td class="mono">{{ item.deployScript }}</td>
+              <td class="ss-actions">
+                <button type="button" class="btn-ghost btn-action" data-action="push" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'push')">{{ t('stackServices.actionPush') }}</button>
+                <button type="button" class="btn-ghost btn-action" data-action="validate" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'validate')">{{ t('stackServices.actionValidate') }}</button>
+                <button type="button" class="btn-ghost btn-action btn-action--primary" data-action="deploy" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'deploy')">{{ t('stackServices.actionDeploy') }}</button>
+                <button type="button" class="btn-ghost" @click="openEditModal(item)">{{ t('stackServices.editButton') }}</button>
+                <button type="button" class="btn-ghost btn-danger" @click="openDeleteModal(item)">{{ t('stackServices.deleteButton') }}</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <Teleport to="body">
+      <div v-if="modalOpen" class="modal-backdrop" @click.self="closeModal">
+        <div class="modal modal--wide" role="dialog" aria-modal="true" aria-labelledby="stack-service-modal-title">
+          <h3 id="stack-service-modal-title" class="modal-title">
+            {{ modalMode === 'add' ? t('stackServices.add') : t('stackServices.edit') }}
+          </h3>
+          <div v-if="formBanner" class="banner banner--error" role="alert">{{ formBanner }}</div>
+          <form class="ss-form" @submit.prevent="handleSubmit">
+            <label class="field">
+              <span class="field-label">{{ t('stackServices.fieldName') }}</span>
+              <input v-model="form.name" class="field-input" type="text" autocomplete="off" />
+              <span v-if="formErrors.name" class="field-error">{{ formErrors.name }}</span>
+            </label>
+
+            <label class="field">
+              <span class="field-label">{{ t('stackServices.fieldTemplate') }}</span>
+              <textarea
+                v-model="form.template"
+                class="field-input ss-template"
+                rows="20"
+                :placeholder="t('stackServices.templatePlaceholder')"
+                spellcheck="false"
+              />
+              <span v-if="formErrors.template" class="field-error">{{ formErrors.template }}</span>
+            </label>
+
+            <label class="field">
+              <span class="field-label">{{ t('stackServices.fieldServer') }}</span>
+              <AppSelect
+                v-model="form.serverId"
+                :options="serverOptions"
+                :placeholder="t('stackServices.selectServer')"
+                min-width="100%"
+                portal
+              />
+              <span v-if="stackServers.length === 0" class="field-hint">{{ t('stackServices.noStackServers') }}</span>
+              <span v-if="formErrors.serverId" class="field-error">{{ formErrors.serverId }}</span>
+            </label>
+
+            <label class="field">
+              <span class="field-label">{{ t('stackServices.fieldScriptPackage') }}</span>
+              <input v-model="form.scriptPackage" class="field-input" type="text" autocomplete="off" />
+              <span v-if="formErrors.scriptPackage" class="field-error">{{ formErrors.scriptPackage }}</span>
+            </label>
+
+            <div class="field">
+              <span class="field-label">{{ t('stackServices.fieldDeployScript') }}</span>
+              <div class="deploy-options">
+                <label
+                  v-for="opt in deployScriptOptions"
+                  :key="opt.value"
+                  class="deploy-option"
+                  :class="{ 'deploy-option--active': form.deployScript === opt.value }"
+                >
+                  <input v-model="form.deployScript" type="radio" name="deployScript" :value="opt.value" />
+                  <span class="mono">{{ opt.label }}</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="modal-actions">
+              <button type="button" class="btn-ghost" :disabled="saving" @click="closeModal">{{ t('stackServices.cancel') }}</button>
+              <button type="submit" class="btn-primary" :disabled="saving">
+                {{ saving ? t('stackServices.saving') : t('stackServices.save') }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div v-if="deleteOpen && deleteTarget" class="modal-backdrop" @click.self="closeDeleteModal">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="stack-service-delete-title">
+          <h3 id="stack-service-delete-title" class="modal-title">{{ t('stackServices.deleteTitle') }}</h3>
+          <div v-if="deleteBanner" class="banner banner--error" role="alert">{{ deleteBanner }}</div>
+          <p class="modal-text">{{ t('stackServices.deleteConfirm', { name: deleteTarget.name }) }}</p>
+          <div class="modal-actions">
+            <button type="button" class="btn-ghost" :disabled="deleting" @click="closeDeleteModal">{{ t('stackServices.cancel') }}</button>
+            <button type="button" class="btn-primary btn-danger" :disabled="deleting" @click="confirmDelete">
+              {{ deleting ? t('stackServices.deleting') : t('stackServices.confirmDelete') }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+  </div>
+</template>
+
+<style scoped>
+.ss-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--settings-page-gap, 20px);
+  padding: 24px;
+}
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 24px;
+}
+.section-title {
+  margin: 0;
+  font-size: var(--text-h2, 1.25rem);
+  font-weight: 700;
+  color: var(--color-text);
+}
+.section-desc {
+  margin: 6px 0 0;
+  font-size: var(--text-label);
+  color: var(--color-dim);
+}
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: #fff;
+  background: var(--color-primary);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.btn-ghost {
+  padding: 6px 10px;
+  font-size: var(--text-label);
+  font-weight: 500;
+  color: var(--color-dim);
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn-ghost:hover:not(:disabled) {
+  color: var(--color-text);
+  border-color: var(--color-dim);
+}
+.btn-ghost:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.btn-danger {
+  color: var(--color-danger, #d4503e);
+  border-color: color-mix(in oklch, var(--color-danger, #d4503e) 45%, var(--color-border));
+}
+.btn-action--primary {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  font-size: var(--text-label);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+.banner--error {
+  color: var(--color-danger, #d4503e);
+  background: var(--color-red-soft, transparent);
+  border-color: color-mix(in oklch, var(--color-danger, #d4503e) 35%, transparent);
+}
+.banner-retry {
+  color: inherit;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-weight: 600;
+}
+.panel {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg, 12px);
+  overflow: hidden;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--color-dim);
+  border-bottom: 1px solid var(--color-border);
+}
+.panel-meta {
+  font-size: var(--text-micro);
+  color: var(--color-faint);
+  font-weight: 400;
+}
+.table-wrap {
+  overflow-x: auto;
+}
+.ss-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-label);
+  text-align: left;
+}
+.ss-table th {
+  padding: 10px 14px;
+  font-size: var(--text-caps, 0.72rem);
+  letter-spacing: 0.04em;
+  color: var(--color-faint);
+  background: var(--color-inset);
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+.ss-table td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: middle;
+  color: var(--color-dim);
+}
+.ss-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.ss-table tbody tr:hover td {
+  background: var(--color-card-2);
+}
+.mono {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--color-text);
+}
+.ss-name {
+  font-weight: 600;
+}
+.ss-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.skel-row,
+.empty-row {
+  padding: 14px 16px;
+  color: var(--color-faint);
+  font-size: var(--text-label);
+}
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in oklch, var(--color-text) 40%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  z-index: 100;
+}
+.modal {
+  width: 100%;
+  max-width: 560px;
+  max-height: 92vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 24px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg, 12px);
+  box-shadow: var(--shadow-lg, 0 24px 60px rgba(0, 0, 0, 0.24));
+}
+.modal--wide {
+  max-width: min(900px, 94vw);
+}
+.modal-title {
+  margin: 0;
+  font-size: var(--settings-dialog-title-size, 1.1rem);
+  font-weight: 700;
+  color: var(--color-text);
+}
+.modal-text {
+  margin: 0;
+  font-size: var(--text-label);
+  color: var(--color-dim);
+}
+.ss-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.field-label {
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--color-dim);
+}
+.field-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  font-size: var(--text-label);
+  color: var(--color-text);
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+.field-input:focus {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -1px;
+}
+.ss-template {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-label);
+  line-height: 1.45;
+  resize: vertical;
+  min-height: calc(20 * 1.45em + 18px);
+}
+.field-error {
+  font-size: var(--text-micro);
+  color: var(--color-danger, #d4503e);
+}
+.field-hint {
+  font-size: var(--text-micro);
+  color: var(--color-faint);
+}
+.deploy-options {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.deploy-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  font-size: var(--text-label);
+  color: var(--color-dim);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.deploy-option--active {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+</style>

@@ -215,23 +215,25 @@ describe('stack server manager status tags', () => {
         id: 's1',
         name: 'Stack Host',
         type: 'stack',
-        host: '10.0.0.12',
-        managers: '10.0.0.11:L:R,10.0.0.12:F:R,10.0.0.13:F:U',
+        host: '10.0.0.2',
+        managers: '10.0.0.13:F:U,10.0.0.11:L:R,10.0.0.2:F:R',
       },
     ])
     const w = view()
     await flushPromises()
     const items = w.findAll('.manager-item')
     expect(items).toHaveLength(3)
-    expect(items[0]!.text()).toContain('10.0.0.11')
-    expect(items[0]!.text()).toContain('Leader')
+    expect(items[0]!.text()).toContain('10.0.0.2')
     expect(items[0]!.text()).toContain('可达')
-    expect(items[0]!.find('.manager-tag--current').exists()).toBe(false)
-    expect(items[1]!.text()).toContain('10.0.0.12')
-    expect(items[1]!.text()).not.toContain('Leader')
-    expect(items[1]!.get('.manager-tag--current').text()).toBe('当前节点')
+    expect(items[0]!.find('.manager-tag--current').exists()).toBe(true)
+    expect(items[1]!.text()).toContain('10.0.0.11')
+    expect(items[1]!.text()).toContain('Leader')
+    expect(items[1]!.text()).toContain('可达')
+    expect(items[1]!.find('.manager-tag--current').exists()).toBe(false)
     expect(items[2]!.text()).toContain('10.0.0.13')
+    expect(items[2]!.text()).not.toContain('Leader')
     expect(items[2]!.text()).toContain('不可达')
+    expect(items[0]!.get('.manager-tag--current').text()).toBe('当前节点')
     expect(w.findAll('.manager-tag--current')).toHaveLength(1)
     const addr = w.get('.server-addr').text()
     expect(addr.indexOf('🔑')).toBeLessThan(addr.indexOf('10.0.0.11'))

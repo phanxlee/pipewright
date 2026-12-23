@@ -202,11 +202,6 @@ export interface ServerStackServices {
   collectedAt: string
 }
 
-/** List swarm services on one stack node (`docker service ls`, read-only). */
-export async function getServerStackServices(id: string, options?: HttpOptions): Promise<ServerStackServices> {
-  return http.get<ServerStackServices>(`/api/servers/${id}/stack-services`, options)
-}
-
 export type StackServiceAction = 'restart' | 'stop'
 
 export interface StackServiceActionInput {
@@ -228,15 +223,6 @@ export interface StackServiceActionResult {
   ok: boolean
   output: string
   error: string
-}
-
-/** Restart a task via node label remove/poll Shutdown/label add, or stop its container on its node. */
-export async function stackServiceAction(
-  id: string,
-  input: StackServiceActionInput,
-  options?: HttpOptions,
-): Promise<StackServiceActionResult> {
-  return http.post<StackServiceActionResult>(`/api/servers/${id}/stack-services/action`, input, options)
 }
 
 // ─── Stack-API (Docker Engine API) ──────────────────────────────────────────

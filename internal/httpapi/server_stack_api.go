@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -385,8 +386,37 @@ func stackAPIManagerHost(addr string) string {
 
 // stackAPIManagersFromNodes 从 NodeList 结果中提取所有 Role=manager 节点的 ManagerStatus,
 // 序列化为 host:L|F:R|U,...(L=Leader,F=非Leader;R=reachable,U=其他)。
+func stackAPIIPCompare(a, b string) int {
+	ia, ib := net.ParseIP(a), net.ParseIP(b)
+	if ia != nil && ib != nil {
+		a4, b4 := ia.To4(), ib.To4()
+		if a4 != nil && b4 != nil {
+			return bytes.Compare(a4, b4)
+		}
+		if a4 == nil && b4 == nil {
+			return bytes.Compare(ia.To16(), ib.To16())
+		}
+		if a4 != nil {
+			return -1
+		}
+		return 1
+	}
+	if ia != nil {
+		return -1
+	}
+	if ib != nil {
+		return 1
+	}
+	return strings.Compare(a, b)
+}
+
 func stackAPIManagersFromNodes(nodes []swarm.Node) string {
-	parts := make([]string, 0)
+	type managerEntry struct {
+		host   string
+		leader bool
+		reach  bool
+	}
+	entries := make([]managerEntry, 0)
 	for _, node := range nodes {
 		if node.Spec.Role != swarm.NodeRoleManager || node.ManagerStatus == nil {
 			continue
@@ -395,15 +425,29 @@ func stackAPIManagersFromNodes(nodes []swarm.Node) string {
 		if host == "" {
 			continue
 		}
+		entries = append(entries, managerEntry{
+			host:   host,
+			leader: node.ManagerStatus.Leader,
+			reach:  strings.EqualFold(string(node.ManagerStatus.Reachability), "reachable"),
+		})
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		if cmp := stackAPIIPCompare(entries[i].host, entries[j].host); cmp != 0 {
+			return cmp < 0
+		}
+		return entries[i].host < entries[j].host
+	})
+	parts := make([]string, 0, len(entries))
+	for _, entry := range entries {
 		leader := "F"
-		if node.ManagerStatus.Leader {
+		if entry.leader {
 			leader = "L"
 		}
 		reach := "U"
-		if strings.EqualFold(string(node.ManagerStatus.Reachability), "reachable") {
+		if entry.reach {
 			reach = "R"
 		}
-		parts = append(parts, host+":"+leader+":"+reach)
+		parts = append(parts, entry.host+":"+leader+":"+reach)
 	}
 	return strings.Join(parts, ",")
 }

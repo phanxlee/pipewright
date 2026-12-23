@@ -2,37 +2,15 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-	"github.com/huangchengsir/pipewright/internal/audit"
 	"github.com/huangchengsir/pipewright/internal/target"
 )
 
-// Stack 页 task 级动作:
-//   - Restart:移除节点约束 label → 轮询 `docker service ps <service>` 确认任务进入
-//     Shutdown → 重新添加 `stack=<stack name>` label 触发服务重新拉起。
-//   - Stop:仅移除节点约束 label;Docker Swarm 会自动删除该节点上的 service 容器。
-//
-// (`docker service update` 不支持 --task-id,不能用于按 task 重启。)
-//
-// AC-SEC-02:所有外部输入经严格 ASCII 白名单校验后才进入 argv;命令以参数数组经 SSH 执行,
-// 不拼接 shell 字符串。远端节点上的 docker 命令经 `ssh <node> <单条远端命令>` 执行,
-// 其中 service/container 名同样经过白名单校验。
-//
-// 写操作:过鉴权(container.operate)+ CSRF + 审计;SSH/命令失败 → 200 + ok:false + 人读
-// error,不 500;绝不回显凭据。
-
-const (
-	stackServiceActionTimeout = 60 * time.Second
-	stackShutdownWaitTimeout  = 30 * time.Second
-)
-
+// 原 SSH Stack 页已移除;此处仅保留 Stack-API 动作复用的公共校验/命令结果类型。
 // stackShutdownPollInterval 可在测试中缩短。
 var stackShutdownPollInterval = 1 * time.Second
 
@@ -44,9 +22,9 @@ var (
 type stackServiceActionRequest struct {
 	Action    string `json:"action"`              // restart|stop
 	Service   string `json:"service"`             // docker service ls 的 NAME = <stack name>_<service name>
-	StackName string `json:"stackName,omitempty"` // restart/stop 必填:docker stack ls 的 NAME
-	TaskID    string `json:"taskId,omitempty"`    // restart 必填:docker service ps 的 ID
-	Node      string `json:"node,omitempty"`      // restart/stop 必填:task 所在节点名
+	StackName string `json:"stackName,omitempty"` // restart/stop 必填
+	TaskID    string `json:"taskId,omitempty"`    // restart 必填
+	Node      string `json:"node,omitempty"`      // restart/stop 必填
 }
 
 type stackServiceActionDTO struct {
@@ -86,39 +64,6 @@ func validateStackServiceAction(req stackServiceActionRequest) (int, string) {
 	return 0, ""
 }
 
-func cmdDockerServicePSStatus(service string) []string {
-	return []string{
-		"docker", "service", "ps",
-		"--format", `{{.ID}}\t{{.Node}}\t{{.DesiredState}}\t{{.CurrentState}}`,
-		service,
-	}
-}
-
-// stackTaskIsShutdown 确认 docker service ps 输出中目标 TaskID 已进入 Shutdown 状态
-// (DESIRED STATE 为 Shutdown 或 CURRENT STATE 以 Shutdown 开头)。
-func stackTaskIsShutdown(out, taskID string) bool {
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimRight(line, "\r")
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		fields := strings.Split(line, "\t")
-		field := func(i int) string {
-			if i < len(fields) {
-				return strings.TrimSpace(fields[i])
-			}
-			return ""
-		}
-		if field(0) != taskID {
-			continue
-		}
-		if field(2) == "Shutdown" || strings.HasPrefix(field(3), "Shutdown") {
-			return true
-		}
-	}
-	return false
-}
-
 // stackActionCmdResult 把单条命令的成功/失败统一成人读结果;error 仅返回传输/定位错误。
 func stackActionCmdResult(ctx context.Context, svc target.Service, id string, cmd []string) (ok bool, output, errText string, err error) {
 	res, e := svc.Exec(ctx, id, cmd)
@@ -140,154 +85,3 @@ func stackActionCmdResult(ctx context.Context, svc target.Service, id string, cm
 
 // listNodeServiceContainers 在任务所在节点上执行 `docker ps --format 'table {{.Names}}' | grep <stack name>`
 // 获取匹配容器名;只保留通过白名单校验的名称。
-// makeStackServiceActionHandler 返回 POST /api/servers/{id}/stack-services/action
-// (认证 + CSRF;写操作;鉴权 container.operate)。
-func makeStackServiceActionHandler(svc target.Service, aud audit.Recorder) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if svc == nil {
-			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
-			return
-		}
-		id := chi.URLParam(r, "id")
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
-		var req stackServiceActionRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
-			return
-		}
-		if status, msg := validateStackServiceAction(req); status != 0 {
-			writeError(w, status, "invalid_stack", msg)
-			return
-		}
-		if _, err := svc.Get(r.Context(), id); err != nil {
-			writeServerError(w, err)
-			return
-		}
-
-		out := stackServiceActionDTO{ServerID: id, Service: req.Service, Action: req.Action}
-		auditOp := func(ok bool) {
-			detail := map[string]any{"service": req.Service, "action": req.Action, "ok": ok}
-			if req.TaskID != "" {
-				detail["taskId"] = req.TaskID
-			}
-			if req.StackName != "" {
-				detail["stackName"] = req.StackName
-			}
-			if req.Node != "" {
-				detail["node"] = req.Node
-			}
-			recordAudit(r.Context(), aud, audit.Entry{
-				Actor:      auditActor,
-				Action:     audit.ActionStackOp,
-				TargetType: audit.TargetServer,
-				TargetID:   id,
-				Detail:     detail,
-				IP:         clientIP(r),
-			})
-		}
-		fail := func(errText string) {
-			out.OK = false
-			out.Error = truncateLog(errText, 1024)
-			auditOp(false)
-			writeJSON(w, http.StatusOK, out)
-		}
-		execFailure := func(err error) {
-			if errors.Is(err, target.ErrNotFound) {
-				writeServerError(w, err)
-				return
-			}
-			if errors.Is(err, target.ErrCredentialNotFound) || errors.Is(err, target.ErrVaultUnconfigured) {
-				auditOp(false)
-				writeServerError(w, err)
-				return
-			}
-			fail(humanServiceError(err))
-		}
-
-		cctx, cancel := context.WithTimeout(r.Context(), stackServiceActionTimeout)
-		defer cancel()
-
-		if req.Action == "restart" {
-			// 1) 移除节点上的部署约束 label(key=stack)。
-			rmOK, rmOut, rmErr, err := stackActionCmdResult(cctx, svc, id,
-				[]string{"docker", "node", "update", "--label-rm", "stack", req.Node})
-			if err != nil {
-				execFailure(err)
-				return
-			}
-			if !rmOK {
-				fail(rmErr)
-				return
-			}
-			outputs := []string{}
-			if rmOut != "" {
-				outputs = append(outputs, rmOut)
-			}
-
-			// 2) 轮询 docker service ps <service>,确认目标任务进入 Shutdown。
-			deadline := time.Now().Add(stackShutdownWaitTimeout)
-			psCmd := cmdDockerServicePSStatus(req.Service)
-			for {
-				psOK, psOut, psErr, err := stackActionCmdResult(cctx, svc, id, psCmd)
-				if err != nil {
-					execFailure(err)
-					return
-				}
-				if !psOK {
-					fail(psErr)
-					return
-				}
-				if stackTaskIsShutdown(psOut, req.TaskID) {
-					break
-				}
-				if time.Now().After(deadline) {
-					fail("等待任务进入 Shutdown 状态超时")
-					return
-				}
-				select {
-				case <-cctx.Done():
-					fail("等待任务进入 Shutdown 状态超时")
-					return
-				case <-time.After(stackShutdownPollInterval):
-				}
-			}
-
-			// 3) 重新添加 stack=<stack name> label,触发服务重新拉起。
-			addOK, addOut, addErr, err := stackActionCmdResult(cctx, svc, id,
-				[]string{"docker", "node", "update", "--label-add", "stack=" + req.StackName, req.Node})
-			if err != nil {
-				execFailure(err)
-				return
-			}
-			if !addOK {
-				fail(addErr)
-				return
-			}
-			if addOut != "" {
-				outputs = append(outputs, addOut)
-			}
-			out.OK = true
-			out.Output = truncateLog(strings.Join(outputs, "\n"), 4096)
-			auditOp(true)
-			writeJSON(w, http.StatusOK, out)
-			return
-		}
-
-		// Stop:仅移除节点约束 label(key=stack)。Docker Swarm 在 label 被删除后会立即自动
-		// 删除该节点上该 service 的容器,无需再 ssh 到节点执行 docker ps/stop。
-		labelOK, labelOut, labelErr, err := stackActionCmdResult(cctx, svc, id,
-			[]string{"docker", "node", "update", "--label-rm", "stack", req.Node})
-		if err != nil {
-			execFailure(err)
-			return
-		}
-		if !labelOK {
-			fail(labelErr)
-			return
-		}
-		out.OK = true
-		out.Output = labelOut
-		auditOp(true)
-		writeJSON(w, http.StatusOK, out)
-	}
-}

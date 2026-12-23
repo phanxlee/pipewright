@@ -24,7 +24,7 @@ export default {
     dora: 'DORA 指标',
     serverStatus: '服务器',
     containers: '容器',
-    stacks: 'Stack',
+    stackServices: 'Stack服务',
     stackApi: 'Stack-API',
     proxyOverview: '证书总览',
     previews: '预览环境',

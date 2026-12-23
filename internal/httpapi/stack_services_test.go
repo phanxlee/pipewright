@@ -1,0 +1,257 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/huangchengsir/pipewright/internal/target"
+)
+
+type stackServiceDialer struct {
+	calls      [][]string
+	uploadPath string
+	uploadBody string
+	result     *target.ExecResult
+}
+
+func (d *stackServiceDialer) Run(_ context.Context, _ string, _ target.SSHConfig, cmd []string) (*target.ExecResult, error) {
+	d.calls = append(d.calls, append([]string(nil), cmd...))
+	if d.result != nil {
+		cp := *d.result
+		return &cp, nil
+	}
+	return &target.ExecResult{ExitCode: 0}, nil
+}
+
+func (d *stackServiceDialer) RunStream(_ context.Context, _ string, _ target.SSHConfig, _ []string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("")), nil
+}
+
+func (d *stackServiceDialer) RunInteractive(_ context.Context, _ string, _ target.SSHConfig, _ []string) (target.Session, error) {
+	return nil, errors.New("not supported")
+}
+
+func (d *stackServiceDialer) RunWithStdin(_ context.Context, _ string, _ target.SSHConfig, cmd []string, stdin io.Reader) (*target.ExecResult, error) {
+	d.calls = append(d.calls, append([]string(nil), cmd...))
+	if len(cmd) > 0 {
+		d.uploadPath = cmd[len(cmd)-1]
+	}
+	raw, _ := io.ReadAll(stdin)
+	d.uploadBody = string(raw)
+	return &target.ExecResult{ExitCode: 0}, nil
+}
+
+func createStackServiceAPI(t *testing.T, client *http.Client, srvURL, csrf string, input map[string]any) (int, stackServiceRecord, []byte) {
+	t.Helper()
+	body, _ := json.Marshal(input)
+	resp := doJSON(t, client, http.MethodPost, srvURL+"/api/stack-services", csrf, string(body))
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var out stackServiceRecord
+	_ = json.Unmarshal(raw, &out)
+	return resp.StatusCode, out, raw
+}
+
+func TestStackServicesCRUDAndValidation(t *testing.T) {
+	withFakeStackAPIEngine(t, &fakeStackAPIEngine{}, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, &stackServiceDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	stackServerID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+	containerServerID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "container")
+
+	code, created, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name":          "comm-app",
+		"template":      "services:/n  app:/n    user: <username>\n",
+		"serverId":      stackServerID,
+		"scriptPackage": "stack-scripts.tar.gz",
+		"deployScript":  "deploy.sh",
+	})
+	if code != http.StatusCreated || created.ID == "" || created.Name != "comm-app" || created.ServerID != stackServerID ||
+		created.ScriptPackage != "stack-scripts.tar.gz" || created.DeployScript != "deploy.sh" ||
+		!strings.Contains(created.Template, "<username>") {
+		t.Fatalf("create stack service wrong: status=%d out=%+v raw=%s", code, created, raw)
+	}
+
+	resp, _ := clientHTTP.Get(srv.URL + "/api/stack-services")
+	listRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list status = %d: %s", resp.StatusCode, listRaw)
+	}
+	var list struct {
+		Items []stackServiceRecord `json:"items"`
+	}
+	_ = json.Unmarshal(listRaw, &list)
+	if len(list.Items) != 1 || list.Items[0].ID != created.ID || list.Items[0].Template != created.Template {
+		t.Fatalf("list stack services wrong: %+v", list)
+	}
+
+	// invalid deploy script / non-stack target.
+	if code, _, _ := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "bad", "template": "x", "serverId": stackServerID, "scriptPackage": "a.tar", "deployScript": "run.sh",
+	}); code != http.StatusBadRequest {
+		t.Fatalf("invalid deploy script status = %d, want 400", code)
+	}
+	if code, _, _ := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "bad2", "template": "x", "serverId": containerServerID, "scriptPackage": "a.tar", "deployScript": "deploy.sh",
+	}); code != http.StatusBadRequest {
+		t.Fatalf("non-stack target status = %d, want 400", code)
+	}
+	if code, _, _ := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "../bad", "template": "x", "serverId": stackServerID, "scriptPackage": "a.tar", "deployScript": "deploy.sh",
+	}); code != http.StatusBadRequest {
+		t.Fatalf("invalid name status = %d, want 400", code)
+	}
+
+	updateBody, _ := json.Marshal(map[string]any{
+		"name":          "comm-app",
+		"template":      "services:/n  app:/n    image: reg/app:1\n    user: <username>\n",
+		"serverId":      stackServerID,
+		"scriptPackage": "stack-scripts-v2.tar.gz",
+		"deployScript":  "start.sh/stop.sh",
+	})
+	resp = doJSON(t, clientHTTP, http.MethodPut, srv.URL+"/api/stack-services/"+created.ID, csrf, string(updateBody))
+	updRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var updated stackServiceRecord
+	_ = json.Unmarshal(updRaw, &updated)
+	if resp.StatusCode != http.StatusOK || updated.DeployScript != "start.sh/stop.sh" || updated.ScriptPackage != "stack-scripts-v2.tar.gz" || updated.ID != created.ID {
+		t.Fatalf("update stack service wrong: status=%d out=%+v raw=%s", resp.StatusCode, updated, updRaw)
+	}
+
+	resp = doJSON(t, clientHTTP, http.MethodDelete, srv.URL+"/api/stack-services/"+created.ID, csrf, "")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete status = %d, want 204", resp.StatusCode)
+	}
+	resp, _ = clientHTTP.Get(srv.URL + "/api/stack-services")
+	listRaw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	list.Items = nil
+	_ = json.Unmarshal(listRaw, &list)
+	if len(list.Items) != 0 {
+		t.Fatalf("list after delete not empty: %+v", list)
+	}
+}
+
+func TestStackServicesPushValidateDeployActions(t *testing.T) {
+	withFakeStackAPIEngine(t, &fakeStackAPIEngine{}, "127.0.0.1:2375")
+	dialer := &stackServiceDialer{}
+	srv, clientHTTP, csrf := setupServerAPI(t, dialer)
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	stackServerID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+	code, rec, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name":          "comm-app",
+		"template":      "services:/n  app:/n    user: <username>\n",
+		"serverId":      stackServerID,
+		"scriptPackage": "scripts.tar.gz",
+		"deployScript":  "deploy.sh",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create service failed: %d %s", code, raw)
+	}
+
+	action := func(act string) (stackServiceDefActionDTO, []byte) {
+		t.Helper()
+		resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/"+rec.ID+"/action", csrf, `{"action":"`+act+`"}`)
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		var out stackServiceDefActionDTO
+		_ = json.Unmarshal(body, &out)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s status = %d: %s", act, resp.StatusCode, body)
+		}
+		return out, body
+	}
+
+	// push: template <username> replaced and uploaded to /home/<appUser>/stack/<stack name>/compose.yml.
+	out, raw := action("push")
+	if !out.OK || out.Error != "" {
+		t.Fatalf("push failed: %+v %s", out, raw)
+	}
+	wantPath := "/home/commuser/stack/comm-app/compose.yml"
+	if dialer.uploadPath != wantPath || dialer.uploadBody != "services:/n  app:/n    user: commuser\n" {
+		t.Fatalf("push upload wrong: path=%q body=%q", dialer.uploadPath, dialer.uploadBody)
+	}
+
+	// validate: test -f compose path.
+	dialer.calls = nil
+	dialer.result = &target.ExecResult{ExitCode: 0}
+	out, _ = action("validate")
+	if !out.OK || out.Error != "" {
+		t.Fatalf("validate existing failed: %+v", out)
+	}
+	wantValidate := [][]string{{"test", "-f", wantPath}}
+	if !reflect.DeepEqual(dialer.calls, wantValidate) {
+		t.Fatalf("validate commands = %#v, want %#v", dialer.calls, wantValidate)
+	}
+	dialer.calls = nil
+	dialer.result = &target.ExecResult{ExitCode: 1}
+	out, _ = action("validate")
+	if out.OK || !strings.Contains(out.Error, "文件不存在") {
+		t.Fatalf("validate missing file wrong: %+v", out)
+	}
+
+	// deploy with deploy.sh -> deploy.sh start under sudo app user + cd.
+	dialer.calls = nil
+	dialer.result = &target.ExecResult{Stdout: "deployed", ExitCode: 0}
+	out, _ = action("deploy")
+	if !out.OK || out.Error != "" || out.Output != "deployed" {
+		t.Fatalf("deploy deploy.sh wrong: %+v", out)
+	}
+	if len(dialer.calls) != 1 || len(dialer.calls[0]) != 3 || dialer.calls[0][0] != "sh" || dialer.calls[0][1] != "-c" {
+		t.Fatalf("deploy command shape wrong: %#v", dialer.calls)
+	}
+	pipe := dialer.calls[0][2]
+	for _, part := range []string{
+		"cd /home/commuser/stack/comm-app || exit 1",
+		"set -e",
+		"/home/commuser/stack/comm-app/deploy.sh start",
+		"| sudo -n -i -u commuser -- sh -s",
+	} {
+		if !strings.Contains(pipe, part) {
+			t.Fatalf("deploy.sh command missing %q: %s", part, pipe)
+		}
+	}
+
+	// switch deploy script to start.sh/stop.sh -> executes start.sh.
+	updateBody, _ := json.Marshal(map[string]any{
+		"name":          "comm-app",
+		"template":      "services:/n  app:/n    user: <username>\n",
+		"serverId":      stackServerID,
+		"scriptPackage": "scripts.tar.gz",
+		"deployScript":  "start.sh/stop.sh",
+	})
+	resp := doJSON(t, clientHTTP, http.MethodPut, srv.URL+"/api/stack-services/"+rec.ID, csrf, string(updateBody))
+	resp.Body.Close()
+	dialer.calls = nil
+	dialer.result = &target.ExecResult{ExitCode: 0}
+	out, _ = action("deploy")
+	if !out.OK {
+		t.Fatalf("deploy start.sh wrong: %+v", out)
+	}
+	if len(dialer.calls) != 1 || len(dialer.calls[0]) != 3 || !strings.Contains(dialer.calls[0][2], "/home/commuser/stack/comm-app/start.sh") || strings.Contains(dialer.calls[0][2], "deploy.sh start") {
+		t.Fatalf("deploy start.sh command wrong: %#v", dialer.calls)
+	}
+
+	// missing app user rejected before remote execution.
+	noAppID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "")
+	_, noAppRec, _ := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "comm-app", "template": "x", "serverId": noAppID, "scriptPackage": "a.tar", "deployScript": "deploy.sh",
+	})
+	dialer.calls = nil
+	resp = doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/"+noAppRec.ID+"/action", csrf, `{"action":"deploy"}`)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var noAppOut stackServiceDefActionDTO
+	_ = json.Unmarshal(body, &noAppOut)
+	if noAppOut.OK || !strings.Contains(noAppOut.Error, "应用用户") || len(dialer.calls) != 0 {
+		t.Fatalf("missing app user should fail without exec: out=%+v calls=%#v", noAppOut, dialer.calls)
+	}
+}

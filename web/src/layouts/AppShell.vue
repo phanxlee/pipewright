@@ -15,6 +15,7 @@ import {
   Bell,
   Settings,
   Stack2,
+  Servicemark,
   Rocket,
   Browser,
   ChevronRight,
@@ -105,8 +106,8 @@ const navItems: NavItem[] = [
   { name: 'server-status', to: '/server-status', icon: Server,     labelKey: 'nav.serverStatus',  ariaKey: 'nav.serverStatus' },
   // 容器管理:跨服务器聚合容器总览 + 行内生命周期操作(docker over SSH)。
   { name: 'containers',    to: '/containers',    icon: Box,        labelKey: 'nav.containers',    ariaKey: 'nav.containers' },
-  // Stack 节点:仅展示属性为 stack 的服务器及其 docker service ls 服务清单。
-  { name: 'stacks',        to: '/stacks',        icon: Stack2,     labelKey: 'nav.stacks',        ariaKey: 'nav.stacks' },
+  // Stack服务:用户定义的 Stack 模板与部署脚本列表。
+  { name: 'stack-services', to: '/stack-services', icon: Servicemark, labelKey: 'nav.stackServices', ariaKey: 'nav.stackServices' },
   // Stack-API:同 Stack 页面能力,数据与动作改走 Docker Engine API。
   { name: 'stack-api',     to: '/stacks-api',    icon: Stack2,     labelKey: 'nav.stackApi',      ariaKey: 'nav.stackApi' },
   // R2 / E2.4: 证书总览大盘(跨主机跨域名一张表 + 到期高亮)。

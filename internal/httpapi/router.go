@@ -145,6 +145,7 @@ type options struct {
 	dnsProviders           dnsprovider.Service
 	previewEnvs            PreviewService
 	stackAPICacheDB        *sql.DB
+	stackServicesDB        *sql.DB
 }
 
 func WithSelfUpdate(s *selfupdate.Service) Option { return func(o *options) { o.selfUpdate = s } }
@@ -367,6 +368,11 @@ func WithStackAPICache(db *sql.DB) Option {
 	return func(o *options) { o.stackAPICacheDB = db }
 }
 
+// WithStackServices 注入「Stack服务」表存储(sqlite)。
+func WithStackServices(db *sql.DB) Option {
+	return func(o *options) { o.stackServicesDB = db }
+}
+
 // WithDeploy 注入部署执行服务(Story 4.2;internal/deploy,FR-10),挂载
 // POST /api/runs/{id}/deploy 路由(认证 + CSRF;本期同步执行返回最终 targets)。
 // 经 target.Exec 把产物按 type 部署到目标机(命令 array 化,AC-SEC-02);输出/message 绝无明文密钥。
@@ -456,6 +462,7 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		opt(&o)
 	}
 	stackCache := newStackAPICache(o.stackAPICacheDB)
+	stackServicesStore := newStackServiceStore(o.stackServicesDB)
 
 	// 更新检查器:进程级单例,内含 TTL 缓存(跨请求复用,避免反复点击打爆 GitHub 限流)。
 	updateChecker := version.NewCheckerWithSources(o.releaseSources, o.releaseSourceSettings)
@@ -866,10 +873,6 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		// Compose/Stacks —— 列表(只读)+ 部署(贴 yaml → up)+ start/stop/restart/down。
 		// 项目名严格白名单 + array 化;compose 内容经 Upload 落文件(非 shell 注入面)。写过 CSRF + 审计。
 		ar.Get("/servers/{id}/stacks", makeServerStacksHandler(target.ForContainerAction(sv, "container.inspect")))
-		// Stack 页节点服务清单:固定只读命令 `docker service ls`,不接受用户输入。
-		ar.Get("/servers/{id}/stack-services", makeServerStackServicesHandler(target.ForContainerAction(sv, "container.inspect")))
-		// Stack 页 task 级动作:Restart(node label-rm stack → service ps 确认 Shutdown → label-add stack=<stack>) / Stop(仅 node label-rm stack,Swarm 自动删除容器)。
-		ar.Post("/servers/{id}/stack-services/action", makeStackServiceActionHandler(target.ForContainerAction(sv, "container.operate"), aud))
 		// Stack-API 页:经 Docker Engine API(非 SSH)获取服务/task 列表与动作。
 		ar.Get("/servers/{id}/stack-api/services", makeServerStackAPIServicesHandler(target.ForContainerAction(sv, "container.inspect"), stackCache))
 		ar.Get("/servers/{id}/stack-api/nodes", makeServerStackAPINodesHandler(target.ForContainerAction(sv, "container.inspect"), stackCache))
@@ -877,6 +880,12 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		ar.Post("/servers/{id}/stack-api/stack-action", makeStackAPIStackActionHandler(target.ForContainerAction(sv, "container.operate"), stackCache, aud))
 		// 测试登记 Stack 服务器 Docker Engine API 可用性(GET http://<host>:2375/version)。
 		ar.Post("/servers/{id}/stack-api/test", makeStackAPITestHandler(target.ForContainerAction(sv, "container.inspect")))
+		// 「Stack服务」定义列表/编辑/删除 + 下发模板/校验环境/部署服务。
+		ar.Get("/stack-services", makeListStackServicesHandler(stackServicesStore))
+		ar.Post("/stack-services", makeCreateStackServiceHandler(stackServicesStore, sv, aud))
+		ar.Put("/stack-services/{id}", makeUpdateStackServiceHandler(stackServicesStore, sv, aud))
+		ar.Delete("/stack-services/{id}", makeDeleteStackServiceHandler(stackServicesStore, aud))
+		ar.Post("/stack-services/{id}/action", makeStackServiceDefActionHandler(stackServicesStore, sv, aud))
 		ar.Get("/servers/{id}/stacks/{name}", makeServerStackDetailHandler(target.ForContainerAction(sv, "container.inspect")))
 		ar.Post("/servers/{id}/stacks/deploy", makeStackDeployHandler(target.ForContainerAction(sv, "container.operate"), aud))
 		ar.Post("/servers/{id}/stacks/action", makeStackActionHandler(target.ForContainerAction(sv, "container.operate"), aud))

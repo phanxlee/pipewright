@@ -625,7 +625,6 @@ describe('remaining standalone terminal surface controls',()=>{
   })
 
   it.each([
-    ['stacks', 'stacks'],
     ['stack-api', 'stack-api'],
     ['containers', 'containers'],
     ['', 'server-status'],

@@ -997,7 +997,7 @@ func TestStackAPIManagersPersistedOnRegistrationAndEngineTest(t *testing.T) {
 		nodes: []swarm.Node{
 			mkManager("m1", "manager-1", "10.0.0.11:2377", true, "reachable"),
 			{ID: "w1", Spec: swarm.NodeSpec{Role: swarm.NodeRoleWorker}, Description: swarm.NodeDescription{Hostname: "worker-1"}},
-			mkManager("m2", "manager-2", "10.0.0.12:2377", false, "reachable"),
+			mkManager("m2", "manager-2", "10.0.0.2:2377", false, "reachable"),
 			mkManager("m3", "manager-3", "10.0.0.13:2377", false, "unreachable"),
 		},
 	}
@@ -1005,7 +1005,7 @@ func TestStackAPIManagersPersistedOnRegistrationAndEngineTest(t *testing.T) {
 	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
 	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
 	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "deploy")
-	wantManagers := "10.0.0.11:L:R,10.0.0.12:F:R,10.0.0.13:F:U"
+	wantManagers := "10.0.0.2:F:R,10.0.0.11:L:R,10.0.0.13:F:U"
 
 	getServer := func() serverDTO {
 		resp, _ := clientHTTP.Get(srv.URL + "/api/servers/" + id)

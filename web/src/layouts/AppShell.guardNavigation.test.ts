@@ -79,7 +79,7 @@ describe('Stack-API navigation prefix isolation', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/stacks', component: { template: '<div />' } },
+        { path: '/stack-services', component: { template: '<div />' } },
         { path: '/stacks-api', component: { template: '<div />' } },
         { path: '/:pathMatch(.*)*', component: { template: '<div />' } },
       ],
@@ -94,9 +94,9 @@ describe('Stack-API navigation prefix isolation', () => {
     await flushPromises()
     expect(wrapper.findAll('.nav-item--active').map((item) => item.attributes('href'))).toEqual(['/stacks-api'])
     expect(wrapper.findAll('.nav-item[aria-current="page"]').map((item) => item.attributes('href'))).toEqual(['/stacks-api'])
-    await router.push('/stacks')
+    await router.push('/stack-services')
     await flushPromises()
-    expect(wrapper.findAll('.nav-item--active').map((item) => item.attributes('href'))).toEqual(['/stacks'])
+    expect(wrapper.findAll('.nav-item--active').map((item) => item.attributes('href'))).toEqual(['/stack-services'])
     wrapper.unmount()
   })
 })

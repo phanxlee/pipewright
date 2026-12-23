@@ -25,7 +25,7 @@ const en: typeof zhCN = {
     dora: 'DORA Metrics',
     serverStatus: 'Servers',
     containers: 'Containers',
-    stacks: 'Stack',
+    stackServices: 'Stack Services',
     stackApi: 'Stack-API',
     proxyOverview: 'Certificates',
     previews: 'Previews',

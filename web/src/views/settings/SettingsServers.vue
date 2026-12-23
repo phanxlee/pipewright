@@ -459,6 +459,28 @@ interface ManagerStatusTag {
   reachable: boolean
 }
 
+function ipv4Number(host: string): number | null {
+  const parts = host.split('.')
+  if (parts.length !== 4) return null
+  let value = 0
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null
+    const n = Number(part)
+    if (n > 255) return null
+    value = value * 256 + n
+  }
+  return value
+}
+
+// manager 地址按 IP 数值排序(10.0.0.2 在 10.0.0.10 前),非 IPv4 回退字面排序。
+function compareManagerHosts(a: string, b: string): number {
+  const an = ipv4Number(a)
+  const bn = ipv4Number(b)
+  if (an !== null && bn !== null && an !== bn) return an < bn ? -1 : 1
+  if (a !== b) return a < b ? -1 : 1
+  return 0
+}
+
 // 解析服务器表缓存的 manager 状态:host:L|F:R|U,host:L|F:R|U
 function managerInfos(raw: string | undefined): ManagerStatusTag[] {
   if (!raw) return []
@@ -474,6 +496,7 @@ function managerInfos(raw: string | undefined): ManagerStatusTag[] {
       return { host, leader: leader === 'L', reachable: reach === 'R' }
     })
     .filter((item) => item.host !== '')
+    .sort((a, b) => compareManagerHosts(a.host, b.host))
 }
 
 function isCurrentManager(serverHost: string | undefined, managerHost: string): boolean {
