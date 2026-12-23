@@ -21,6 +21,7 @@ type serverDTO struct {
 	Port                      int    `json:"port"`
 	User                      string `json:"user"`
 	AppUser                   string `json:"appUser"`
+	Managers                  string `json:"managers"`
 	CredentialID              string `json:"credentialId"`
 	CredentialName            string `json:"credentialName"`
 	CreatedAt                 string `json:"createdAt"`
@@ -37,6 +38,7 @@ func toServerDTO(s *target.Server) serverDTO {
 		Port:           s.Port,
 		User:           s.User,
 		AppUser:        s.AppUser,
+		Managers:       s.Managers,
 		CredentialID:   s.CredentialID,
 		CredentialName: s.CredentialName,
 		CreatedAt:      s.CreatedAt.UTC().Format(time.RFC3339),
@@ -183,13 +185,13 @@ func makeCreateServerHandler(svc target.Service, cache *stackAPICache) http.Hand
 			writeServerError(w, err)
 			return
 		}
+		if s.Type == target.ServerTypeStack {
+			s.Managers = syncStackNodesForServer(r.Context(), svc, s, cache)
+		}
 		view, e := serverView(r.Context(), svc, s)
 		if e != nil {
 			writeServerError(w, e)
 			return
-		}
-		if s.Type == target.ServerTypeStack {
-			syncStackNodesForServer(r.Context(), s, cache)
 		}
 		writeJSON(w, http.StatusCreated, view)
 	}
@@ -230,17 +232,15 @@ func makeUpdateServerHandler(svc target.Service, cache *stackAPICache) http.Hand
 			writeServerError(w, err)
 			return
 		}
+		if s.Type == target.ServerTypeStack {
+			s.Managers = syncStackNodesForServer(r.Context(), svc, s, cache)
+		} else if cache != nil {
+			_ = cache.deleteServer(r.Context(), s.ID)
+		}
 		view, e := serverView(r.Context(), svc, s)
 		if e != nil {
 			writeServerError(w, e)
 			return
-		}
-		if cache != nil {
-			if s.Type == target.ServerTypeStack {
-				syncStackNodesForServer(r.Context(), s, cache)
-			} else {
-				_ = cache.deleteServer(r.Context(), s.ID)
-			}
 		}
 		writeJSON(w, http.StatusOK, view)
 	}

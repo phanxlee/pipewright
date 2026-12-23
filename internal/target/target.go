@@ -98,6 +98,8 @@ type Server struct {
 	Type string
 	// AppUser 是应用用户(用于 /home/<appUser>/stack/<stack path>/start.sh 等路径)。
 	AppUser string
+	// Managers 是缓存的管理节点状态:host:L|F:R|U,host:L|F:R|U。
+	Managers string
 	// CredentialName 是冗余只读展示名(join credentials),便于列表展示;非持久列。
 	CredentialName string
 	CreatedAt      time.Time
@@ -246,6 +248,26 @@ func New(db *sql.DB, v vault.Vault, dialer SSHDialer) Service {
 
 var reAppUser = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`)
 
+// StackManagersUpdater 是目标服务器服务的可选接口:缓存 Stack 服务器所属 Swarm 集群的 manager 状态。
+type StackManagersUpdater interface {
+	SetStackManagers(ctx context.Context, id, managers string) error
+}
+
+// SetStackManagers 写入服务器表 stack_managers 字段(host:L|F:R|U,...)。
+func (s *service) SetStackManagers(ctx context.Context, id, managers string) error {
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	res, err := configstate.Queryer(ctx, s.db).ExecContext(ctx,
+		`UPDATE servers SET stack_managers = ?, updated_at = ? WHERE id = ?`, managers, nowStr, id)
+	if err != nil {
+		return fmt.Errorf("target: update stack managers: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // normalizePort 归一端口:<=0 → DefaultPort。
 func normalizePort(p int) int {
 	if p <= 0 {
@@ -323,7 +345,7 @@ func (s *service) listAction(ctx context.Context, action string) ([]*Server, err
 		return nil, err
 	}
 	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
-		`SELECT s.id, s.name, s.host, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user,
+		`SELECT s.id, s.name, s.host, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user, s.stack_managers,
 		        COALESCE(c.name, ''), s.created_at, s.updated_at
 		 FROM servers s
 		 LEFT JOIN credentials c ON c.id = s.credential_id
@@ -358,7 +380,7 @@ func (s *service) getAction(ctx context.Context, action, id string) (*Server, er
 	}
 	args := append([]any{id}, predicate.Args...)
 	row := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
-		`SELECT s.id, s.name, s.host, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user,
+		`SELECT s.id, s.name, s.host, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user, s.stack_managers,
 		        COALESCE(c.name, ''), s.created_at, s.updated_at
 		 FROM servers s
 		 LEFT JOIN credentials c ON c.id = s.credential_id
@@ -814,7 +836,7 @@ func scanServer(sc scanner) (*Server, error) {
 	var srv Server
 	var createdStr, updatedStr string
 	if err := sc.Scan(
-		&srv.ID, &srv.Name, &srv.Host, &srv.Port, &srv.User, &srv.CredentialID, &srv.Type, &srv.AppUser,
+		&srv.ID, &srv.Name, &srv.Host, &srv.Port, &srv.User, &srv.CredentialID, &srv.Type, &srv.AppUser, &srv.Managers,
 		&srv.CredentialName, &createdStr, &updatedStr,
 	); err != nil {
 		return nil, err

@@ -206,3 +206,58 @@ describe('stack server Docker Engine API test', () => {
     expect(w.text()).toContain('Docker Engine API /version 返回状态 401')
   })
 })
+
+describe('stack server manager status tags', () => {
+  it('renders cached swarm manager tags and marks the current node', async () => {
+    vi.mocked(api.listServers).mockResolvedValue([
+      {
+        ...server,
+        id: 's1',
+        name: 'Stack Host',
+        type: 'stack',
+        host: '10.0.0.12',
+        managers: '10.0.0.11:L:R,10.0.0.12:F:R,10.0.0.13:F:U',
+      },
+    ])
+    const w = view()
+    await flushPromises()
+    const items = w.findAll('.manager-item')
+    expect(items).toHaveLength(3)
+    expect(items[0]!.text()).toContain('10.0.0.11')
+    expect(items[0]!.text()).toContain('Leader')
+    expect(items[0]!.text()).toContain('可达')
+    expect(items[0]!.find('.manager-tag--current').exists()).toBe(false)
+    expect(items[1]!.text()).toContain('10.0.0.12')
+    expect(items[1]!.text()).not.toContain('Leader')
+    expect(items[1]!.get('.manager-tag--current').text()).toBe('当前节点')
+    expect(items[2]!.text()).toContain('10.0.0.13')
+    expect(items[2]!.text()).toContain('不可达')
+    expect(w.findAll('.manager-tag--current')).toHaveLength(1)
+    const addr = w.get('.server-addr').text()
+    expect(addr.indexOf('🔑')).toBeLessThan(addr.indexOf('10.0.0.11'))
+  })
+
+  it('updates manager tags after the Docker Engine API test completes', async () => {
+    vi.mocked(api.listServers).mockResolvedValue([
+      { ...server, id: 's1', name: 'Stack Host', type: 'stack', host: '10.0.0.20' },
+    ])
+    vi.mocked(api.testServerStackApi).mockResolvedValue({
+      ok: true,
+      latencyMs: 3,
+      version: '27.1.1',
+      apiVersion: '1.46',
+      output: 'Docker Engine 27.1.1 (API 1.46)',
+      managers: '10.0.0.20:L:R,10.0.0.21:F:R',
+      error: null,
+    })
+    const w = view()
+    await flushPromises()
+    expect(w.find('.manager-list').exists()).toBe(false)
+    await w.findAll('button').find((b) => b.text() === '测试Docker Engine API')!.trigger('click')
+    await flushPromises()
+    expect(w.findAll('.manager-item')).toHaveLength(2)
+    expect(w.findAll('.manager-tag--leader')).toHaveLength(1)
+    expect(w.get('.manager-tag--current').text()).toBe('当前节点')
+    expect(w.get('.server-addr').text()).toContain('10.0.0.21')
+  })
+})

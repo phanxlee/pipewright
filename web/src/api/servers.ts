@@ -30,6 +30,8 @@ export interface Server {
   user: string
   /** Application user for stack scripts under /home/<appUser>/stack/... */
   appUser?: string
+  /** Cached Swarm manager statuses: host:L|F:R|U,... */
+  managers?: string
   /** Reference to a ssh_key credential — never the key material itself. */
   credentialId: string
   /** Redundant display name joined from credentials, for the list UI. */
@@ -95,6 +97,7 @@ export interface ServerEngineApiTestResult {
   version?: string
   apiVersion?: string
   output: string
+  managers?: string
   error: string | null
 }
 

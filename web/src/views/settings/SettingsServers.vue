@@ -453,6 +453,33 @@ async function handleTest(s: Server): Promise<void> {
   }
 }
 
+interface ManagerStatusTag {
+  host: string
+  leader: boolean
+  reachable: boolean
+}
+
+// 解析服务器表缓存的 manager 状态:host:L|F:R|U,host:L|F:R|U
+function managerInfos(raw: string | undefined): ManagerStatusTag[] {
+  if (!raw) return []
+  return raw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const parts = entry.split(':')
+      const reach = parts.pop() ?? ''
+      const leader = parts.pop() ?? ''
+      const host = parts.join(':')
+      return { host, leader: leader === 'L', reachable: reach === 'R' }
+    })
+    .filter((item) => item.host !== '')
+}
+
+function isCurrentManager(serverHost: string | undefined, managerHost: string): boolean {
+  return (serverHost ?? '').trim().toLowerCase() === managerHost.trim().toLowerCase()
+}
+
 // ─── test Docker Engine API (GET http://<host>:2375/version) ──────────────────
 
 async function handleEngineApiTest(s: Server): Promise<void> {
@@ -463,6 +490,11 @@ async function handleEngineApiTest(s: Server): Promise<void> {
     const result = await testServerStackApi(s.id, requestOptions())
     if (current !== generation || !permits('container.inspect', s.id)) return
     engineTestResults.value = { ...engineTestResults.value, [s.id]: result }
+    if (result.ok && result.managers !== undefined) {
+      servers.value = servers.value.map((item) =>
+        item.id === s.id ? { ...item, managers: result.managers } : item,
+      )
+    }
   } catch (err) {
     if (current !== generation || !permits('container.inspect', s.id)) return
     let message = t('settingsServers.errEngineTestRetry')
@@ -566,6 +598,19 @@ async function handleEngineApiTest(s: Server): Promise<void> {
             <div class="server-addr">
               <span class="mono">{{ s.user }}@{{ s.host }}:{{ s.port }}</span>
               <span class="cred-tag">🔑 {{ credentialLabel(s.credentialId) }}</span>
+              <span v-if="managerInfos(s.managers).length" class="manager-list">
+                <template v-for="(m, idx) in managerInfos(s.managers)" :key="m.host">
+                  <span v-if="idx > 0" class="manager-sep">,</span>
+                  <span class="manager-item">
+                    <span class="mono manager-host">{{ m.host }}</span>
+                    <span v-if="m.leader" class="manager-tag manager-tag--leader">{{ t('settingsServers.managerLeader') }}</span>
+                    <span class="manager-tag" :class="m.reachable ? 'manager-tag--reachable' : 'manager-tag--unreachable'">
+                      {{ m.reachable ? t('settingsServers.managerReachable') : t('settingsServers.managerUnreachable') }}
+                    </span>
+                    <span v-if="isCurrentManager(s.host, m.host)" class="manager-tag manager-tag--current">{{ t('settingsServers.currentNode') }}</span>
+                  </span>
+                </template>
+              </span>
             </div>
             <!-- test result -->
             <div
@@ -986,6 +1031,54 @@ async function handleEngineApiTest(s: Server): Promise<void> {
 }
 .cred-tag {
   color: var(--color-dim);
+}
+.manager-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.manager-sep {
+  color: var(--color-faint);
+}
+.manager-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.manager-host {
+  color: var(--color-dim);
+}
+.manager-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  font-size: var(--text-micro);
+  font-weight: 600;
+  line-height: 1.5;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.manager-tag--leader {
+  color: #b45309;
+  background: color-mix(in oklch, #f59e0b 14%, transparent);
+  border-color: color-mix(in oklch, #f59e0b 36%, transparent);
+}
+.manager-tag--reachable {
+  color: var(--color-success, #16a34a);
+  background: var(--color-green-soft, color-mix(in oklch, #16a34a 12%, transparent));
+  border-color: var(--color-green-line, color-mix(in oklch, #16a34a 32%, transparent));
+}
+.manager-tag--unreachable {
+  color: var(--color-danger, #d4503e);
+  background: var(--color-red-soft, transparent);
+  border-color: color-mix(in oklch, #d4503e 32%, transparent);
+}
+.manager-tag--current {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary);
 }
 .test-result {
   margin-top: 6px;

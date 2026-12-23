@@ -51,6 +51,8 @@ type stackAPINodesDTO struct {
 	Nodes       []stackAPINodeDTO `json:"nodes"`
 	CollectedAt string            `json:"collectedAt"`
 	Error       string            `json:"error,omitempty"`
+	// Managers 仅在服务端内部流转,格式 host:L|F:R|U,...;不随 Node TAB 响应输出。
+	Managers string `json:"-"`
 }
 
 // stackAPIClient 是 moby Client 中本模块用到的子集(便于测试注入 fake)。
@@ -367,6 +369,72 @@ func stackAPIManagerStatus(node swarm.Node) string {
 	return stackAPICapitalizeState(string(node.ManagerStatus.Reachability))
 }
 
+func stackAPIManagerHost(addr string) string {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return host
+	}
+	if i := strings.LastIndex(addr, ":"); i > 0 && strings.Count(addr, ":") == 1 {
+		return addr[:i]
+	}
+	return addr
+}
+
+// stackAPIManagersFromNodes 从 NodeList 结果中提取所有 Role=manager 节点的 ManagerStatus,
+// 序列化为 host:L|F:R|U,...(L=Leader,F=非Leader;R=reachable,U=其他)。
+func stackAPIManagersFromNodes(nodes []swarm.Node) string {
+	parts := make([]string, 0)
+	for _, node := range nodes {
+		if node.Spec.Role != swarm.NodeRoleManager || node.ManagerStatus == nil {
+			continue
+		}
+		host := stackAPIManagerHost(node.ManagerStatus.Addr)
+		if host == "" {
+			continue
+		}
+		leader := "F"
+		if node.ManagerStatus.Leader {
+			leader = "L"
+		}
+		reach := "U"
+		if strings.EqualFold(string(node.ManagerStatus.Reachability), "reachable") {
+			reach = "R"
+		}
+		parts = append(parts, host+":"+leader+":"+reach)
+	}
+	return strings.Join(parts, ",")
+}
+
+func stackAPISetManagersTarget(ctx context.Context, svc target.Service, id, managers string) bool {
+	if svc == nil {
+		return false
+	}
+	updater, ok := svc.(target.StackManagersUpdater)
+	if !ok {
+		return false
+	}
+	return updater.SetStackManagers(ctx, id, managers) == nil
+}
+
+// stackAPIListManagersFromEngine 通过 Engine API NodeList(GET /nodes) 获取 manager 状态。
+func stackAPIListManagersFromEngine(ctx context.Context, srv *target.Server) (string, bool) {
+	cli, err := stackAPIClientFactory(stackAPIHostPort(srv.Host))
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = cli.Close() }()
+	cctx, cancel := context.WithTimeout(ctx, stackAPIListTimeout)
+	defer cancel()
+	res, err := cli.NodeList(cctx, client.NodeListOptions{})
+	if err != nil {
+		return "", false
+	}
+	return stackAPIManagersFromNodes(res.Items), true
+}
+
 // collectStackAPINodes 通过 Engine API list node 获取集群全部节点,再逐个 inspect node
 // 取得节点 label 等详细信息。
 func collectStackAPINodes(ctx context.Context, srv *target.Server) stackAPINodesDTO {
@@ -389,6 +457,7 @@ func collectStackAPINodes(ctx context.Context, srv *target.Server) stackAPINodes
 		out.Error = stackAPIErrorText(err)
 		return out
 	}
+	out.Managers = stackAPIManagersFromNodes(list.Items)
 	nodes := make([]stackAPINodeDTO, 0, len(list.Items))
 	for _, listed := range list.Items {
 		inspect, err := cli.NodeInspect(cctx, listed.ID, client.NodeInspectOptions{})
@@ -425,17 +494,24 @@ func collectStackAPINodes(ctx context.Context, srv *target.Server) stackAPINodes
 
 // syncStackNodesForServer 在 Stack 服务器登记/修改时抓取 swarm 节点并写入 sqlite 缓存。
 // 抓取失败不阻塞服务器登记(缓存保留旧值/为空,可在节点 TAB 点击刷新重试)。
-func syncStackNodesForServer(ctx context.Context, srv *target.Server, cache *stackAPICache) {
+func syncStackNodesForServer(ctx context.Context, svc target.Service, srv *target.Server, cache *stackAPICache) string {
 	if cache == nil || srv == nil || srv.Type != target.ServerTypeStack {
-		return
+		if srv != nil {
+			return srv.Managers
+		}
+		return ""
 	}
 	cctx, cancel := context.WithTimeout(ctx, stackAPINodeSyncTimeout)
 	defer cancel()
 	out := collectStackAPINodes(cctx, srv)
 	if out.Error != "" {
-		return
+		return srv.Managers
 	}
 	_ = cache.replaceNodes(ctx, srv.ID, srv.Host, out.Nodes, out.CollectedAt)
+	if stackAPISetManagersTarget(ctx, svc, srv.ID, out.Managers) {
+		return out.Managers
+	}
+	return srv.Managers
 }
 
 func stackAPIStackIdentity(svc dockerServiceDTO) string {
@@ -578,6 +654,7 @@ func makeServerStackAPINodesHandler(svc target.Service, cache *stackAPICache) ht
 				if cache != nil {
 					_ = cache.replaceNodes(r.Context(), srv.ID, srv.Host, out.Nodes, out.CollectedAt)
 				}
+				_ = stackAPISetManagersTarget(r.Context(), svc, srv.ID, out.Managers)
 				writeJSON(w, http.StatusOK, out)
 				return
 			}
@@ -757,6 +834,7 @@ type stackAPIVersionDTO struct {
 	Version    string  `json:"version"`
 	APIVersion string  `json:"apiVersion"`
 	Output     string  `json:"output"`
+	Managers   string  `json:"managers,omitempty"`
 	Error      *string `json:"error"`
 }
 
@@ -829,6 +907,13 @@ func makeStackAPITestHandler(svc target.Service) http.HandlerFunc {
 		out.Output = "Docker Engine " + out.Version
 		if out.APIVersion != "" {
 			out.Output += " (API " + out.APIVersion + ")"
+		}
+		// 版本测试完成后,通过 Engine API /nodes 获取 manager 状态并写回服务器表。
+		out.Managers = srv.Managers
+		if managers, ok := stackAPIListManagersFromEngine(r.Context(), srv); ok {
+			if stackAPISetManagersTarget(r.Context(), svc, srv.ID, managers) {
+				out.Managers = managers
+			}
 		}
 		writeJSON(w, http.StatusOK, out)
 	}

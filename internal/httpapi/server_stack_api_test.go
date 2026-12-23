@@ -982,3 +982,79 @@ func TestStackAPIStackActionRestartAndMissingAppUser(t *testing.T) {
 		t.Fatalf("missing app user executed start.sh: %#v", calls)
 	}
 }
+
+func TestStackAPIManagersPersistedOnRegistrationAndEngineTest(t *testing.T) {
+	mkManager := func(id, hostname, addr string, leader bool, reachability swarm.Reachability) swarm.Node {
+		return swarm.Node{
+			ID:            id,
+			Spec:          swarm.NodeSpec{Role: swarm.NodeRoleManager, Availability: swarm.NodeAvailabilityActive},
+			Description:   swarm.NodeDescription{Hostname: hostname, Engine: swarm.EngineDescription{EngineVersion: "27.1.1"}},
+			Status:        swarm.NodeStatus{State: swarm.NodeStateReady, Addr: "10.0.0." + id[len(id)-1:]},
+			ManagerStatus: &swarm.ManagerStatus{Leader: leader, Reachability: reachability, Addr: addr},
+		}
+	}
+	fake := &fakeStackAPIEngine{
+		nodes: []swarm.Node{
+			mkManager("m1", "manager-1", "10.0.0.11:2377", true, "reachable"),
+			{ID: "w1", Spec: swarm.NodeSpec{Role: swarm.NodeRoleWorker}, Description: swarm.NodeDescription{Hostname: "worker-1"}},
+			mkManager("m2", "manager-2", "10.0.0.12:2377", false, "reachable"),
+			mkManager("m3", "manager-3", "10.0.0.13:2377", false, "unreachable"),
+		},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "deploy")
+	wantManagers := "10.0.0.11:L:R,10.0.0.12:F:R,10.0.0.13:F:U"
+
+	getServer := func() serverDTO {
+		resp, _ := clientHTTP.Get(srv.URL + "/api/servers/" + id)
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		var out serverDTO
+		_ = json.Unmarshal(raw, &out)
+		return out
+	}
+	if got := getServer().Managers; got != wantManagers {
+		t.Fatalf("managers after registration = %q, want %q", got, wantManagers)
+	}
+
+	// “测试Docker Engine API”完成后通过 /nodes(NodeList) 刷新 manager 状态并写回服务器表。
+	versionMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"Version":"27.1.1","ApiVersion":"1.46"}`))
+	}))
+	defer versionMock.Close()
+	oldEndpoint := stackAPIVersionEndpoint
+	stackAPIVersionEndpoint = func(string) string { return versionMock.URL + "/version" }
+	defer func() { stackAPIVersionEndpoint = oldEndpoint }()
+
+	fake.nodes = []swarm.Node{mkManager("m9", "manager-9", "10.0.0.20:2377", true, "reachable")}
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/test", csrf, "")
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var testOut stackAPIVersionDTO
+	if err := json.Unmarshal(raw, &testOut); err != nil {
+		t.Fatalf("unmarshal engine test: %v: %s", err, raw)
+	}
+	if !testOut.OK || testOut.Managers != "10.0.0.20:L:R" {
+		t.Fatalf("engine test managers wrong: %+v", testOut)
+	}
+	if got := getServer().Managers; got != "10.0.0.20:L:R" {
+		t.Fatalf("managers after engine test = %q, want 10.0.0.20:L:R", got)
+	}
+
+	// /nodes 失败时保留已有 managers,不影响版本可用性结果。
+	fake.nodeListErr = errors.New("nodes unavailable")
+	resp = doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/test", csrf, "")
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var failedNodes stackAPIVersionDTO
+	_ = json.Unmarshal(raw, &failedNodes)
+	if !failedNodes.OK || failedNodes.Managers != "10.0.0.20:L:R" {
+		t.Fatalf("engine test nodes failure should keep managers: %+v", failedNodes)
+	}
+	if got := getServer().Managers; got != "10.0.0.20:L:R" {
+		t.Fatalf("managers changed on /nodes failure: %q", got)
+	}
+}

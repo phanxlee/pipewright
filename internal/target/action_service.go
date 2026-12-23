@@ -90,6 +90,18 @@ func (s *actionService) AuthorizeTerminal(ctx context.Context, id string) error 
 	return AuthorizeTerminal(context.WithValue(s.bind(ctx, id), containerTerminalKey{}, id), s.Service, id)
 }
 
+// SetStackManagers forwards the optional manager-cache update after the same
+// container.inspect authorization used by Engine API test/node reads.
+func (s *actionService) SetStackManagers(ctx context.Context, id, managers string) error {
+	if err := s.authorize(ctx, id); err != nil {
+		return err
+	}
+	if updater, ok := s.Service.(StackManagersUpdater); ok {
+		return updater.SetStackManagers(s.bind(ctx, id), id, managers)
+	}
+	return nil
+}
+
 // CanRevealContainerConfig never widens a caller's container inspection scope.
 func CanRevealContainerConfig(ctx context.Context, svc Service, id string) bool {
 	if wrapped, ok := svc.(*actionService); ok {
