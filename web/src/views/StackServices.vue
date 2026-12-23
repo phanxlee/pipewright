@@ -321,22 +321,49 @@ async function handleSubmit(): Promise<void> {
 // ─── Swarm nodes: fetch / select / set deployment target labels ─────────────
 
 const swarmNodes = ref<DockerStackNode[]>([])
+const allSwarmNodes = ref<DockerStackNode[]>([])
 const selectedNodeIds = ref<string[]>([])
 const nodesFetched = ref(false)
 const loadingSwarmNodes = ref(false)
 const nodePickerOpen = ref(false)
+const nodeQuery = ref('')
 const labelBusy = ref(false)
 
 const selectedSwarmNodes = computed(() =>
   swarmNodes.value.filter((item) => selectedNodeIds.value.includes(item.nodeId)),
 )
 const canApplyNodeLabels = computed(() => nodesFetched.value && selectedNodeIds.value.length > 0 && !labelBusy.value)
+const filteredSwarmNodes = computed(() => {
+  const query = nodeQuery.value.trim().toLowerCase()
+  if (!query) return swarmNodes.value
+  return swarmNodes.value.filter((item) =>
+    (item.hostname || '').toLowerCase().includes(query) ||
+    (item.nodeIp || '').toLowerCase().includes(query),
+  )
+})
+
+const deploymentTargetNodes = computed(() => {
+  const stackName = form.value.name.trim()
+  if (!stackName) return []
+  return allSwarmNodes.value
+    .filter((item) => item.labels?.stack === stackName)
+    .slice()
+    .sort((a, b) => {
+      const byHost = compareStackHostnames(a.hostname || '', b.hostname || '')
+      if (byHost !== 0) return byHost
+      const ai = a.nodeId || ''
+      const bi = b.nodeId || ''
+      return ai < bi ? -1 : ai > bi ? 1 : 0
+    })
+})
 
 function resetSwarmNodes(): void {
   swarmNodes.value = []
+  allSwarmNodes.value = []
   selectedNodeIds.value = []
   nodesFetched.value = false
   nodePickerOpen.value = false
+  nodeQuery.value = ''
 }
 
 async function fetchSwarmNodes(): Promise<void> {
@@ -349,7 +376,8 @@ async function fetchSwarmNodes(): Promise<void> {
   try {
     const result = await getServerStackApiNodes(form.value.serverId, requestOptions(), true)
     if (identity !== generation) return
-    swarmNodes.value = (result.nodes ?? [])
+    allSwarmNodes.value = result.nodes ?? []
+    swarmNodes.value = allSwarmNodes.value
       .filter((item) => item.role === 'worker')
       .slice()
       .sort((a, b) => {
@@ -361,6 +389,7 @@ async function fetchSwarmNodes(): Promise<void> {
       })
     selectedNodeIds.value = []
     nodesFetched.value = true
+    nodeQuery.value = ''
     nodePickerOpen.value = swarmNodes.value.length > 0
   } catch (err) {
     if (identity !== generation) return
@@ -385,24 +414,36 @@ async function applyNodeLabels(action: 'add' | 'remove'): Promise<void> {
     toast.error(t('stackServices.labelActionFailed'), { detail: t('stackServices.errStackNameForLabel') })
     return
   }
+  const nodeById = new Map(allSwarmNodes.value.map((item) => [item.nodeId, item]))
+  // 已符合目标标签的节点不重复 label-add; 没有当前 stack 标签的节点不执行 label-rm。
+  const targetIds = selectedNodeIds.value.filter((nodeId) => {
+    const current = nodeById.get(nodeId)?.labels?.stack
+    return action === 'add' ? current !== stackName : current === stackName
+  })
+  if (targetIds.length === 0) {
+    toast.success(t(action === 'add' ? 'stackServices.setTargetDone' : 'stackServices.cancelTargetDone'), { detail: stackName })
+    return
+  }
   const identity = generation
   labelBusy.value = true
   try {
     const result = await updateStackNodeLabels(
       form.value.serverId,
-      { action, stackName, nodeIds: [...selectedNodeIds.value] },
+      { action, stackName, nodeIds: targetIds },
       requestOptions(),
     )
     if (identity !== generation) return
     if (result.ok) {
-      const selected = new Set(selectedNodeIds.value)
-      swarmNodes.value = swarmNodes.value.map((item) => {
+      const selected = new Set(targetIds)
+      const updateLabels = (item: DockerStackNode) => {
         if (!selected.has(item.nodeId)) return item
         const labels = { ...(item.labels || {}) }
         if (action === 'add') labels.stack = stackName
         else delete labels.stack
         return { ...item, labels }
-      })
+      }
+      swarmNodes.value = swarmNodes.value.map(updateLabels)
+      allSwarmNodes.value = allSwarmNodes.value.map(updateLabels)
       toast.success(t(action === 'add' ? 'stackServices.setTargetDone' : 'stackServices.cancelTargetDone'), { detail: stackName })
     } else {
       toast.error(t('stackServices.labelActionFailed'), { detail: result.error || stackName })
@@ -591,6 +632,22 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
               <span v-if="formErrors.serverId" class="field-error">{{ formErrors.serverId }}</span>
             </div>
 
+            <div v-if="nodesFetched" class="field target-nodes-field">
+              <span class="field-label">{{ t('stackServices.targetNodesTitle') }}</span>
+              <div v-if="deploymentTargetNodes.length" class="target-node-list">
+                <button
+                  v-for="item in deploymentTargetNodes"
+                  :key="item.nodeId"
+                  type="button"
+                  class="target-node-chip"
+                  tabindex="-1"
+                >
+                  <span class="mono">{{ item.hostname || item.nodeId }}</span>
+                  <span class="mono target-node-ip">{{ item.nodeIp }}</span>
+                </button>
+              </div>
+              <span v-else class="field-hint">{{ t('stackServices.targetNodesEmpty') }}</span>
+            </div>
             <template v-if="nodesFetched">
               <div class="field">
                 <span class="field-label">{{ t('stackServices.fieldNodeLabels') }}</span>
@@ -600,13 +657,22 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
                     <span aria-hidden="true">▾</span>
                   </button>
                   <div v-if="nodePickerOpen" class="node-select-menu" role="listbox" aria-multiselectable="true">
-                    <label v-for="item in swarmNodes" :key="item.nodeId" class="node-option">
+                    <input
+                      v-model="nodeQuery"
+                      type="search"
+                      class="node-search-input"
+                      :placeholder="t('stackServices.nodeSearchPlaceholder')"
+                      :aria-label="t('stackServices.nodeSearchPlaceholder')"
+                      autocomplete="off"
+                    />
+                    <label v-for="item in filteredSwarmNodes" :key="item.nodeId" class="node-option">
                       <input type="checkbox" :checked="selectedNodeIds.includes(item.nodeId)" @change="toggleNodeSelection(item.nodeId, $event)" />
                       <span class="mono">{{ item.hostname || item.nodeId }}</span>
                       <span class="mono node-ip">{{ item.nodeIp }}</span>
                       <span v-if="item.labels?.stack" class="node-label-tag">stack={{ item.labels.stack }}</span>
                     </label>
                     <p v-if="swarmNodes.length === 0" class="field-hint">{{ t('stackServices.noWorkerNodes') }}</p>
+                    <p v-else-if="filteredSwarmNodes.length === 0" class="field-hint">{{ t('stackServices.noMatchingNodes') }}</p>
                   </div>
                 </div>
               </div>
@@ -984,6 +1050,31 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   text-align: center;
   font-family: var(--font-mono, ui-monospace, monospace);
 }
+.target-nodes-field {
+  gap: 6px;
+}
+.target-node-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.target-node-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: var(--text-label);
+  color: var(--color-dim);
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: default;
+  pointer-events: none;
+}
+.target-node-ip {
+  color: var(--color-faint);
+  font-size: var(--text-micro);
+}
 .node-select {
   position: relative;
 }
@@ -1016,6 +1107,22 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+.node-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  margin-bottom: 4px;
+  font-size: var(--text-label);
+  color: var(--color-text);
+  background: var(--color-inset);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+.node-search-input:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-primary-soft);
 }
 .node-option {
   display: flex;

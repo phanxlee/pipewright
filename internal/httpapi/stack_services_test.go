@@ -271,7 +271,7 @@ func TestStackAPINodeLabelsAddRemove(t *testing.T) {
 		nodes: []swarm.Node{
 			{ID: "node-1", Meta: swarm.Meta{Version: swarm.Version{Index: 1}}, Spec: swarm.NodeSpec{Annotations: swarm.Annotations{Labels: map[string]string{"keep": "yes"}}}, Description: swarm.NodeDescription{Hostname: "node-1"}},
 			{ID: "node-2", Meta: swarm.Meta{Version: swarm.Version{Index: 1}}, Spec: swarm.NodeSpec{Annotations: swarm.Annotations{Labels: map[string]string{"stack": "old"}}}, Description: swarm.NodeDescription{Hostname: "node-2"}},
-			{ID: "node-3", Spec: swarm.NodeSpec{Annotations: swarm.Annotations{Labels: map[string]string{"keep": "yes"}}}, Description: swarm.NodeDescription{Hostname: "node-3"}},
+			{ID: "node-3", Meta: swarm.Meta{Version: swarm.Version{Index: 1}}, Spec: swarm.NodeSpec{Annotations: swarm.Annotations{Labels: map[string]string{"keep": "yes", "stack": "comm-app"}}}, Description: swarm.NodeDescription{Hostname: "node-3"}},
 		},
 	}
 	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
@@ -292,11 +292,14 @@ func TestStackAPINodeLabelsAddRemove(t *testing.T) {
 		return out
 	}
 
-	out := post(`{"action":"add","stackName":"comm-app","nodeIds":["node-1","node-2"]}`)
+	out := post(`{"action":"add","stackName":"comm-app","nodeIds":["node-1","node-2","node-3"]}`)
 	if !out.OK || out.Updated != 2 || out.Error != "" {
-		t.Fatalf("add node labels wrong: %+v", out)
+		t.Fatalf("add node labels should skip already-labeled node-3: %+v", out)
 	}
-	for id, want := range map[string]string{"node-1": "comm-app", "node-2": "comm-app", "node-3": ""} {
+	if len(fake.nodeUpdateCalls) != 2 {
+		t.Fatalf("NodeUpdate calls = %d, want 2 (skip node-3)", len(fake.nodeUpdateCalls))
+	}
+	for id, want := range map[string]string{"node-1": "comm-app", "node-2": "comm-app", "node-3": "comm-app"} {
 		var got string
 		for _, n := range fake.nodes {
 			if n.ID == id {
@@ -311,11 +314,14 @@ func TestStackAPINodeLabelsAddRemove(t *testing.T) {
 		t.Fatalf("unrelated label lost: %+v", fake.nodes[0].Spec.Labels)
 	}
 
-	out = post(`{"action":"remove","stackName":"comm-app","nodeIds":["node-1","node-2"]}`)
-	if !out.OK || out.Updated != 2 || out.Error != "" {
+	out = post(`{"action":"remove","stackName":"comm-app","nodeIds":["node-1","node-2","node-3"]}`)
+	if !out.OK || out.Updated != 3 || out.Error != "" {
 		t.Fatalf("remove node labels wrong: %+v", out)
 	}
-	for _, id := range []string{"node-1", "node-2"} {
+	if len(fake.nodeUpdateCalls) != 5 {
+		t.Fatalf("NodeUpdate calls = %d, want 5", len(fake.nodeUpdateCalls))
+	}
+	for _, id := range []string{"node-1", "node-2", "node-3"} {
 		for _, n := range fake.nodes {
 			if n.ID == id {
 				if _, exists := n.Spec.Labels["stack"]; exists {
@@ -324,10 +330,41 @@ func TestStackAPINodeLabelsAddRemove(t *testing.T) {
 			}
 		}
 	}
+	// 再执行一次 remove:所有节点都已无 stack 标签,不执行 label-rm,Updated=0。
+	out = post(`{"action":"remove","stackName":"comm-app","nodeIds":["node-1","node-2","node-3"]}`)
+	if !out.OK || out.Updated != 0 || out.Error != "" || len(fake.nodeUpdateCalls) != 5 {
+		t.Fatalf("remove without labels should skip NodeUpdate: out=%+v updates=%d", out, len(fake.nodeUpdateCalls))
+	}
 	// invalid node id rejected before Engine API calls.
 	badResp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+serverID+"/stack-api/node-labels", csrf, `{"action":"add","stackName":"comm-app","nodeIds":["../bad"]}`)
 	badResp.Body.Close()
 	if badResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("invalid node id status = %d, want 400", badResp.StatusCode)
+	}
+}
+
+func TestStackServicesEmptyReplicasDefaultsToOne(t *testing.T) {
+	withFakeStackAPIEngine(t, &fakeStackAPIEngine{}, "127.0.0.1:2375")
+	dialer := &stackServiceDialer{}
+	srv, clientHTTP, csrf := setupServerAPI(t, dialer)
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	stackServerID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+	code, rec, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name":          "comm-app",
+		"template":      "services:/n  app:/n    replicas: {{ svc_replicas }}\n",
+		"serverId":      stackServerID,
+		"scriptPackage": "scripts.tar.gz",
+		"deployScript":  "deploy.sh",
+	})
+	if code != http.StatusCreated || rec.Replicas != "1" {
+		t.Fatalf("empty replicas should default to 1: code=%d rec=%+v raw=%s", code, rec, raw)
+	}
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/"+rec.ID+"/action", csrf, `{"action":"push"}`)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var out stackServiceDefActionDTO
+	_ = json.Unmarshal(body, &out)
+	if !out.OK || !strings.Contains(dialer.uploadBody, "replicas: 1\n") || strings.Contains(dialer.uploadBody, "{{") {
+		t.Fatalf("push with default replicas wrong: out=%+v body=%q raw=%s", out, dialer.uploadBody, body)
 	}
 }

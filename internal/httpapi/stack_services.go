@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/huangchengsir/pipewright/internal/audit"
 	"github.com/huangchengsir/pipewright/internal/target"
+	"github.com/moby/moby/client"
 )
 
 var (
@@ -148,6 +149,9 @@ func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string)
 	in.ScriptPackage = strings.TrimSpace(in.ScriptPackage)
 	in.DeployScript = strings.TrimSpace(in.DeployScript)
 	in.Replicas = strings.TrimSpace(in.Replicas)
+	if in.Replicas == "" {
+		in.Replicas = "1"
+	}
 	// 模板统一以 LF 换行保存(去除 CRLF/CR),避免 Windows 编辑产生 \r\n。
 	in.Template = strings.ReplaceAll(strings.ReplaceAll(in.Template, "\r\n", "\n"), "\r", "\n")
 	if in.Name == "" || len(in.Name) > 128 || in.Name == "." || in.Name == ".." || !reStackServiceName.MatchString(in.Name) {
@@ -414,8 +418,13 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 
 		switch req.Action {
 		case "push":
+			// 兼容历史记录:旧数据 replicas 为空时按默认副本数 1 渲染,避免输出为空。
+			replicas := rec.Replicas
+			if strings.TrimSpace(replicas) == "" {
+				replicas = "1"
+			}
 			// 按 Jinja2 变量方式渲染 {{ svc_replicas }}(兼容空白/trim 标记),再替换 <username>。
-			content := reStackServiceJinjaVar.ReplaceAllString(rec.Template, rec.Replicas)
+			content := reStackServiceJinjaVar.ReplaceAllString(rec.Template, replicas)
 			content = strings.ReplaceAll(content, "<username>", srv.AppUser)
 			content = strings.ReplaceAll(strings.ReplaceAll(content, "\r\n", "\n"), "\r", "\n")
 			if !strings.HasSuffix(content, "\n") {
@@ -542,19 +551,44 @@ func makeStackAPINodeLabelsHandler(svc target.Service, aud audit.Recorder) http.
 		defer func() { _ = cli.Close() }()
 		cctx, cancel := context.WithTimeout(r.Context(), stackAPIActionTimeout)
 		defer cancel()
-		var value *string
-		if req.Action == "add" {
-			v := req.StackName
-			value = &v
-		}
+		updated := 0
 		for _, nid := range nodeIDs {
-			if err := stackAPISetNodeLabel(cctx, cli, nid, "stack", value); err != nil {
+			inspect, err := cli.NodeInspect(cctx, nid, client.NodeInspectOptions{})
+			if err != nil {
 				fail(stackAPIErrorText(err))
 				return
 			}
+			node := inspect.Node
+			current, hasLabel := node.Spec.Labels["stack"]
+			if req.Action == "add" && hasLabel && current == req.StackName {
+				continue // 已设为当前 stack 的部署目标:不重复 label-add
+			}
+			if req.Action == "remove" && (!hasLabel || current != req.StackName) {
+				continue // 没有当前 stack 标签:不执行 label-rm
+			}
+			spec := node.Spec
+			labels := make(map[string]string, len(spec.Labels)+1)
+			for k, v := range spec.Labels {
+				if k == "stack" {
+					continue
+				}
+				labels[k] = v
+			}
+			if req.Action == "add" {
+				labels["stack"] = req.StackName
+			}
+			spec.Labels = labels
+			if _, err := cli.NodeUpdate(cctx, node.ID, client.NodeUpdateOptions{
+				Version: node.Version,
+				Spec:    spec,
+			}); err != nil {
+				fail(stackAPIErrorText(err))
+				return
+			}
+			updated++
 		}
 		out.OK = true
-		out.Updated = len(nodeIDs)
+		out.Updated = updated
 		recordAudit(r.Context(), aud, audit.Entry{
 			Actor: auditActor, Action: "stack_service.node_label", TargetType: audit.TargetServer, TargetID: id,
 			Detail: map[string]any{"stackName": req.StackName, "action": req.Action, "nodeIds": nodeIDs, "ok": true}, IP: clientIP(r),

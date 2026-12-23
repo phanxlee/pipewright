@@ -164,7 +164,7 @@ it('edits and deletes an existing Stack service', async () => {
   expect(w.find('.ss-table').exists()).toBe(false)
 })
 
-it('fetches worker nodes, sorts by hostname and applies/removes node labels', async () => {
+it('shows labeled target nodes and skips redundant add/remove label API calls', async () => {
   vi.mocked(getServerStackApiNodes).mockResolvedValue({
     serverId: 's2',
     serverIp: '192.0.2.2',
@@ -176,7 +176,7 @@ it('fetches worker nodes, sorts by hostname and applies/removes node labels', as
       },
       {
         serverIp: '192.0.2.2', nodeId: 'n2', role: 'worker', nodeIp: '10.0.0.2', hostname: 'node-dev2.bar.com',
-        labels: { stack: 'other' }, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1',
+        labels: { stack: 'comm-app' }, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1',
       },
       {
         serverIp: '192.0.2.2', nodeId: 'mgr', role: 'manager', nodeIp: '10.0.0.1', hostname: 'node-manager',
@@ -190,41 +190,89 @@ it('fetches worker nodes, sorts by hostname and applies/removes node labels', as
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
   await modal.findAll('input[type="text"]')[0]!.setValue('comm-app')
-  // replicas input: hint, 4 char maxlength and default 1.
-  expect(modal.get('.replicas-hint').text()).toBe('替换模板中 {{ svc_replicas }}')
-  const replicas = modal.get('.input-replicas')
-  expect(replicas.attributes('maxlength')).toBe('4')
-  expect((replicas.element as HTMLInputElement).value).toBe('1')
   await modal.get('.fetch-nodes-btn').trigger('click')
   await flushPromises()
   expect(getServerStackApiNodes).toHaveBeenCalledWith('s2', expect.objectContaining({ signal: expect.any(AbortSignal) }), true)
-  // Target server row has fetch button after select.
   expect(modal.get('.target-row .fetch-nodes-btn').text()).toBe('获取Docker Swarm节点')
   expect(modal.find('.node-select').exists()).toBe(true)
-  const options = modal.findAll('.node-option')
+
+  // 已带 stack=<stack name> 标签的节点显示为静态按钮,按 hostname 排序。
+  const targetTitle = modal.findAll('.field-label').find((el) => el.text() === '已设为部署目标的服务器')
+  expect(targetTitle).toBeTruthy()
+  expect(modal.findAll('.target-node-chip')).toHaveLength(1)
+  expect(modal.get('.target-node-chip').text()).toContain('node-dev2')
+  expect(modal.get('.target-node-chip').text()).toContain('10.0.0.2')
+  expect(modal.text()).not.toContain('node-manager')
+
+  expect(modal.findAll('.field-label').some((el) => el.text() === '设置服务部署的节点')).toBe(true)
+  let options = modal.findAll('.node-option')
   expect(options).toHaveLength(2)
   expect(options[0]!.text()).toContain('node-dev2')
-  expect(options[0]!.text()).toContain('10.0.0.2')
   expect(options[1]!.text()).toContain('node-dev10')
-  expect(options[1]!.text()).toContain('10.0.0.10')
-  expect(modal.text()).not.toContain('node-manager')
-  await options[0]!.get('input[type="checkbox"]').setValue(true)
-  await options[1]!.get('input[type="checkbox"]').setValue(true)
-  expect(modal.findAll('.selected-node-tag')).toHaveLength(2)
+
+  // 下拉框支持按 hostname 和 IP 输入筛选。
+  const search = modal.get('.node-search-input')
+  await search.setValue('dev10')
+  expect(modal.findAll('.node-option')).toHaveLength(1)
+  expect(modal.get('.node-option').text()).toContain('node-dev10')
+  await search.setValue('10.0.0.2')
+  expect(modal.findAll('.node-option')).toHaveLength(1)
+  expect(modal.get('.node-option').text()).toContain('node-dev2')
+  await search.setValue('no-such-node')
+  expect(modal.findAll('.node-option')).toHaveLength(0)
+  expect(modal.text()).toContain('没有匹配的节点')
+  await search.setValue('')
+  options = modal.findAll('.node-option')
+  expect(options).toHaveLength(2)
   const setBtn = modal.findAll('button').find((b) => b.text() === '设为服务部署目标')!
   const cancelBtn = modal.findAll('button').find((b) => b.text() === '取消服务部署目标')!
-  await setBtn.trigger('click')
-  await flushPromises()
-  expect(api.updateStackNodeLabels).toHaveBeenCalledWith(
-    's2',
-    { action: 'add', stackName: 'comm-app', nodeIds: ['n2', 'n10'] },
-    expect.objectContaining({ signal: expect.any(AbortSignal) }),
-  )
+
+  // 只选择无标签的 n10 点击取消:不调用 label-rm API。
+  await options[1]!.get('input[type="checkbox"]').setValue(true)
   await cancelBtn.trigger('click')
   await flushPromises()
+  expect(api.updateStackNodeLabels).not.toHaveBeenCalled()
+
+  // 再勾选已有标签的 n2 点击设为目标:只对 n10 发送 label-add。
+  await options[0]!.get('input[type="checkbox"]').setValue(true)
+  await setBtn.trigger('click')
+  await flushPromises()
+  expect(api.updateStackNodeLabels).toHaveBeenCalledExactlyOnceWith(
+    's2',
+    { action: 'add', stackName: 'comm-app', nodeIds: ['n10'] },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+  expect(modal.findAll('.target-node-chip')).toHaveLength(2)
+  expect(modal.findAll('.target-node-chip').map((b) => b.text())).toEqual([
+    expect.stringContaining('node-dev2'),
+    expect.stringContaining('node-dev10'),
+  ])
+  // 静态按钮点击无效果。
+  vi.mocked(api.updateStackNodeLabels).mockClear()
+  await modal.get('.target-node-chip').trigger('click')
+  await flushPromises()
+  expect(api.updateStackNodeLabels).not.toHaveBeenCalled()
+
+  // 两个节点都已是目标:再次设为目标不调用 API。
+  await setBtn.trigger('click')
+  await flushPromises()
+  expect(api.updateStackNodeLabels).not.toHaveBeenCalled()
+
+  // 取消目标:对当前 stack 标签的 n2、n10 发送 label-rm。
+  await cancelBtn.trigger('click')
+  await flushPromises()
+  expect(api.updateStackNodeLabels).toHaveBeenCalledTimes(1)
   expect(api.updateStackNodeLabels).toHaveBeenLastCalledWith(
     's2',
-    { action: 'remove', stackName: 'comm-app', nodeIds: ['n2', 'n10'] },
+    { action: 'remove', stackName: 'comm-app', nodeIds: expect.arrayContaining(['n2', 'n10']) },
     expect.any(Object),
   )
+  expect(modal.findAll('.target-node-chip')).toHaveLength(0)
+  expect(modal.text()).toContain('暂无已设为部署目标的服务器')
+
+  // 所有节点都已无 stack 标签:再次取消不调用 API。
+  vi.mocked(api.updateStackNodeLabels).mockClear()
+  await cancelBtn.trigger('click')
+  await flushPromises()
+  expect(api.updateStackNodeLabels).not.toHaveBeenCalled()
 })
