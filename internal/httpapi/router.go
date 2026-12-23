@@ -880,6 +880,8 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		ar.Post("/servers/{id}/stack-api/stack-action", makeStackAPIStackActionHandler(target.ForContainerAction(sv, "container.operate"), stackCache, aud))
 		// 测试登记 Stack 服务器 Docker Engine API 可用性(GET http://<host>:2375/version)。
 		ar.Post("/servers/{id}/stack-api/test", makeStackAPITestHandler(target.ForContainerAction(sv, "container.inspect")))
+		// Stack服务对话框:通过 Engine API NodeUpdate 批量设置/移除节点 stack 标签。
+		ar.Post("/servers/{id}/stack-api/node-labels", makeStackAPINodeLabelsHandler(target.ForContainerAction(sv, "container.operate"), aud))
 		// 「Stack服务」定义列表/编辑/删除 + 下发模板/校验环境/部署服务。
 		ar.Get("/stack-services", makeListStackServicesHandler(stackServicesStore))
 		ar.Post("/stack-services", makeCreateStackServiceHandler(stackServicesStore, sv, aud))

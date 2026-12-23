@@ -37,6 +37,7 @@ const (
 type stackAPINodeDTO struct {
 	ServerIP      string            `json:"serverIp"`
 	NodeID        string            `json:"nodeId"`
+	Role          string            `json:"role"`
 	NodeIP        string            `json:"nodeIp"`
 	Hostname      string            `json:"hostname"`
 	Labels        map[string]string `json:"labels"`
@@ -517,6 +518,7 @@ func collectStackAPINodes(ctx context.Context, srv *target.Server) stackAPINodes
 		nodes = append(nodes, stackAPINodeDTO{
 			ServerIP:      srv.Host,
 			NodeID:        node.ID,
+			Role:          string(node.Spec.Role),
 			NodeIP:        node.Status.Addr,
 			Hostname:      node.Description.Hostname,
 			Labels:        labels,

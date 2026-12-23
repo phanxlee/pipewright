@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/huangchengsir/pipewright/internal/target"
+	"github.com/moby/moby/api/types/swarm"
 )
 
 type stackServiceDialer struct {
@@ -67,13 +68,14 @@ func TestStackServicesCRUDAndValidation(t *testing.T) {
 
 	code, created, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
 		"name":          "comm-app",
-		"template":      "services:/n  app:/n    user: <username>\n",
+		"template":      "services://n  app://n    user: <username>\n    replicas: {{ svc_replicas }}\n",
 		"serverId":      stackServerID,
 		"scriptPackage": "stack-scripts.tar.gz",
 		"deployScript":  "deploy.sh",
+		"replicas":      "3",
 	})
 	if code != http.StatusCreated || created.ID == "" || created.Name != "comm-app" || created.ServerID != stackServerID ||
-		created.ScriptPackage != "stack-scripts.tar.gz" || created.DeployScript != "deploy.sh" ||
+		created.ScriptPackage != "stack-scripts.tar.gz" || created.DeployScript != "deploy.sh" || created.Replicas != "3" ||
 		!strings.Contains(created.Template, "<username>") {
 		t.Fatalf("create stack service wrong: status=%d out=%+v raw=%s", code, created, raw)
 	}
@@ -111,17 +113,18 @@ func TestStackServicesCRUDAndValidation(t *testing.T) {
 
 	updateBody, _ := json.Marshal(map[string]any{
 		"name":          "comm-app",
-		"template":      "services:/n  app:/n    image: reg/app:1\n    user: <username>\n",
+		"template":      "services://n  app://n    image: reg/app:1\n    user: <username>\n",
 		"serverId":      stackServerID,
 		"scriptPackage": "stack-scripts-v2.tar.gz",
 		"deployScript":  "start.sh/stop.sh",
+		"replicas":      "2",
 	})
 	resp = doJSON(t, clientHTTP, http.MethodPut, srv.URL+"/api/stack-services/"+created.ID, csrf, string(updateBody))
 	updRaw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	var updated stackServiceRecord
 	_ = json.Unmarshal(updRaw, &updated)
-	if resp.StatusCode != http.StatusOK || updated.DeployScript != "start.sh/stop.sh" || updated.ScriptPackage != "stack-scripts-v2.tar.gz" || updated.ID != created.ID {
+	if resp.StatusCode != http.StatusOK || updated.DeployScript != "start.sh/stop.sh" || updated.ScriptPackage != "stack-scripts-v2.tar.gz" || updated.Replicas != "2" || updated.ID != created.ID {
 		t.Fatalf("update stack service wrong: status=%d out=%+v raw=%s", resp.StatusCode, updated, updRaw)
 	}
 
@@ -148,10 +151,11 @@ func TestStackServicesPushValidateDeployActions(t *testing.T) {
 	stackServerID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
 	code, rec, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
 		"name":          "comm-app",
-		"template":      "services:/n  app:/n    user: <username>\n",
+		"template":      "services://n  app://n    user: <username>\n    replicas: {{ svc_replicas }}\n",
 		"serverId":      stackServerID,
 		"scriptPackage": "scripts.tar.gz",
 		"deployScript":  "deploy.sh",
+		"replicas":      "4",
 	})
 	if code != http.StatusCreated {
 		t.Fatalf("create service failed: %d %s", code, raw)
@@ -175,8 +179,8 @@ func TestStackServicesPushValidateDeployActions(t *testing.T) {
 	if !out.OK || out.Error != "" {
 		t.Fatalf("push failed: %+v %s", out, raw)
 	}
-	wantPath := "/home/commuser/stack/comm-app/compose.yml"
-	if dialer.uploadPath != wantPath || dialer.uploadBody != "services:/n  app:/n    user: commuser\n" {
+	wantPath := "/home/commuser/stack/comm/app/compose.yml"
+	if dialer.uploadPath != wantPath || dialer.uploadBody != "services://n  app://n    user: commuser\n    replicas: 4\n" {
 		t.Fatalf("push upload wrong: path=%q body=%q", dialer.uploadPath, dialer.uploadBody)
 	}
 
@@ -210,9 +214,9 @@ func TestStackServicesPushValidateDeployActions(t *testing.T) {
 	}
 	pipe := dialer.calls[0][2]
 	for _, part := range []string{
-		"cd /home/commuser/stack/comm-app || exit 1",
+		"cd /home/commuser/stack/comm/app || exit 1",
 		"set -e",
-		"/home/commuser/stack/comm-app/deploy.sh start",
+		"/home/commuser/stack/comm/app/deploy.sh start",
 		"| sudo -n -i -u commuser -- sh -s",
 	} {
 		if !strings.Contains(pipe, part) {
@@ -223,10 +227,11 @@ func TestStackServicesPushValidateDeployActions(t *testing.T) {
 	// switch deploy script to start.sh/stop.sh -> executes start.sh.
 	updateBody, _ := json.Marshal(map[string]any{
 		"name":          "comm-app",
-		"template":      "services:/n  app:/n    user: <username>\n",
+		"template":      "services://n  app://n    user: <username>\n    replicas: {{ svc_replicas }}\n",
 		"serverId":      stackServerID,
 		"scriptPackage": "scripts.tar.gz",
 		"deployScript":  "start.sh/stop.sh",
+		"replicas":      "4",
 	})
 	resp := doJSON(t, clientHTTP, http.MethodPut, srv.URL+"/api/stack-services/"+rec.ID, csrf, string(updateBody))
 	resp.Body.Close()
@@ -236,14 +241,14 @@ func TestStackServicesPushValidateDeployActions(t *testing.T) {
 	if !out.OK {
 		t.Fatalf("deploy start.sh wrong: %+v", out)
 	}
-	if len(dialer.calls) != 1 || len(dialer.calls[0]) != 3 || !strings.Contains(dialer.calls[0][2], "/home/commuser/stack/comm-app/start.sh") || strings.Contains(dialer.calls[0][2], "deploy.sh start") {
+	if len(dialer.calls) != 1 || len(dialer.calls[0]) != 3 || !strings.Contains(dialer.calls[0][2], "/home/commuser/stack/comm/app/start.sh") || strings.Contains(dialer.calls[0][2], "deploy.sh start") {
 		t.Fatalf("deploy start.sh command wrong: %#v", dialer.calls)
 	}
 
 	// missing app user rejected before remote execution.
 	noAppID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "")
 	_, noAppRec, _ := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
-		"name": "comm-app", "template": "x", "serverId": noAppID, "scriptPackage": "a.tar", "deployScript": "deploy.sh",
+		"name": "comm-app", "template": "x", "serverId": noAppID, "scriptPackage": "a.tar", "deployScript": "deploy.sh", "replicas": "1",
 	})
 	dialer.calls = nil
 	resp = doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/"+noAppRec.ID+"/action", csrf, `{"action":"deploy"}`)
@@ -253,5 +258,71 @@ func TestStackServicesPushValidateDeployActions(t *testing.T) {
 	_ = json.Unmarshal(body, &noAppOut)
 	if noAppOut.OK || !strings.Contains(noAppOut.Error, "应用用户") || len(dialer.calls) != 0 {
 		t.Fatalf("missing app user should fail without exec: out=%+v calls=%#v", noAppOut, dialer.calls)
+	}
+}
+
+func TestStackAPINodeLabelsAddRemove(t *testing.T) {
+	fake := &fakeStackAPIEngine{
+		nodes: []swarm.Node{
+			{ID: "node-1", Meta: swarm.Meta{Version: swarm.Version{Index: 1}}, Spec: swarm.NodeSpec{Annotations: swarm.Annotations{Labels: map[string]string{"keep": "yes"}}}, Description: swarm.NodeDescription{Hostname: "node-1"}},
+			{ID: "node-2", Meta: swarm.Meta{Version: swarm.Version{Index: 1}}, Spec: swarm.NodeSpec{Annotations: swarm.Annotations{Labels: map[string]string{"stack": "old"}}}, Description: swarm.NodeDescription{Hostname: "node-2"}},
+			{ID: "node-3", Spec: swarm.NodeSpec{Annotations: swarm.Annotations{Labels: map[string]string{"keep": "yes"}}}, Description: swarm.NodeDescription{Hostname: "node-3"}},
+		},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	serverID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+
+	post := func(body string) stackNodeLabelDTO {
+		t.Helper()
+		resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+serverID+"/stack-api/node-labels", csrf, body)
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("node-labels status = %d: %s", resp.StatusCode, raw)
+		}
+		var out stackNodeLabelDTO
+		_ = json.Unmarshal(raw, &out)
+		return out
+	}
+
+	out := post(`{"action":"add","stackName":"comm-app","nodeIds":["node-1","node-2"]}`)
+	if !out.OK || out.Updated != 2 || out.Error != "" {
+		t.Fatalf("add node labels wrong: %+v", out)
+	}
+	for id, want := range map[string]string{"node-1": "comm-app", "node-2": "comm-app", "node-3": ""} {
+		var got string
+		for _, n := range fake.nodes {
+			if n.ID == id {
+				got = n.Spec.Labels["stack"]
+			}
+		}
+		if got != want {
+			t.Fatalf("node %s stack label = %q, want %q", id, got, want)
+		}
+	}
+	if fake.nodes[0].Spec.Labels["keep"] != "yes" {
+		t.Fatalf("unrelated label lost: %+v", fake.nodes[0].Spec.Labels)
+	}
+
+	out = post(`{"action":"remove","stackName":"comm-app","nodeIds":["node-1","node-2"]}`)
+	if !out.OK || out.Updated != 2 || out.Error != "" {
+		t.Fatalf("remove node labels wrong: %+v", out)
+	}
+	for _, id := range []string{"node-1", "node-2"} {
+		for _, n := range fake.nodes {
+			if n.ID == id {
+				if _, exists := n.Spec.Labels["stack"]; exists {
+					t.Fatalf("node %s stack label not removed: %+v", id, n.Spec.Labels)
+				}
+			}
+		}
+	}
+	// invalid node id rejected before Engine API calls.
+	badResp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+serverID+"/stack-api/node-labels", csrf, `{"action":"add","stackName":"comm-app","nodeIds":["../bad"]}`)
+	badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid node id status = %d, want 400", badResp.StatusCode)
 	}
 }

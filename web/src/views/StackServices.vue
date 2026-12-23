@@ -10,6 +10,7 @@ import {
   deleteStackService,
   listStackServices,
   stackServiceAction,
+  updateStackNodeLabels,
   updateStackService,
   type StackServiceActionKind,
   type StackServiceDeployScript,
@@ -18,6 +19,8 @@ import {
 } from '../api/stackServices'
 import { useToast } from '../composables/useToast'
 import AppSelect from '../components/ui/AppSelect.vue'
+import { getServerStackApiNodes } from '../api/containers'
+import type { DockerStackNode } from '../api/containers'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 
 const { t } = useI18n()
@@ -190,11 +193,12 @@ const form = ref({
   serverId: '',
   scriptPackage: '',
   deployScript: 'deploy.sh' as StackServiceDeployScript,
+  replicas: '1',
 })
-const formErrors = ref({ name: '', template: '', serverId: '', scriptPackage: '' })
+const formErrors = ref({ name: '', template: '', serverId: '', scriptPackage: '', replicas: '' })
 
 function clearErrors(): void {
-  formErrors.value = { name: '', template: '', serverId: '', scriptPackage: '' }
+  formErrors.value = { name: '', template: '', serverId: '', scriptPackage: '', replicas: '' }
 }
 
 function openAddModal(): void {
@@ -206,7 +210,9 @@ function openAddModal(): void {
     serverId: stackServers.value[0]?.id ?? '',
     scriptPackage: '',
     deployScript: 'deploy.sh',
+    replicas: '1',
   }
+  resetSwarmNodes()
   clearErrors()
   formBanner.value = ''
   modalOpen.value = true
@@ -221,7 +227,9 @@ function openEditModal(item: StackServiceRecord): void {
     serverId: item.serverId,
     scriptPackage: item.scriptPackage,
     deployScript: item.deployScript,
+    replicas: item.replicas || '1',
   }
+  resetSwarmNodes()
   clearErrors()
   formBanner.value = ''
   modalOpen.value = true
@@ -251,6 +259,10 @@ function validateForm(): boolean {
     formErrors.value.serverId = t('stackServices.errServerRequired')
     ok = false
   }
+  if (!/^\d{1,4}$/.test(form.value.replicas.trim())) {
+    formErrors.value.replicas = t('stackServices.errReplicasInvalid')
+    ok = false
+  }
   const scriptPackage = form.value.scriptPackage.trim()
   if (!scriptPackage) {
     formErrors.value.scriptPackage = t('stackServices.errScriptPackageRequired')
@@ -273,13 +285,14 @@ async function handleSubmit(): Promise<void> {
     serverId: form.value.serverId,
     scriptPackage: form.value.scriptPackage.trim(),
     deployScript: form.value.deployScript,
+    replicas: form.value.replicas.trim(),
   }
   try {
     if (modalMode.value === 'add') {
       const created = await createStackService(input, requestOptions())
       if (identity !== generation) return
       services.value = [...services.value, created].sort((a, b) => a.name.localeCompare(b.name))
-      toast.success(t('stackServices.pushDone'), { detail: created.name })
+      toast.success(t('stackServices.saved'), { detail: created.name })
     } else {
       const updated = await updateStackService(editingId.value, input, requestOptions())
       if (identity !== generation) return
@@ -292,6 +305,103 @@ async function handleSubmit(): Promise<void> {
     formBanner.value = errorDetail(err, t('stackServices.errSave'))
   } finally {
     if (identity === generation) saving.value = false
+  }
+}
+
+// ─── Swarm nodes: fetch / select / set deployment target labels ─────────────
+
+const swarmNodes = ref<DockerStackNode[]>([])
+const selectedNodeIds = ref<string[]>([])
+const nodesFetched = ref(false)
+const loadingSwarmNodes = ref(false)
+const nodePickerOpen = ref(false)
+const labelBusy = ref(false)
+
+const selectedSwarmNodes = computed(() =>
+  swarmNodes.value.filter((item) => selectedNodeIds.value.includes(item.nodeId)),
+)
+const canApplyNodeLabels = computed(() => nodesFetched.value && selectedNodeIds.value.length > 0 && !labelBusy.value)
+
+function resetSwarmNodes(): void {
+  swarmNodes.value = []
+  selectedNodeIds.value = []
+  nodesFetched.value = false
+  nodePickerOpen.value = false
+}
+
+async function fetchSwarmNodes(): Promise<void> {
+  if (!form.value.serverId) {
+    toast.error(t('stackServices.fetchNodesFailed'), { detail: t('stackServices.errServerRequiredForNodes') })
+    return
+  }
+  const identity = generation
+  loadingSwarmNodes.value = true
+  try {
+    const result = await getServerStackApiNodes(form.value.serverId, requestOptions(), true)
+    if (identity !== generation) return
+    swarmNodes.value = (result.nodes ?? [])
+      .filter((item) => item.role === 'worker')
+      .slice()
+      .sort((a, b) => {
+        const byHost = compareStackHostnames(a.hostname || '', b.hostname || '')
+        if (byHost !== 0) return byHost
+        const ai = a.nodeId || ''
+        const bi = b.nodeId || ''
+        return ai < bi ? -1 : ai > bi ? 1 : 0
+      })
+    selectedNodeIds.value = []
+    nodesFetched.value = true
+    nodePickerOpen.value = swarmNodes.value.length > 0
+  } catch (err) {
+    if (identity !== generation) return
+    toast.error(t('stackServices.fetchNodesFailed'), { detail: errorDetail(err, t('stackServices.errActionRetry')) })
+  } finally {
+    if (identity === generation) loadingSwarmNodes.value = false
+  }
+}
+
+function toggleNodeSelection(nodeId: string, event: Event): void {
+  const checked = (event.target as HTMLInputElement).checked
+  const set = new Set(selectedNodeIds.value)
+  if (checked) set.add(nodeId)
+  else set.delete(nodeId)
+  selectedNodeIds.value = [...set]
+}
+
+async function applyNodeLabels(action: 'add' | 'remove'): Promise<void> {
+  if (!form.value.serverId || selectedNodeIds.value.length === 0 || labelBusy.value) return
+  const stackName = form.value.name.trim()
+  if (!stackName || stackName === '.' || stackName === '..' || !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(stackName)) {
+    toast.error(t('stackServices.labelActionFailed'), { detail: t('stackServices.errStackNameForLabel') })
+    return
+  }
+  const identity = generation
+  labelBusy.value = true
+  try {
+    const result = await updateStackNodeLabels(
+      form.value.serverId,
+      { action, stackName, nodeIds: [...selectedNodeIds.value] },
+      requestOptions(),
+    )
+    if (identity !== generation) return
+    if (result.ok) {
+      const selected = new Set(selectedNodeIds.value)
+      swarmNodes.value = swarmNodes.value.map((item) => {
+        if (!selected.has(item.nodeId)) return item
+        const labels = { ...(item.labels || {}) }
+        if (action === 'add') labels.stack = stackName
+        else delete labels.stack
+        return { ...item, labels }
+      })
+      toast.success(t(action === 'add' ? 'stackServices.setTargetDone' : 'stackServices.cancelTargetDone'), { detail: stackName })
+    } else {
+      toast.error(t('stackServices.labelActionFailed'), { detail: result.error || stackName })
+    }
+  } catch (err) {
+    if (identity !== generation) return
+    toast.error(t('stackServices.labelActionFailed'), { detail: errorDetail(err, t('stackServices.errActionRetry')) })
+  } finally {
+    if (identity === generation) labelBusy.value = false
   }
 }
 
@@ -451,18 +561,53 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
               <span v-if="formErrors.template" class="field-error">{{ formErrors.template }}</span>
             </label>
 
-            <label class="field">
+            <div class="field">
               <span class="field-label">{{ t('stackServices.fieldServer') }}</span>
-              <AppSelect
-                v-model="form.serverId"
-                :options="serverOptions"
-                :placeholder="t('stackServices.selectServer')"
-                min-width="100%"
-                portal
-              />
+              <div class="target-row">
+                <AppSelect
+                  v-model="form.serverId"
+                  :options="serverOptions"
+                  :placeholder="t('stackServices.selectServer')"
+                  min-width="100%"
+                  portal
+                  @change="resetSwarmNodes"
+                />
+                <button type="button" class="btn-ghost fetch-nodes-btn" :disabled="loadingSwarmNodes || !form.serverId" @click="fetchSwarmNodes">
+                  {{ loadingSwarmNodes ? t('stackServices.fetchingSwarmNodes') : t('stackServices.fetchSwarmNodes') }}
+                </button>
+              </div>
               <span v-if="stackServers.length === 0" class="field-hint">{{ t('stackServices.noStackServers') }}</span>
               <span v-if="formErrors.serverId" class="field-error">{{ formErrors.serverId }}</span>
-            </label>
+            </div>
+
+            <template v-if="nodesFetched">
+              <div class="field">
+                <span class="field-label">{{ t('stackServices.fieldNodeLabels') }}</span>
+                <div class="node-select">
+                  <button type="button" class="node-select-trigger" :aria-expanded="nodePickerOpen" @click="nodePickerOpen = !nodePickerOpen">
+                    <span>{{ selectedNodeIds.length ? t('stackServices.selectedNodes', { n: selectedNodeIds.length }) : t('stackServices.selectNodes') }}</span>
+                    <span aria-hidden="true">▾</span>
+                  </button>
+                  <div v-if="nodePickerOpen" class="node-select-menu" role="listbox" aria-multiselectable="true">
+                    <label v-for="item in swarmNodes" :key="item.nodeId" class="node-option">
+                      <input type="checkbox" :checked="selectedNodeIds.includes(item.nodeId)" @change="toggleNodeSelection(item.nodeId, $event)" />
+                      <span class="mono">{{ item.hostname || item.nodeId }}</span>
+                      <span class="mono node-ip">{{ item.nodeIp }}</span>
+                      <span v-if="item.labels?.stack" class="node-label-tag">stack={{ item.labels.stack }}</span>
+                    </label>
+                    <p v-if="swarmNodes.length === 0" class="field-hint">{{ t('stackServices.noWorkerNodes') }}</p>
+                  </div>
+                </div>
+              </div>
+              <div class="node-result-box">
+                <span v-if="selectedSwarmNodes.length === 0" class="field-hint">{{ t('stackServices.noNodesSelected') }}</span>
+                <span v-for="item in selectedSwarmNodes" :key="item.nodeId" class="selected-node-tag mono">{{ item.hostname }} ({{ item.nodeIp }})</span>
+              </div>
+              <div class="node-label-actions">
+                <button type="button" class="btn-ghost btn-action--primary" :disabled="!canApplyNodeLabels" @click="applyNodeLabels('add')">{{ t('stackServices.setDeployTarget') }}</button>
+                <button type="button" class="btn-ghost" :disabled="!canApplyNodeLabels" @click="applyNodeLabels('remove')">{{ t('stackServices.cancelDeployTarget') }}</button>
+              </div>
+            </template>
 
             <label class="field">
               <span class="field-label">{{ t('stackServices.fieldScriptPackage') }}</span>
@@ -484,6 +629,12 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
                 </label>
               </div>
             </div>
+
+            <label class="field field--replicas">
+              <span class="field-label">{{ t('stackServices.fieldReplicas') }}</span>
+              <input v-model="form.replicas" class="field-input input-replicas" type="text" maxlength="4" inputmode="numeric" autocomplete="off" />
+              <span v-if="formErrors.replicas" class="field-error">{{ formErrors.replicas }}</span>
+            </label>
 
             <div class="modal-actions">
               <button type="button" class="btn-ghost" :disabled="saving" @click="closeModal">{{ t('stackServices.cancel') }}</button>
@@ -780,6 +931,113 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   color: var(--color-primary);
   border-color: var(--color-primary);
   background: var(--color-primary-soft);
+}
+.target-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.target-row :deep(.app-select) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.fetch-nodes-btn {
+  flex: 0 0 auto;
+  min-height: 34px;
+}
+.input-replicas {
+  width: 6ch;
+  max-width: 6ch;
+  min-width: 0;
+  text-align: center;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.node-select {
+  position: relative;
+}
+.node-select-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: var(--text-label);
+  color: var(--color-text);
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  text-align: left;
+}
+.node-select-trigger:hover {
+  border-color: var(--color-dim);
+}
+.node-select-menu {
+  margin-top: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-card);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.node-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-label);
+  color: var(--color-text);
+  cursor: pointer;
+}
+.node-option:hover {
+  background: var(--color-card-2);
+}
+.node-option input[type='checkbox'] {
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+.node-ip {
+  color: var(--color-faint);
+  font-size: var(--text-micro);
+}
+.node-label-tag {
+  margin-left: auto;
+  padding: 1px 6px;
+  font-size: var(--text-micro);
+  color: var(--color-primary);
+  border: 1px solid var(--color-primary);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.node-result-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-height: 34px;
+  padding: 8px 10px;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-inset);
+}
+.selected-node-tag {
+  padding: 2px 7px;
+  font-size: var(--text-micro);
+  color: var(--color-text);
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+}
+.node-label-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .modal-actions {
   display: flex;

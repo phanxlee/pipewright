@@ -29,6 +29,7 @@ type stackServiceRecord struct {
 	ServerID      string `json:"serverId"`
 	ScriptPackage string `json:"scriptPackage"`
 	DeployScript  string `json:"deployScript"`
+	Replicas      string `json:"replicas"`
 	CreatedAt     string `json:"createdAt"`
 	UpdatedAt     string `json:"updatedAt"`
 }
@@ -39,6 +40,7 @@ type stackServiceInput struct {
 	ServerID      string `json:"serverId"`
 	ScriptPackage string `json:"scriptPackage"`
 	DeployScript  string `json:"deployScript"`
+	Replicas      string `json:"replicas"`
 }
 
 type stackServiceStore struct {
@@ -54,7 +56,7 @@ func newStackServiceStore(db *sql.DB) *stackServiceStore {
 
 func (s *stackServiceStore) list(ctx context.Context) ([]stackServiceRecord, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, name, template, server_id, script_package, deploy_script, created_at, updated_at
+		`SELECT id, name, template, server_id, script_package, deploy_script, replicas, created_at, updated_at
 		 FROM stack_services ORDER BY name, id`)
 	if err != nil {
 		return nil, err
@@ -63,7 +65,7 @@ func (s *stackServiceStore) list(ctx context.Context) ([]stackServiceRecord, err
 	out := []stackServiceRecord{}
 	for rows.Next() {
 		var rec stackServiceRecord
-		if err := rows.Scan(&rec.ID, &rec.Name, &rec.Template, &rec.ServerID, &rec.ScriptPackage, &rec.DeployScript, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+		if err := rows.Scan(&rec.ID, &rec.Name, &rec.Template, &rec.ServerID, &rec.ScriptPackage, &rec.DeployScript, &rec.Replicas, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, rec)
@@ -74,9 +76,9 @@ func (s *stackServiceStore) list(ctx context.Context) ([]stackServiceRecord, err
 func (s *stackServiceStore) get(ctx context.Context, id string) (stackServiceRecord, error) {
 	var rec stackServiceRecord
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, template, server_id, script_package, deploy_script, created_at, updated_at
+		`SELECT id, name, template, server_id, script_package, deploy_script, replicas, created_at, updated_at
 		 FROM stack_services WHERE id=?`, id).
-		Scan(&rec.ID, &rec.Name, &rec.Template, &rec.ServerID, &rec.ScriptPackage, &rec.DeployScript, &rec.CreatedAt, &rec.UpdatedAt)
+		Scan(&rec.ID, &rec.Name, &rec.Template, &rec.ServerID, &rec.ScriptPackage, &rec.DeployScript, &rec.Replicas, &rec.CreatedAt, &rec.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rec, sql.ErrNoRows
 	}
@@ -92,13 +94,14 @@ func (s *stackServiceStore) create(ctx context.Context, in stackServiceInput) (s
 		ServerID:      in.ServerID,
 		ScriptPackage: in.ScriptPackage,
 		DeployScript:  in.DeployScript,
+		Replicas:      in.Replicas,
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO stack_services (id, name, template, server_id, script_package, deploy_script, created_at, updated_at)
-		 VALUES (?,?,?,?,?,?,?,?)`,
-		rec.ID, rec.Name, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.CreatedAt, rec.UpdatedAt)
+		`INSERT INTO stack_services (id, name, template, server_id, script_package, deploy_script, replicas, created_at, updated_at)
+		 VALUES (?,?,?,?,?,?,?,?,?)`,
+		rec.ID, rec.Name, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas, rec.CreatedAt, rec.UpdatedAt)
 	if err != nil {
 		return rec, err
 	}
@@ -115,10 +118,11 @@ func (s *stackServiceStore) update(ctx context.Context, id string, in stackServi
 	rec.ServerID = in.ServerID
 	rec.ScriptPackage = in.ScriptPackage
 	rec.DeployScript = in.DeployScript
+	rec.Replicas = in.Replicas
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	_, err = s.db.ExecContext(ctx,
-		`UPDATE stack_services SET name=?, template=?, server_id=?, script_package=?, deploy_script=?, updated_at=? WHERE id=?`,
-		rec.Name, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.UpdatedAt, id)
+		`UPDATE stack_services SET name=?, template=?, server_id=?, script_package=?, deploy_script=?, replicas=?, updated_at=? WHERE id=?`,
+		rec.Name, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas, rec.UpdatedAt, id)
 	if err != nil {
 		return rec, err
 	}
@@ -160,6 +164,11 @@ func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string)
 	if !stackServiceDeployModes[in.DeployScript] {
 		return in, "部署脚本只能选择 deploy.sh 或 start.sh/stop.sh"
 	}
+	if in.Replicas != "" {
+		if len(in.Replicas) > 4 || !regexp.MustCompile(`^\d+$`).MatchString(in.Replicas) {
+			return in, "副本数必须为 1-4 位数字"
+		}
+	}
 	return in, ""
 }
 
@@ -198,7 +207,7 @@ func makeCreateStackServiceHandler(store *stackServiceStore, svc target.Service,
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
 			return
 		}
-		in := stackServiceInput{Name: req.Name, Template: req.Template, ServerID: req.ServerID, ScriptPackage: req.ScriptPackage, DeployScript: req.DeployScript}
+		in := stackServiceInput{Name: req.Name, Template: req.Template, ServerID: req.ServerID, ScriptPackage: req.ScriptPackage, DeployScript: req.DeployScript, Replicas: req.Replicas}
 		in, msg := validateStackServiceInput(in)
 		if msg != "" {
 			writeError(w, http.StatusBadRequest, "invalid_stack_service", msg)
@@ -234,7 +243,7 @@ func makeUpdateStackServiceHandler(store *stackServiceStore, svc target.Service,
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
 			return
 		}
-		in := stackServiceInput{Name: req.Name, Template: req.Template, ServerID: req.ServerID, ScriptPackage: req.ScriptPackage, DeployScript: req.DeployScript}
+		in := stackServiceInput{Name: req.Name, Template: req.Template, ServerID: req.ServerID, ScriptPackage: req.ScriptPackage, DeployScript: req.DeployScript, Replicas: req.Replicas}
 		in, msg := validateStackServiceInput(in)
 		if msg != "" {
 			writeError(w, http.StatusBadRequest, "invalid_stack_service", msg)
@@ -311,7 +320,14 @@ func stackServicePaths(srv *target.Server, rec stackServiceRecord) (string, stri
 	if rec.Name == "" || rec.Name == "." || rec.Name == ".." || !reStackServiceName.MatchString(rec.Name) {
 		return "", "", errors.New("Stack 名称非法")
 	}
-	dir := "/home/" + srv.AppUser + "/stack/" + rec.Name
+	// 与 Stack-API 的 stack path 规则一致: '-' 替换为 '/'(如 comm-app -> comm/app)。
+	parts := strings.Split(strings.ReplaceAll(rec.Name, "-", "/"), "/")
+	for _, part := range parts {
+		if part == "" || len(part) > 128 || part == "." || part == ".." || !reStackAPIPathSegment.MatchString(part) {
+			return "", "", errors.New("Stack 名称无法转换为合法路径")
+		}
+	}
+	dir := "/home/" + srv.AppUser + "/stack/" + strings.Join(parts, "/")
 	return dir, dir + "/compose.yml", nil
 }
 
@@ -395,6 +411,8 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 		switch req.Action {
 		case "push":
 			content := strings.ReplaceAll(rec.Template, "<username>", srv.AppUser)
+			content = strings.ReplaceAll(content, "{{ svc_replicas }}", rec.Replicas)
+			content = strings.ReplaceAll(content, "{{svc_replicas}}", rec.Replicas)
 			if err := actSvc.Upload(cctx, srv.ID, strings.NewReader(content), composePath); err != nil {
 				execFailure(err)
 				return
@@ -435,6 +453,104 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 			out.Output = stdout
 		}
 		auditOp(true)
+		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+type stackNodeLabelRequest struct {
+	Action    string   `json:"action"` // add|remove
+	StackName string   `json:"stackName"`
+	NodeIDs   []string `json:"nodeIds"`
+}
+
+type stackNodeLabelDTO struct {
+	OK      bool   `json:"ok"`
+	Updated int    `json:"updated"`
+	Error   string `json:"error"`
+}
+
+func makeStackAPINodeLabelsHandler(svc target.Service, aud audit.Recorder) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if svc == nil {
+			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
+			return
+		}
+		id := chi.URLParam(r, "id")
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		var req stackNodeLabelRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
+			return
+		}
+		if req.Action != "add" && req.Action != "remove" {
+			writeError(w, http.StatusBadRequest, "invalid_node_label_action", "非法动作(add/remove)")
+			return
+		}
+		if stack := strings.TrimSpace(req.StackName); stack == "" || stack != req.StackName || len(stack) > 128 || !reStackActionName.MatchString(stack) {
+			writeError(w, http.StatusBadRequest, "invalid_stack_service", "Stack 名称非法")
+			return
+		}
+		if len(req.NodeIDs) == 0 || len(req.NodeIDs) > 1000 {
+			writeError(w, http.StatusBadRequest, "invalid_node_ids", "请选择要操作的节点")
+			return
+		}
+		nodeIDs := make([]string, 0, len(req.NodeIDs))
+		seen := map[string]bool{}
+		for _, raw := range req.NodeIDs {
+			nid := strings.TrimSpace(raw)
+			if nid == "" || nid != raw || len(nid) > 128 || !reStackActionName.MatchString(nid) {
+				writeError(w, http.StatusBadRequest, "invalid_node_ids", "节点 ID 非法")
+				return
+			}
+			if !seen[nid] {
+				seen[nid] = true
+				nodeIDs = append(nodeIDs, nid)
+			}
+		}
+		srv, err := svc.Get(r.Context(), id)
+		if err != nil {
+			writeServerError(w, err)
+			return
+		}
+		if srv.Type != target.ServerTypeStack {
+			writeError(w, http.StatusBadRequest, "invalid_server", "仅 Docker Stack部署节点支持节点标签操作")
+			return
+		}
+		out := stackNodeLabelDTO{}
+		fail := func(msg string) {
+			out.OK = false
+			out.Error = truncateLog(msg, 1024)
+			recordAudit(r.Context(), aud, audit.Entry{
+				Actor: auditActor, Action: "stack_service.node_label", TargetType: audit.TargetServer, TargetID: id,
+				Detail: map[string]any{"stackName": req.StackName, "action": req.Action, "nodeIds": nodeIDs, "ok": false}, IP: clientIP(r),
+			})
+			writeJSON(w, http.StatusOK, out)
+		}
+		cli, err := stackAPIClientFactory(stackAPIHostPort(srv.Host))
+		if err != nil {
+			fail(stackAPIErrorText(err))
+			return
+		}
+		defer func() { _ = cli.Close() }()
+		cctx, cancel := context.WithTimeout(r.Context(), stackAPIActionTimeout)
+		defer cancel()
+		var value *string
+		if req.Action == "add" {
+			v := req.StackName
+			value = &v
+		}
+		for _, nid := range nodeIDs {
+			if err := stackAPISetNodeLabel(cctx, cli, nid, "stack", value); err != nil {
+				fail(stackAPIErrorText(err))
+				return
+			}
+		}
+		out.OK = true
+		out.Updated = len(nodeIDs)
+		recordAudit(r.Context(), aud, audit.Entry{
+			Actor: auditActor, Action: "stack_service.node_label", TargetType: audit.TargetServer, TargetID: id,
+			Detail: map[string]any{"stackName": req.StackName, "action": req.Action, "nodeIds": nodeIDs, "ok": true}, IP: clientIP(r),
+		})
 		writeJSON(w, http.StatusOK, out)
 	}
 }

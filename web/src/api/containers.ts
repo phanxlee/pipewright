@@ -235,6 +235,7 @@ export async function getServerStackApiServices(id: string, options?: HttpOption
 export interface DockerStackNode {
   serverIp: string
   nodeId: string
+  role?: string
   nodeIp: string
   hostname: string
   labels: Record<string, string>

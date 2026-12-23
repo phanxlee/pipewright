@@ -6,16 +6,19 @@ import StackServices from './StackServices.vue'
 import zhStackServices from '../i18n/locales/zh-CN/stackServices'
 import { listServers, type Server } from '../api/servers'
 import * as api from '../api/stackServices'
+import { getServerStackApiNodes } from '../api/containers'
 import { useSessionStore } from '../stores/session'
 import { usePermissionStore } from '../stores/permissions'
 
 vi.mock('../api/servers', () => ({ listServers: vi.fn() }))
+vi.mock('../api/containers', () => ({ getServerStackApiNodes: vi.fn() }))
 vi.mock('../api/stackServices', () => ({
   listStackServices: vi.fn(),
   createStackService: vi.fn(),
   updateStackService: vi.fn(),
   deleteStackService: vi.fn(),
   stackServiceAction: vi.fn(),
+  updateStackNodeLabels: vi.fn(),
 }))
 vi.mock('../composables/useToast', () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() }),
@@ -33,6 +36,7 @@ const record = (id: string, name: string): api.StackServiceRecord => ({
   serverId: 's2',
   scriptPackage: 'bundle.tar.gz',
   deployScript: 'deploy.sh',
+  replicas: '1',
   createdAt: '2026-01-01T00:00:00Z',
   updatedAt: '2026-01-01T00:00:00Z',
 })
@@ -54,6 +58,7 @@ beforeEach(() => {
   vi.mocked(api.updateStackService).mockResolvedValue(record('svc-1', 'comm-app'))
   vi.mocked(api.deleteStackService).mockResolvedValue(undefined)
   vi.mocked(api.stackServiceAction).mockResolvedValue({ ok: true, output: 'done', error: '' })
+  vi.mocked(api.updateStackNodeLabels).mockResolvedValue({ ok: true, updated: 2, error: '' })
 })
 
 afterEach(() => {
@@ -113,7 +118,7 @@ it('creates a Stack service with sorted stack server options and a 20-row templa
   const textarea = modal.get('textarea')
   expect(textarea.attributes('rows')).toBe('20')
   const textInputs = modal.findAll('input[type="text"]')
-  expect(textInputs).toHaveLength(2)
+  expect(textInputs).toHaveLength(3)
   await textInputs[0]!.setValue('new-app')
   await textarea.setValue('services:/n  app:/n    user: <username>\n')
   await textInputs[1]!.setValue('scripts.tar.gz')
@@ -128,6 +133,7 @@ it('creates a Stack service with sorted stack server options and a 20-row templa
       serverId: 's2',
       scriptPackage: 'scripts.tar.gz',
       deployScript: 'deploy.sh',
+      replicas: '1',
     },
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   )
@@ -156,4 +162,68 @@ it('edits and deletes an existing Stack service', async () => {
   await flushPromises()
   expect(api.deleteStackService).toHaveBeenCalledWith('svc-1', expect.any(Object))
   expect(w.find('.ss-table').exists()).toBe(false)
+})
+
+it('fetches worker nodes, sorts by hostname and applies/removes node labels', async () => {
+  vi.mocked(getServerStackApiNodes).mockResolvedValue({
+    serverId: 's2',
+    serverIp: '192.0.2.2',
+    collectedAt: '',
+    nodes: [
+      {
+        serverIp: '192.0.2.2', nodeId: 'n10', role: 'worker', nodeIp: '10.0.0.10', hostname: 'node-dev10.foo.com',
+        labels: {}, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1',
+      },
+      {
+        serverIp: '192.0.2.2', nodeId: 'n2', role: 'worker', nodeIp: '10.0.0.2', hostname: 'node-dev2.bar.com',
+        labels: { stack: 'other' }, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1',
+      },
+      {
+        serverIp: '192.0.2.2', nodeId: 'mgr', role: 'manager', nodeIp: '10.0.0.1', hostname: 'node-manager',
+        labels: {}, status: 'Ready', availability: 'Active', managerStatus: 'Leader', engineVersion: '27.1.1',
+      },
+    ],
+  })
+  const w = view()
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '新增Stack服务')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  await modal.findAll('input[type="text"]')[0]!.setValue('comm-app')
+  // replicas input: 4 char maxlength and default 1.
+  const replicas = modal.get('.input-replicas')
+  expect(replicas.attributes('maxlength')).toBe('4')
+  expect((replicas.element as HTMLInputElement).value).toBe('1')
+  await modal.get('.fetch-nodes-btn').trigger('click')
+  await flushPromises()
+  expect(getServerStackApiNodes).toHaveBeenCalledWith('s2', expect.objectContaining({ signal: expect.any(AbortSignal) }), true)
+  // Target server row has fetch button after select.
+  expect(modal.get('.target-row .fetch-nodes-btn').text()).toBe('获取Docker Swarm节点')
+  expect(modal.find('.node-select').exists()).toBe(true)
+  const options = modal.findAll('.node-option')
+  expect(options).toHaveLength(2)
+  expect(options[0]!.text()).toContain('node-dev2')
+  expect(options[0]!.text()).toContain('10.0.0.2')
+  expect(options[1]!.text()).toContain('node-dev10')
+  expect(options[1]!.text()).toContain('10.0.0.10')
+  expect(modal.text()).not.toContain('node-manager')
+  await options[0]!.get('input[type="checkbox"]').setValue(true)
+  await options[1]!.get('input[type="checkbox"]').setValue(true)
+  expect(modal.findAll('.selected-node-tag')).toHaveLength(2)
+  const setBtn = modal.findAll('button').find((b) => b.text() === '设为服务部署目标')!
+  const cancelBtn = modal.findAll('button').find((b) => b.text() === '取消服务部署目标')!
+  await setBtn.trigger('click')
+  await flushPromises()
+  expect(api.updateStackNodeLabels).toHaveBeenCalledWith(
+    's2',
+    { action: 'add', stackName: 'comm-app', nodeIds: ['n2', 'n10'] },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+  await cancelBtn.trigger('click')
+  await flushPromises()
+  expect(api.updateStackNodeLabels).toHaveBeenLastCalledWith(
+    's2',
+    { action: 'remove', stackName: 'comm-app', nodeIds: ['n2', 'n10'] },
+    expect.any(Object),
+  )
 })

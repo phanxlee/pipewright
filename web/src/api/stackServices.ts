@@ -9,6 +9,7 @@ export interface StackServiceRecord {
   serverId: string
   scriptPackage: string
   deployScript: StackServiceDeployScript
+  replicas: string
   createdAt: string
   updatedAt: string
 }
@@ -19,6 +20,7 @@ export interface StackServiceInput {
   serverId: string
   scriptPackage: string
   deployScript: StackServiceDeployScript
+  replicas: string
 }
 
 export type StackServiceActionKind = 'push' | 'validate' | 'deploy'
@@ -52,4 +54,25 @@ export async function stackServiceAction(
   options: HttpOptions = {},
 ): Promise<StackServiceActionResult> {
   return http.post<StackServiceActionResult>(`/api/stack-services/${id}/action`, { action }, { ...options, throwOnUnauthorized: true })
+}
+
+export interface StackNodeLabelInput {
+  action: 'add' | 'remove'
+  stackName: string
+  nodeIds: string[]
+}
+
+export interface StackNodeLabelResult {
+  ok: boolean
+  updated: number
+  error: string
+}
+
+/** Apply/remove the `stack=<stackName>` label on selected swarm nodes via Engine API NodeUpdate. */
+export async function updateStackNodeLabels(
+  serverId: string,
+  input: StackNodeLabelInput,
+  options: HttpOptions = {},
+): Promise<StackNodeLabelResult> {
+  return http.post<StackNodeLabelResult>(`/api/servers/${serverId}/stack-api/node-labels`, input, { ...options, throwOnUnauthorized: true })
 }
