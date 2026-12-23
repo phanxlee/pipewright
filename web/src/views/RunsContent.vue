@@ -2157,7 +2157,7 @@ watch(
 
 .modal {
   width: 100%;
-  max-width: 520px;
+  max-width: 832px;
   background: var(--color-card);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--rounded-xl);
@@ -2167,7 +2167,7 @@ watch(
 }
 
 .modal--sm {
-  max-width: 420px;
+  max-width: 672px;
 }
 
 @keyframes modal-in {

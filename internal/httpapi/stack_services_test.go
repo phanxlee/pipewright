@@ -68,7 +68,7 @@ func TestStackServicesCRUDAndValidation(t *testing.T) {
 
 	code, created, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
 		"name":          "comm-app",
-		"template":      "services://n  app://n    user: <username>\n    replicas: {{ svc_replicas }}\n",
+		"template":      "services:\r\n  app:\r\n    user: <username>\r\n    replicas: {{  svc_replicas  }}\r\n",
 		"serverId":      stackServerID,
 		"scriptPackage": "stack-scripts.tar.gz",
 		"deployScript":  "deploy.sh",
@@ -90,8 +90,12 @@ func TestStackServicesCRUDAndValidation(t *testing.T) {
 		Items []stackServiceRecord `json:"items"`
 	}
 	_ = json.Unmarshal(listRaw, &list)
-	if len(list.Items) != 1 || list.Items[0].ID != created.ID || list.Items[0].Template != created.Template {
+	if len(list.Items) != 1 || list.Items[0].ID != created.ID || list.Items[0].Template != created.Template || list.Items[0].Replicas != "3" {
 		t.Fatalf("list stack services wrong: %+v", list)
+	}
+	wantLF := "services:\n  app:\n    user: <username>\n    replicas: {{  svc_replicas  }}\n"
+	if created.Template != wantLF || strings.Contains(created.Template, "\r") {
+		t.Fatalf("template not normalized to LF: %q want %q", created.Template, wantLF)
 	}
 
 	// invalid deploy script / non-stack target.
@@ -113,7 +117,7 @@ func TestStackServicesCRUDAndValidation(t *testing.T) {
 
 	updateBody, _ := json.Marshal(map[string]any{
 		"name":          "comm-app",
-		"template":      "services://n  app://n    image: reg/app:1\n    user: <username>\n",
+		"template":      "services:\n  app:\n    image: reg/app:1\n    user: <username>\n",
 		"serverId":      stackServerID,
 		"scriptPackage": "stack-scripts-v2.tar.gz",
 		"deployScript":  "start.sh/stop.sh",
@@ -151,7 +155,7 @@ func TestStackServicesPushValidateDeployActions(t *testing.T) {
 	stackServerID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
 	code, rec, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
 		"name":          "comm-app",
-		"template":      "services://n  app://n    user: <username>\n    replicas: {{ svc_replicas }}\n",
+		"template":      "services:\n  app:\n    user: <username>\n    replicas: {{  svc_replicas  }}",
 		"serverId":      stackServerID,
 		"scriptPackage": "scripts.tar.gz",
 		"deployScript":  "deploy.sh",
@@ -180,8 +184,9 @@ func TestStackServicesPushValidateDeployActions(t *testing.T) {
 		t.Fatalf("push failed: %+v %s", out, raw)
 	}
 	wantPath := "/home/commuser/stack/comm/app/compose.yaml"
-	if dialer.uploadPath != wantPath || dialer.uploadBody != "services://n  app://n    user: commuser\n    replicas: 4\n" {
-		t.Fatalf("push upload wrong: path=%q body=%q", dialer.uploadPath, dialer.uploadBody)
+	wantBody := "services:\n  app:\n    user: commuser\n    replicas: 4\n"
+	if dialer.uploadPath != wantPath || dialer.uploadBody != wantBody {
+		t.Fatalf("push upload wrong: path=%q body=%q want=%q", dialer.uploadPath, dialer.uploadBody, wantBody)
 	}
 
 	// validate: test -f compose path.
@@ -227,7 +232,7 @@ func TestStackServicesPushValidateDeployActions(t *testing.T) {
 	// switch deploy script to start.sh/stop.sh -> executes start.sh.
 	updateBody, _ := json.Marshal(map[string]any{
 		"name":          "comm-app",
-		"template":      "services://n  app://n    user: <username>\n    replicas: {{ svc_replicas }}\n",
+		"template":      "services:\n  app:\n    user: <username>\n    replicas: {{ svc_replicas }}\n",
 		"serverId":      stackServerID,
 		"scriptPackage": "scripts.tar.gz",
 		"deployScript":  "start.sh/stop.sh",

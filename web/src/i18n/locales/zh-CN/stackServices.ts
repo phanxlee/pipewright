@@ -28,6 +28,7 @@ export default {
   fieldScriptPackage: '脚本包',
   fieldDeployScript: '部署脚本',
   fieldReplicas: '副本数',
+  fieldReplicasHint: '替换模板中',
   errReplicasInvalid: '副本数必须为 1-4 位数字',
   fetchSwarmNodes: '获取Docker Swarm节点',
   fetchingSwarmNodes: '获取中…',

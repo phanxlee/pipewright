@@ -195,7 +195,7 @@ watch(
 .type-card--guide { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 
 .jtp-dialog {
-  width: min(840px, 100%);
+  width: min(1344px, 100%);
   max-height: min(82vh, 760px);
   display: flex;
   flex-direction: column;

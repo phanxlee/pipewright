@@ -291,7 +291,7 @@ async function handleSubmit(): Promise<void> {
   const identity = generation
   const input: StackServiceInput = {
     name: form.value.name.trim(),
-    template: form.value.template,
+    template: form.value.template.replace(/\r\n?/g, '\n'),
     serverId: form.value.serverId,
     scriptPackage: form.value.scriptPackage.trim(),
     deployScript: form.value.deployScript,
@@ -643,6 +643,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
 
             <label class="field field--replicas">
               <span class="field-label">{{ t('stackServices.fieldReplicas') }}</span>
+              <p class="field-hint replicas-hint">{{ t('stackServices.fieldReplicasHint') }} <code v-pre>{{ svc_replicas }}</code></p>
               <input v-model="form.replicas" class="field-input input-replicas" type="text" maxlength="4" inputmode="numeric" autocomplete="off" />
               <span v-if="formErrors.replicas" class="field-error">{{ formErrors.replicas }}</span>
             </label>
@@ -963,6 +964,18 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   margin: 0;
   line-height: 1.5;
   word-break: break-word;
+}
+.replicas-hint {
+  margin: 0;
+}
+.replicas-hint code {
+  padding: 1px 5px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-micro);
+  color: var(--color-text);
+  background: var(--color-inset);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
 }
 .input-replicas {
   width: 6ch;

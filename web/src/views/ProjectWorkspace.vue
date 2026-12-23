@@ -979,7 +979,7 @@ details[open] .workspace-tree-arrow {
   position: fixed;
   inset: 0;
   margin: auto;
-  width: min(460px, calc(100% - 24px));
+  width: min(736px, calc(100% - 24px));
   max-block-size: calc(100vh - 24px);
   max-block-size: calc(100dvh - 24px);
   padding: 16px;

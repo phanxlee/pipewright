@@ -20,6 +20,7 @@ var (
 	reStackServiceName      = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 	stackServiceDeployModes = map[string]bool{"deploy.sh": true, "start.sh/stop.sh": true}
 	stackServiceActionOps   = map[string]bool{"push": true, "validate": true, "deploy": true}
+	reStackServiceJinjaVar  = regexp.MustCompile(`\{\{-?\s*svc_replicas\s*-?\}\}`)
 )
 
 type stackServiceRecord struct {
@@ -146,6 +147,9 @@ func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string)
 	in.ServerID = strings.TrimSpace(in.ServerID)
 	in.ScriptPackage = strings.TrimSpace(in.ScriptPackage)
 	in.DeployScript = strings.TrimSpace(in.DeployScript)
+	in.Replicas = strings.TrimSpace(in.Replicas)
+	// 模板统一以 LF 换行保存(去除 CRLF/CR),避免 Windows 编辑产生 \r\n。
+	in.Template = strings.ReplaceAll(strings.ReplaceAll(in.Template, "\r\n", "\n"), "\r", "\n")
 	if in.Name == "" || len(in.Name) > 128 || in.Name == "." || in.Name == ".." || !reStackServiceName.MatchString(in.Name) {
 		return in, "Stack 名称非法(仅支持字母/数字/下划线/连字符/点,且不能以点/连字符开头)"
 	}
@@ -410,9 +414,13 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 
 		switch req.Action {
 		case "push":
-			content := strings.ReplaceAll(rec.Template, "<username>", srv.AppUser)
-			content = strings.ReplaceAll(content, "{{ svc_replicas }}", rec.Replicas)
-			content = strings.ReplaceAll(content, "{{svc_replicas}}", rec.Replicas)
+			// 按 Jinja2 变量方式渲染 {{ svc_replicas }}(兼容空白/trim 标记),再替换 <username>。
+			content := reStackServiceJinjaVar.ReplaceAllString(rec.Template, rec.Replicas)
+			content = strings.ReplaceAll(content, "<username>", srv.AppUser)
+			content = strings.ReplaceAll(strings.ReplaceAll(content, "\r\n", "\n"), "\r", "\n")
+			if !strings.HasSuffix(content, "\n") {
+				content += "\n"
+			}
 			if err := actSvc.Upload(cctx, srv.ID, strings.NewReader(content), composePath); err != nil {
 				execFailure(err)
 				return

@@ -28,6 +28,7 @@ export default {
   fieldScriptPackage: 'Script Package',
   fieldDeployScript: 'Deploy Script',
   fieldReplicas: 'Replicas',
+  fieldReplicasHint: 'Replaces in template',
   errReplicasInvalid: 'Replicas must be 1-4 digits',
   fetchSwarmNodes: 'Fetch Docker Swarm Nodes',
   fetchingSwarmNodes: 'Fetching…',

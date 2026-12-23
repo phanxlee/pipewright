@@ -190,7 +190,8 @@ it('fetches worker nodes, sorts by hostname and applies/removes node labels', as
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
   await modal.findAll('input[type="text"]')[0]!.setValue('comm-app')
-  // replicas input: 4 char maxlength and default 1.
+  // replicas input: hint, 4 char maxlength and default 1.
+  expect(modal.get('.replicas-hint').text()).toBe('替换模板中 {{ svc_replicas }}')
   const replicas = modal.get('.input-replicas')
   expect(replicas.attributes('maxlength')).toBe('4')
   expect((replicas.element as HTMLInputElement).value).toBe('1')
