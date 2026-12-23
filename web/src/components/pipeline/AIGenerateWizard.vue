@@ -252,7 +252,6 @@ const scope=useAuthorizedRequestScope({action:'pipeline.edit',resourceId:props.p
     aria-modal="true"
     role="dialog"
     :aria-label="t('pipelinePanels.wizDialogAria')"
-    @click.self="emit('close')"
   >
     <!-- ─── Panel ──────────────────────────────────────────────────────────── -->
     <div class="wiz-panel">

@@ -56,7 +56,6 @@ function key(event: KeyboardEvent) {
     ><div
       class="terminal-review-overlay"
       data-theme="dark"
-      @click.self="emit('close')"
     >
       <section
         ref="dialog"

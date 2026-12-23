@@ -183,7 +183,7 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <div class="modal-scrim" @click.self="dismiss">
+  <div class="modal-scrim">
     <div class="modal" role="dialog" :aria-label="t('opsContainer.create.title')">
       <header class="modal__head">
         <h3 class="modal__title">{{ t('opsContainer.create.title') }}</h3>

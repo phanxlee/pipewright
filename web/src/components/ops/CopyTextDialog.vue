@@ -44,7 +44,7 @@ onBeforeUnmount(() => restore?.())
 
 <template>
   <Teleport to="body">
-    <div class="copy-overlay" @click.self="emit('close')">
+    <div class="copy-overlay">
       <section class="copy-dialog" role="dialog" aria-modal="true" :aria-label="t('opsContainer.manualCopy.title')" @keydown="onKeydown">
         <header class="copy-head">
           <h2 class="copy-title">{{ t('opsContainer.manualCopy.title') }}</h2>

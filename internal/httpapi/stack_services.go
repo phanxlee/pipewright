@@ -328,7 +328,7 @@ func stackServicePaths(srv *target.Server, rec stackServiceRecord) (string, stri
 		}
 	}
 	dir := "/home/" + srv.AppUser + "/stack/" + strings.Join(parts, "/")
-	return dir, dir + "/compose.yml", nil
+	return dir, dir + "/compose.yaml", nil
 }
 
 func stackServiceStartCommand(rec stackServiceRecord, dir string) (string, error) {

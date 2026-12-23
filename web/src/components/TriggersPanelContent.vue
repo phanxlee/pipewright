@@ -723,7 +723,7 @@ const displayWebhookUrl = computed(() => {
 
   <!-- ═══ Reset secret modal ══════════════════════════════════════════════════ -->
   <Teleport to="body">
-    <div v-if="resetModalOpen" :key="resetGeneration" class="modal-scrim" role="dialog" :aria-label="t('projectPanels.triggers.resetModalAria')" aria-modal="true" @keydown.esc="closeResetModal" @click.self="closeResetModal">
+    <div v-if="resetModalOpen" :key="resetGeneration" class="modal-scrim" role="dialog" :aria-label="t('projectPanels.triggers.resetModalAria')" aria-modal="true" @keydown.esc="closeResetModal">
       <div class="modal">
         <div class="modal-head">
           <div class="modal-icon modal-icon--warn" aria-hidden="true">

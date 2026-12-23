@@ -627,7 +627,7 @@ onMounted(() => {
     </div>
 
     <!-- ─── Variable-group editor modal ─── -->
-    <div v-if="editorOpen" class="modal-scrim" @click.self="editorOpen = false">
+    <div v-if="editorOpen" class="modal-scrim">
       <div class="modal" role="dialog" aria-modal="true" :aria-label="editorTitle">
         <header class="modal-head">
           <h2 class="modal-title">{{ editorTitle }}</h2>
@@ -711,7 +711,7 @@ onMounted(() => {
     </div>
 
     <!-- ─── Custom-node editor modal ─── -->
-    <div v-if="cnEditorOpen" class="modal-scrim" @click.self="cnEditorOpen = false">
+    <div v-if="cnEditorOpen" class="modal-scrim">
       <div class="modal" role="dialog" aria-modal="true" :aria-label="t('library.editNode')">
         <header class="modal-head">
           <h2 class="modal-title">{{ t('library.editNode') }}</h2>

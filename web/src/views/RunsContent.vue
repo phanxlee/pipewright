@@ -1184,7 +1184,6 @@ watch(
       :aria-label="t('runs.modalAria')"
       aria-modal="true"
       @keydown.esc="closeTriggerModal"
-      @click.self="closeTriggerModal"
     >
       <div class="modal modal--sm">
         <!-- Header -->
@@ -1450,7 +1449,6 @@ watch(
       aria-modal="true"
       :aria-label="t('runs.cleanupConfirmTitle')"
       @keydown.esc="closeCleanupConfirm"
-      @click.self="closeCleanupConfirm"
     >
       <div class="modal modal--sm">
         <div class="modal-head">

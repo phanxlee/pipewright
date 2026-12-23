@@ -656,7 +656,6 @@ function date(value: string): string {
       ref="drawer"
       class="workspace-drawer"
       :aria-label="t('workspace.directory')"
-      @click.self="closeDrawer"
       @close="onDrawerClosed"
     >
       <div class="workspace-drawer__body">

@@ -120,6 +120,7 @@ function serverLabel(serverId: string): string {
   return serverLabelMap.value.get(serverId) ?? serverId
 }
 
+
 function errorDetail(err: unknown, fallback: string): string {
   if (err instanceof HttpError) {
     if (err.status === 0) return t('stackServices.errLoad')
@@ -196,6 +197,15 @@ const form = ref({
   replicas: '1',
 })
 const formErrors = ref({ name: '', template: '', serverId: '', scriptPackage: '', replicas: '' })
+const templateHint = computed(() => {
+  const selected = servers.value.find((s) => s.id === form.value.serverId)
+  const node = selected ? serverLabel(selected.id) : '<docker swarm node>'
+  const username = selected?.appUser || '<username>'
+  const rawName = form.value.name.trim()
+  const stackPath = rawName ? rawName.replace(/-/g, '/') : '<stack name>'
+  return `模板实例化成 ${node} 节点的 /home/${username}/stack/${stackPath}/compose.yaml`
+})
+
 
 function clearErrors(): void {
   formErrors.value = { name: '', template: '', serverId: '', scriptPackage: '', replicas: '' }
@@ -536,7 +546,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
     </div>
 
     <Teleport to="body">
-      <div v-if="modalOpen" class="modal-backdrop" @click.self="closeModal">
+      <div v-if="modalOpen" class="modal-backdrop">
         <div class="modal modal--wide" role="dialog" aria-modal="true" aria-labelledby="stack-service-modal-title">
           <h3 id="stack-service-modal-title" class="modal-title">
             {{ modalMode === 'add' ? t('stackServices.add') : t('stackServices.edit') }}
@@ -551,6 +561,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
 
             <label class="field">
               <span class="field-label">{{ t('stackServices.fieldTemplate') }}</span>
+              <p class="field-hint template-hint">{{ templateHint }}</p>
               <textarea
                 v-model="form.template"
                 class="field-input ss-template"
@@ -568,7 +579,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
                   v-model="form.serverId"
                   :options="serverOptions"
                   :placeholder="t('stackServices.selectServer')"
-                  min-width="100%"
+                  min-width="0"
                   portal
                   @change="resetSwarmNodes"
                 />
@@ -646,7 +657,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
         </div>
       </div>
 
-      <div v-if="deleteOpen && deleteTarget" class="modal-backdrop" @click.self="closeDeleteModal">
+      <div v-if="deleteOpen && deleteTarget" class="modal-backdrop">
         <div class="modal" role="dialog" aria-modal="true" aria-labelledby="stack-service-delete-title">
           <h3 id="stack-service-delete-title" class="modal-title">{{ t('stackServices.deleteTitle') }}</h3>
           <div v-if="deleteBanner" class="banner banner--error" role="alert">{{ deleteBanner }}</div>
@@ -841,7 +852,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
 }
 .modal {
   width: 100%;
-  max-width: 560px;
+  max-width: min(896px, 94vw);
   max-height: 92vh;
   overflow-y: auto;
   display: flex;
@@ -854,7 +865,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   box-shadow: var(--shadow-lg, 0 24px 60px rgba(0, 0, 0, 0.24));
 }
 .modal--wide {
-  max-width: min(900px, 94vw);
+  max-width: min(1440px, 96vw);
 }
 .modal-title {
   margin: 0;
@@ -936,14 +947,22 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 .target-row :deep(.app-select) {
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  width: 0;
   min-width: 0;
 }
 .fetch-nodes-btn {
   flex: 0 0 auto;
   min-height: 34px;
+}
+.template-hint {
+  margin: 0;
+  line-height: 1.5;
+  word-break: break-word;
 }
 .input-replicas {
   width: 6ch;

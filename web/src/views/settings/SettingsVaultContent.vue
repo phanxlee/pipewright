@@ -1069,7 +1069,6 @@ watch(
       "
       aria-modal="true"
       @keydown.esc="closeModal"
-      @click.self="closeModal"
     >
       <div class="modal">
         <!-- Modal header -->
@@ -1446,7 +1445,6 @@ watch(
       :aria-label="t('settingsVault.deleteConfirmAria')"
       aria-modal="true"
       @keydown.esc="closeDeleteModal"
-      @click.self="closeDeleteModal"
     >
       <div class="modal modal--sm">
         <div class="modal-head">
@@ -1556,7 +1554,6 @@ watch(
       aria-modal="true"
       :aria-label="t('settingsVault.oauthReconnect')"
       tabindex="-1"
-      @click.self="closeReconnect"
       @keydown.esc="closeReconnect"
     >
       <div class="modal modal--sm">

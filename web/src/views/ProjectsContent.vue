@@ -1232,7 +1232,6 @@ defineExpose({ openCreateModal, openTriggerModal, loadProjects })
       :aria-label="t('projects.triggerDialogAria', { name: triggerProject.name })"
       aria-modal="true"
       @keydown.esc="closeTriggerModal"
-      @click.self="closeTriggerModal"
     >
       <div class="modal modal--sm">
         <!-- Header -->
@@ -1710,7 +1709,6 @@ defineExpose({ openCreateModal, openTriggerModal, loadProjects })
       :aria-label="repairCredential ? t('onboardingFlow.actions.repairCredential') : t('projects.renameTitle')"
       aria-modal="true"
       @keydown.esc="closeRenameModal"
-      @click.self="closeRenameModal"
     >
       <div class="modal modal--sm">
         <div class="modal-head">
@@ -1812,7 +1810,6 @@ defineExpose({ openCreateModal, openTriggerModal, loadProjects })
       :aria-label="t('projects.deleteDialogAria')"
       aria-modal="true"
       @keydown.esc="closeDeleteModal"
-      @click.self="closeDeleteModal"
     >
       <div class="modal modal--sm">
         <div class="modal-head">

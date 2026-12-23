@@ -684,7 +684,7 @@ async function handleEngineApiTest(s: Server): Promise<void> {
 
     <Teleport to="body">
     <!-- ─── add / edit modal ──────────────────────────────────────────────────── -->
-    <div v-if="modalOpen && (modalMode==='add'?permissions.allowed(permissions.activeTeam,createQuery):permits('server.edit',editingId??''))" class="modal-backdrop settings-dialog" @click.self="closeModal">
+    <div v-if="modalOpen && (modalMode==='add'?permissions.allowed(permissions.activeTeam,createQuery):permits('server.edit',editingId??''))" class="modal-backdrop settings-dialog">
       <div class="modal modal--server-form" role="dialog" aria-modal="true" aria-labelledby="server-modal-title">
         <h3 id="server-modal-title" class="modal-title">
           {{ modalMode === 'add' ? t('settingsServers.addServer') : t('settingsServers.editServer') }}
@@ -760,7 +760,7 @@ async function handleEngineApiTest(s: Server): Promise<void> {
     </div>
 
     <!-- ─── delete confirm modal ──────────────────────────────────────────────── -->
-    <div v-if="deleteModalOpen && deletingServer && permits('server.delete',deletingServer.id)" class="modal-backdrop settings-dialog" @click.self="closeDeleteModal">
+    <div v-if="deleteModalOpen && deletingServer && permits('server.delete',deletingServer.id)" class="modal-backdrop settings-dialog">
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="server-del-title">
         <h3 id="server-del-title" class="modal-title">{{ t('settingsServers.deleteServer') }}</h3>
         <div v-if="deleteBanner" class="banner banner--error" role="alert">{{ deleteBanner }}</div>
@@ -1144,7 +1144,7 @@ async function handleEngineApiTest(s: Server): Promise<void> {
 }
 .modal {
   width: 100%;
-  max-width: 440px;
+  max-width: min(704px, 94vw);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -1155,10 +1155,10 @@ async function handleEngineApiTest(s: Server): Promise<void> {
   box-shadow: var(--shadow-lg, 0 24px 60px rgba(0, 0, 0, 0.24));
 }
 .modal--wide {
-  max-width: min(960px, 92vw);
+  max-width: min(1536px, 96vw);
 }
 .modal--server-form {
-  max-width: 660px;
+  max-width: min(1056px, 95vw);
 }
 .logs-modal-head {
   display: flex;

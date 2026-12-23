@@ -118,7 +118,6 @@ onBeforeUnmount(() => {
     @cancel.prevent="emit('close')"
     @pointerdown="pointerStartedOnScrim = $event.target === $event.currentTarget"
     @pointercancel="pointerStartedOnScrim = false"
-    @click.self="dismissFromScrim"
   >
     <div class="modal">
       <header class="modal__head">

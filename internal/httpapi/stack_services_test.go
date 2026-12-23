@@ -174,12 +174,12 @@ func TestStackServicesPushValidateDeployActions(t *testing.T) {
 		return out, body
 	}
 
-	// push: template <username> replaced and uploaded to /home/<appUser>/stack/<stack name>/compose.yml.
+	// push: template <username> replaced and uploaded to /home/<appUser>/stack/<stack name>/compose.yaml.
 	out, raw := action("push")
 	if !out.OK || out.Error != "" {
 		t.Fatalf("push failed: %+v %s", out, raw)
 	}
-	wantPath := "/home/commuser/stack/comm/app/compose.yml"
+	wantPath := "/home/commuser/stack/comm/app/compose.yaml"
 	if dialer.uploadPath != wantPath || dialer.uploadBody != "services://n  app://n    user: commuser\n    replicas: 4\n" {
 		t.Fatalf("push upload wrong: path=%q body=%q", dialer.uploadPath, dialer.uploadBody)
 	}

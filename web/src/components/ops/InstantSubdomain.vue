@@ -192,7 +192,6 @@ async function allocate(): Promise<void> {
       :aria-label="t('reverseProxy.sub.title')"
       aria-modal="true"
       @keydown.esc="closeModal"
-      @click.self="closeModal"
     >
       <div class="modal" :class="{ 'modal--success': result }">
         <button class="modal-close" :aria-label="t('reverseProxy.sub.cancel')" :disabled="allocating" @click="closeModal">

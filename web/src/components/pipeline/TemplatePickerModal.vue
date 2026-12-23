@@ -199,7 +199,7 @@ watch(scope.active, active => { if (active) void loadTemplates() }, {immediate:t
 </script>
 
 <template>
-  <div v-if="open && scope.active()" class="scrim" @click.self="!applying && !saving && close()">
+  <div v-if="open && scope.active()" class="scrim">
     <div class="modal" role="dialog" aria-modal="true" :aria-label="t('pipelinePanels.tplAria')">
       <header class="head">
         <h2 class="title">{{ t('pipelinePanels.tplTitle') }}</h2>
