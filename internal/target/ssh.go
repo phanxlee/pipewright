@@ -434,13 +434,24 @@ func runWithContext(ctx context.Context, session *ssh.Session, cmd string) error
 
 // authMethods 据 cfg 装配 SSH 认证法(私钥优先,否则口令)。明文仅进程内,不外泄。
 func authMethods(cfg SSHConfig) ([]ssh.AuthMethod, error) {
+	// 目标机可能配置 AuthenticationMethods(如 publickey,keyboard-interactive):
+	// 公钥认证返回 partial success 后,还需完成 keyboard-interactive。
+	// 部分环境(如 PAM 按来源 IP 跳过 google_authenticator)会以零提示直接通过;
+	// 若确实要求交互输入,则无法在无界面自动化场景中完成,返回 ErrAuth。
+	keyboardInteractive := ssh.KeyboardInteractive(func(name, instruction string, questions []string, echos []bool) ([]string, error) {
+		if len(questions) == 0 {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%w: keyboard-interactive requires interactive input", ErrAuth)
+	})
+
 	if cfg.PrivateKey != "" {
 		signer, err := ssh.ParsePrivateKey([]byte(cfg.PrivateKey))
 		if err != nil {
 			// 解析失败:不回显私钥内容,只给干净领域错误。
 			return nil, ErrInvalidCredential
 		}
-		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
+		return []ssh.AuthMethod{ssh.PublicKeys(signer), keyboardInteractive}, nil
 	}
 	if cfg.Password != "" {
 		return []ssh.AuthMethod{ssh.Password(cfg.Password)}, nil

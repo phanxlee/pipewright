@@ -708,10 +708,12 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
             </div>
 
             <label class="field field--replicas">
-              <span class="field-label">{{ t('stackServices.fieldReplicas') }}</span>
-              <p class="field-hint replicas-hint">{{ t('stackServices.fieldReplicasHint') }} <code v-pre>{{ svc_replicas }}</code></p>
+              <span class="replicas-text">
+                <span class="field-label">{{ t('stackServices.fieldReplicas') }}</span>
+                <span class="field-hint replicas-hint">{{ t('stackServices.fieldReplicasHint') }} <code v-pre>{{ svc_replicas }}</code></span>
+              </span>
               <input v-model="form.replicas" class="field-input input-replicas" type="text" maxlength="4" inputmode="numeric" autocomplete="off" />
-              <span v-if="formErrors.replicas" class="field-error">{{ formErrors.replicas }}</span>
+              <span v-if="formErrors.replicas" class="field-error replicas-error">{{ formErrors.replicas }}</span>
             </label>
 
             <div class="modal-actions">
@@ -1043,12 +1045,38 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   border: 1px solid var(--color-border);
   border-radius: 4px;
 }
+.field--replicas {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6ch;
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  row-gap: 2px;
+  align-items: center;
+}
+.replicas-text {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+}
 .input-replicas {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: stretch;
+  box-sizing: border-box;
   width: 6ch;
   max-width: 6ch;
   min-width: 0;
+  height: 100%;
+  min-height: 34px;
   text-align: center;
   font-family: var(--font-mono, ui-monospace, monospace);
+}
+.replicas-error {
+  grid-column: 1 / -1;
 }
 .target-nodes-field {
   gap: 6px;
