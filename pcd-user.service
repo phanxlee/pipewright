@@ -1,0 +1,31 @@
+# Pipewright 普通用户用户级 systemd 服务单元(systemd --user，无需 root)
+# 安装示例(以 foo 用户执行；如可执行文件实际名为 pipwright，请修改 ExecStart):
+#   mkdir -p /home/foo/pcd /home/foo/.config/systemd/user
+#   cp pcd-user.service /home/foo/.config/systemd/user/pcd.service
+#   # 可选: 在 /home/foo/pcd/pcd.env 中配置 PIPEWRIGHT_ADMIN_PASSWORD / PIPEWRIGHT_MASTER_KEY 等
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now pcd.service
+#   systemctl --user status pcd.service
+#   journalctl --user -u pcd.service -f
+#
+# 如需开机自启且退出登录后继续运行，需要管理员执行一次:
+#   loginctl enable-linger foo
+
+[Unit]
+Description=Pipewright CI/CD Platform
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/foo/pcd
+Environment=PIPEWRIGHT_ADDR=:8080
+Environment=PIPEWRIGHT_DB=/home/foo/pcd/pipewright.db
+Environment=PIPEWRIGHT_MASTER_KEY_FILE=/home/foo/pcd/master.key
+EnvironmentFile=-/home/foo/pcd/pcd.env
+ExecStart=/home/foo/pcd/pipewright
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=default.target

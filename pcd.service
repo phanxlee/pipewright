@@ -1,0 +1,31 @@
+# Pipewright systemd 服务单元
+# 安装示例(如二进制名为 pipewright，请将 ExecStart 改为 /usr/local/bin/pipewright):
+#   install -m 0755 pcd /usr/local/bin/pcd
+#   mkdir -p /etc/pcd /var/lib/pcd
+#   chmod 600 /etc/pcd/pcd.env   # 环境文件按需配置 PIPEWRIGHT_ADMIN_PASSWORD / PIPEWRIGHT_MASTER_KEY 等
+#   cp pcd.service /etc/systemd/system/pcd.service
+#   systemctl daemon-reload
+#   systemctl enable --now pcd
+
+[Unit]
+Description=Pipewright CI/CD Platform
+Documentation=https://github.com/huangchengsir/pipewright
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 自更新需写安装目录，隔离构建需访问 Docker，SSH 部署需读取密钥，故以 root 运行。
+User=root
+WorkingDirectory=/var/lib/pcd
+Environment=PIPEWRIGHT_ADDR=:8080
+Environment=PIPEWRIGHT_DB=/var/lib/pcd/pcd.db
+Environment=PIPEWRIGHT_MASTER_KEY_FILE=/etc/pcd/master.key
+EnvironmentFile=-/etc/pcd/pcd.env
+ExecStart=/usr/local/bin/pcd
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

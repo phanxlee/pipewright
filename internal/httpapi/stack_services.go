@@ -87,6 +87,26 @@ func (s *stackServiceStore) get(ctx context.Context, id string) (stackServiceRec
 	return rec, err
 }
 
+// findByServerStack 按目标服务器 + Stack 名称解析 Stack服务定义(Stack-API 动作读取
+// 配置的部署脚本)。同一服务器同名记录存在多条时取最近更新的一条。
+func (s *stackServiceStore) findByServerStack(ctx context.Context, serverID, stackName string) (stackServiceRecord, bool, error) {
+	if s == nil {
+		return stackServiceRecord{}, false, nil
+	}
+	var rec stackServiceRecord
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, name, template, server_id, script_package, deploy_script, replicas, created_at, updated_at
+		 FROM stack_services WHERE server_id=? AND name=? ORDER BY updated_at DESC, id DESC LIMIT 1`, serverID, stackName).
+		Scan(&rec.ID, &rec.Name, &rec.Template, &rec.ServerID, &rec.ScriptPackage, &rec.DeployScript, &rec.Replicas, &rec.CreatedAt, &rec.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return stackServiceRecord{}, false, nil
+	}
+	if err != nil {
+		return stackServiceRecord{}, false, err
+	}
+	return rec, true, nil
+}
+
 func (s *stackServiceStore) create(ctx context.Context, in stackServiceInput) (stackServiceRecord, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	rec := stackServiceRecord{
@@ -348,6 +368,41 @@ func stackServiceStartCommand(rec stackServiceRecord, dir string) (string, error
 	default:
 		return "", errors.New("部署脚本配置非法")
 	}
+}
+
+// stackServiceScriptCommand 生成 Stack-API 动作在 Stack 部署目录中执行的脚本命令。
+func stackServiceScriptCommand(deployScript, op string) (string, error) {
+	switch deployScript {
+	case "deploy.sh":
+		switch op {
+		case "start":
+			return "bash deploy.sh start", nil
+		case "stop":
+			return "bash deploy.sh stop", nil
+		}
+	case "start.sh/stop.sh":
+		switch op {
+		case "start":
+			return "bash start.sh", nil
+		case "stop":
+			return "bash stop.sh", nil
+		}
+	}
+	return "", errors.New("部署脚本配置非法")
+}
+
+// lookupStackServiceForServerStack 读取匹配某服务器某 Stack 的定义;无定义视为未配置。
+func lookupStackServiceForServerStack(ctx context.Context, store *stackServiceStore, serverID, stackName string) (stackServiceRecord, bool, error) {
+	return store.findByServerStack(ctx, serverID, stackName)
+}
+
+// runStackServiceScriptOp 以应用用户身份在部署目录执行配置脚本(start/stop),
+// 与 Stack 部署流水线一致通过 sudo -n -i -u <appUser> -- sh -s 传入脚本。
+func runStackServiceScriptOp(ctx context.Context, svc target.Service, srv *target.Server, dir, command string) (bool, string, string, error) {
+	startup := "cd " + dir + " || exit 1\nset -e\n" + command + "\n"
+	runAs := strings.Join(stackAPIAsAppUser(srv, srv.AppUser, []string{"sh", "-s"}), " ")
+	pipeCmd := "printf '%s' " + stackAPIShellQuote(startup) + " | " + runAs
+	return stackActionCmdResult(ctx, svc, srv.ID, []string{"sh", "-c", pipeCmd})
 }
 
 func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Service, aud audit.Recorder) http.HandlerFunc {

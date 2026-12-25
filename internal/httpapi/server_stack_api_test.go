@@ -1058,3 +1058,199 @@ func TestStackAPIManagersPersistedOnRegistrationAndEngineTest(t *testing.T) {
 		t.Fatalf("managers changed on /nodes failure: %q", got)
 	}
 }
+
+func TestStackAPIStackActionUsesConfiguredDeployScript(t *testing.T) {
+	var calls [][]string
+	dialer := cmdDialer{fn: func(cmd []string) (*target.ExecResult, error) {
+		calls = append(calls, append([]string(nil), cmd...))
+		return &target.ExecResult{Stdout: "ok", ExitCode: 0}, nil
+	}}
+	fake := &fakeStackAPIEngine{
+		services: []swarm.Service{{
+			ID: "svc-1",
+			Spec: swarm.ServiceSpec{
+				Annotations:  swarm.Annotations{Name: "comm-app_app", Labels: map[string]string{"com.docker.stack.namespace": "comm-app"}},
+				TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+			},
+		}},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, dialer)
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+
+	code, rec, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "comm-app", "template": "services: {}", "serverId": id,
+		"scriptPackage": "stack-scripts.tar.gz", "deployScript": "deploy.sh", "replicas": "1",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create stack service status=%d: %s", code, raw)
+	}
+
+	post := func(action string) stackAPIStackActionDTO {
+		t.Helper()
+		resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/stack-action", csrf,
+			`{"action":"`+action+`","stackName":"comm-app"}`)
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s status=%d: %s", action, resp.StatusCode, raw)
+		}
+		var out stackAPIStackActionDTO
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal %s: %v: %s", action, err, raw)
+		}
+		if !out.OK || out.Error != "" {
+			t.Fatalf("%s result wrong: %+v", action, out)
+		}
+		return out
+	}
+	checkCall := func(call []string, want string) {
+		t.Helper()
+		if len(call) != 3 || call[0] != "sh" || call[1] != "-c" {
+			t.Fatalf("call = %#v, want sh -c", call)
+		}
+		for _, part := range []string{
+			"cd /home/commuser/stack/comm/app || exit 1",
+			want,
+			"| sudo -n -i -u commuser -- sh -s",
+		} {
+			if !strings.Contains(call[2], part) {
+				t.Fatalf("command missing %q: %s", part, call[2])
+			}
+		}
+	}
+
+	post("start")
+	if len(calls) != 1 {
+		t.Fatalf("start calls = %#v, want 1", calls)
+	}
+	checkCall(calls[0], "bash deploy.sh start")
+
+	post("stop")
+	if len(calls) != 2 {
+		t.Fatalf("stop calls = %#v, want 2 total", calls)
+	}
+	checkCall(calls[1], "bash deploy.sh stop")
+	if len(fake.removedServices) != 0 {
+		t.Fatalf("stop with deploy.sh must not call ServiceRemove: %v", fake.removedServices)
+	}
+
+	post("restart")
+	if len(calls) != 4 {
+		t.Fatalf("restart calls = %#v, want 2 more (stop+start)", calls)
+	}
+	checkCall(calls[2], "bash deploy.sh stop")
+	checkCall(calls[3], "bash deploy.sh start")
+	if len(fake.removedServices) != 0 {
+		t.Fatalf("restart with deploy.sh must not call ServiceRemove: %v", fake.removedServices)
+	}
+
+	// 定义切换为 start.sh/stop.sh 后使用对应脚本。
+	updateMap := map[string]any{
+		"name": "comm-app", "template": "services: {}", "serverId": id,
+		"scriptPackage": "stack-scripts.tar.gz", "deployScript": "start.sh/stop.sh", "replicas": "1",
+	}
+	updateBody, _ := json.Marshal(updateMap)
+	resp := doJSON(t, clientHTTP, http.MethodPut, srv.URL+"/api/stack-services/"+rec.ID, csrf, string(updateBody))
+	updateRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update stack service status=%d: %s", resp.StatusCode, updateRaw)
+	}
+	post("start")
+	checkCall(calls[4], "bash start.sh")
+	post("stop")
+	checkCall(calls[5], "bash stop.sh")
+	if len(fake.removedServices) != 0 {
+		t.Fatalf("stop with start.sh/stop.sh must not call ServiceRemove: %v", fake.removedServices)
+	}
+}
+
+func TestStackAPIServiceActionUsesConfiguredDeployScript(t *testing.T) {
+	var calls [][]string
+	dialer := cmdDialer{fn: func(cmd []string) (*target.ExecResult, error) {
+		calls = append(calls, append([]string(nil), cmd...))
+		return &target.ExecResult{Stdout: "ok", ExitCode: 0}, nil
+	}}
+	fake := &fakeStackAPIEngine{
+		services: []swarm.Service{{
+			ID: "svc-1",
+			Spec: swarm.ServiceSpec{
+				Annotations:  swarm.Annotations{Name: "comm-app_app", Labels: map[string]string{"com.docker.stack.namespace": "comm-app"}},
+				TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+			},
+		}},
+		tasks: []swarm.Task{{
+			ID: "task-1", ServiceID: "svc-1", Slot: 1, NodeID: "node-1",
+			DesiredState: swarm.TaskStateRunning,
+			Status:       swarm.TaskStatus{State: swarm.TaskStateRunning},
+			Spec:         swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+		}},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, dialer)
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+
+	code, _, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "comm-app", "template": "services: {}", "serverId": id,
+		"scriptPackage": "stack-scripts.tar.gz", "deployScript": "deploy.sh", "replicas": "1",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create stack service status=%d: %s", code, raw)
+	}
+
+	post := func(body string) stackServiceActionDTO {
+		t.Helper()
+		resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/action", csrf, body)
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("action status=%d: %s", resp.StatusCode, raw)
+		}
+		var out stackServiceActionDTO
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal action: %v: %s", err, raw)
+		}
+		if !out.OK || out.Error != "" {
+			t.Fatalf("action result wrong: %+v", out)
+		}
+		return out
+	}
+	checkCall := func(call []string, want string) {
+		t.Helper()
+		if len(call) != 3 || call[0] != "sh" || call[1] != "-c" {
+			t.Fatalf("call = %#v, want sh -c", call)
+		}
+		for _, part := range []string{
+			"cd /home/commuser/stack/comm/app || exit 1",
+			want,
+			"| sudo -n -i -u commuser -- sh -s",
+		} {
+			if !strings.Contains(call[2], part) {
+				t.Fatalf("command missing %q: %s", part, call[2])
+			}
+		}
+	}
+
+	post(`{"action":"stop","service":"comm-app_app","stackName":"comm-app","node":"node-1"}`)
+	if len(calls) != 1 {
+		t.Fatalf("stop calls = %#v, want 1", calls)
+	}
+	checkCall(calls[0], "bash deploy.sh stop")
+	if len(fake.nodeUpdateCalls) != 0 || len(fake.removedServices) != 0 {
+		t.Fatalf("stop with deploy.sh must only run script: updates=%d removed=%v", len(fake.nodeUpdateCalls), fake.removedServices)
+	}
+
+	post(`{"action":"restart","service":"comm-app_app","stackName":"comm-app","taskId":"task-1","node":"node-1"}`)
+	if len(calls) != 3 {
+		t.Fatalf("restart calls = %#v, want stop+start after stop", calls)
+	}
+	checkCall(calls[1], "bash deploy.sh stop")
+	checkCall(calls[2], "bash deploy.sh start")
+	if len(fake.nodeUpdateCalls) != 0 || len(fake.removedServices) != 0 || fake.taskInspectCall != 0 {
+		t.Fatalf("restart with deploy.sh must only run scripts: updates=%d removed=%v inspect=%d",
+			len(fake.nodeUpdateCalls), fake.removedServices, fake.taskInspectCall)
+	}
+}

@@ -754,7 +754,7 @@ func stackAPISetNodeLabel(ctx context.Context, cli stackAPIClient, nodeName, key
 	return err
 }
 
-func makeStackAPIServiceActionHandler(svc target.Service, aud audit.Recorder) http.HandlerFunc {
+func makeStackAPIServiceActionHandler(svc target.Service, cache *stackAPICache, store *stackServiceStore, aud audit.Recorder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if svc == nil {
 			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
@@ -804,9 +804,88 @@ func makeStackAPIServiceActionHandler(svc target.Service, aud audit.Recorder) ht
 			auditOp(false)
 			writeJSON(w, http.StatusOK, out)
 		}
+		execFailure := func(err error) {
+			if errors.Is(err, target.ErrNotFound) {
+				writeServerError(w, err)
+				return
+			}
+			if errors.Is(err, target.ErrCredentialNotFound) || errors.Is(err, target.ErrVaultUnconfigured) {
+				auditOp(false)
+				writeServerError(w, err)
+				return
+			}
+			fail(humanServiceError(err))
+		}
 
 		cctx, cancel := context.WithTimeout(r.Context(), stackAPIActionTimeout)
 		defer cancel()
+
+		// 若该服务器下配置了同名「Stack服务」定义,Stop/Restart 使用其部署脚本:
+		// deploy.sh -> bash deploy.sh stop / start;start.sh/stop.sh -> bash stop.sh / start.sh。
+		rec, hasConfig, lookupErr := lookupStackServiceForServerStack(r.Context(), store, id, req.StackName)
+		if lookupErr != nil {
+			writeError(w, http.StatusInternalServerError, "internal", "读取 Stack服务配置失败")
+			return
+		}
+		if hasConfig {
+			dir, _, pathErr := stackServicePaths(srv, rec)
+			if pathErr != nil {
+				fail(pathErr.Error())
+				return
+			}
+			runScript := func(op string) (string, bool) {
+				command, err := stackServiceScriptCommand(rec.DeployScript, op)
+				if err != nil {
+					fail(err.Error())
+					return "", false
+				}
+				ok, stdout, errText, err := runStackServiceScriptOp(cctx, svc, srv, dir, command)
+				if err != nil {
+					execFailure(err)
+					return "", false
+				}
+				if !ok {
+					fail(errText)
+					return "", false
+				}
+				return stdout, true
+			}
+			outputs := []string{}
+			switch req.Action {
+			case "restart":
+				prepareStoppedStackCache(cctx, srv, cache, req.StackName)
+				stopOut, ok := runScript("stop")
+				if !ok {
+					return
+				}
+				if stopOut != "" {
+					outputs = append(outputs, stopOut)
+				}
+				startOut, ok := runScript("start")
+				if !ok {
+					return
+				}
+				if startOut != "" {
+					outputs = append(outputs, startOut)
+				}
+			case "stop":
+				prepareStoppedStackCache(cctx, srv, cache, req.StackName)
+				stopOut, ok := runScript("stop")
+				if !ok {
+					return
+				}
+				if stopOut != "" {
+					outputs = append(outputs, stopOut)
+				}
+			}
+			refreshStackAPIServicesCache(cctx, srv, cache)
+			out.OK = true
+			out.Output = truncateLog(strings.Join(outputs, "\n"), 4096)
+			auditOp(true)
+			writeJSON(w, http.StatusOK, out)
+			return
+		}
+
 		cli, err := stackAPIClientFactory(stackAPIHostPort(srv.Host))
 		if err != nil {
 			fail(stackAPIErrorText(err))

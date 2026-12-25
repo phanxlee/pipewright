@@ -876,8 +876,8 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		// Stack-API 页:经 Docker Engine API(非 SSH)获取服务/task 列表与动作。
 		ar.Get("/servers/{id}/stack-api/services", makeServerStackAPIServicesHandler(target.ForContainerAction(sv, "container.inspect"), stackCache))
 		ar.Get("/servers/{id}/stack-api/nodes", makeServerStackAPINodesHandler(target.ForContainerAction(sv, "container.inspect"), stackCache))
-		ar.Post("/servers/{id}/stack-api/action", makeStackAPIServiceActionHandler(target.ForContainerAction(sv, "container.operate"), aud))
-		ar.Post("/servers/{id}/stack-api/stack-action", makeStackAPIStackActionHandler(target.ForContainerAction(sv, "container.operate"), stackCache, aud))
+		ar.Post("/servers/{id}/stack-api/action", makeStackAPIServiceActionHandler(target.ForContainerAction(sv, "container.operate"), stackCache, stackServicesStore, aud))
+		ar.Post("/servers/{id}/stack-api/stack-action", makeStackAPIStackActionHandler(target.ForContainerAction(sv, "container.operate"), stackCache, stackServicesStore, aud))
 		// 测试登记 Stack 服务器 Docker Engine API 可用性(GET http://<host>:2375/version)。
 		ar.Post("/servers/{id}/stack-api/test", makeStackAPITestHandler(target.ForContainerAction(sv, "container.inspect")))
 		// Stack服务对话框:通过 Engine API NodeUpdate 批量设置/移除节点 stack 标签。

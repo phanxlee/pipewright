@@ -17,11 +17,11 @@ import (
 )
 
 // Stack-API 页面「服务部署」TAB 的 stack 级动作:
-//   - Start:经 SSH 以应用用户身份(sudo -n -i -u <appUser> -- sh -s,与流水线
-//     Docker Stack 部署相同)cd 到脚本目录后执行 /home/<appUser>/stack/<stack path>/start.sh
-//     (<stack path> 为 stack name 的 '-' 替换为 '/')。
-//   - Stop:通过 Docker Engine API 对 stack 下每个 service 执行 ServiceRemove。
-//   - Restart:Stop + Start。
+//   - 若该服务器下存在同名「Stack服务」定义:Start/Stop/Restart 使用配置的部署脚本
+//     (deploy.sh -> bash deploy.sh start|stop;start.sh/stop.sh -> bash start.sh|stop.sh),
+//     Restart = Stop + Start。
+//   - 否则沿用原有行为:Start 经 SSH 以应用用户身份执行 /home/<appUser>/stack/<stack path>/start.sh;
+//     Stop 通过 Docker Engine API 对 stack 下每个 service 执行 ServiceRemove;Restart = Stop + Start。
 //
 // 每次成功动作后都会从 Docker Engine API 重新获取 service/task 并更新 sqlite 缓存。
 
@@ -129,7 +129,7 @@ func prepareStoppedStackCache(ctx context.Context, srv *target.Server, cache *st
 	_ = cache.saveServices(ctx, srv.ID, srv.Host, base)
 }
 
-func makeStackAPIStackActionHandler(svc target.Service, cache *stackAPICache, aud audit.Recorder) http.HandlerFunc {
+func makeStackAPIStackActionHandler(svc target.Service, cache *stackAPICache, store *stackServiceStore, aud audit.Recorder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if svc == nil {
 			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
@@ -191,7 +191,45 @@ func makeStackAPIStackActionHandler(svc target.Service, cache *stackAPICache, au
 		cctx, cancel := context.WithTimeout(r.Context(), stackAPIActionTimeout)
 		defer cancel()
 
+		rec, hasConfig, err := lookupStackServiceForServerStack(r.Context(), store, id, req.StackName)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", "读取 Stack服务配置失败")
+			return
+		}
+		var scriptRec *stackServiceRecord
+		var scriptDir string
+		if hasConfig {
+			dir, _, err := stackServicePaths(srv, rec)
+			if err != nil {
+				fail(err.Error())
+				return
+			}
+			scriptRec = &rec
+			scriptDir = dir
+		}
+		runScriptCommand := func(op string) (string, bool) {
+			command, err := stackServiceScriptCommand(scriptRec.DeployScript, op)
+			if err != nil {
+				fail(err.Error())
+				return "", false
+			}
+			ok, stdout, errText, err := runStackServiceScriptOp(cctx, svc, srv, scriptDir, command)
+			if err != nil {
+				execFailure(err)
+				return "", false
+			}
+			if !ok {
+				fail(errText)
+				return "", false
+			}
+			return stdout, true
+		}
+
 		runStop := func() (string, bool) {
+			if scriptRec != nil {
+				prepareStoppedStackCache(cctx, srv, cache, req.StackName)
+				return runScriptCommand("stop")
+			}
 			cli, err := stackAPIClientFactory(stackAPIHostPort(srv.Host))
 			if err != nil {
 				fail(stackAPIErrorText(err))
@@ -219,6 +257,9 @@ func makeStackAPIStackActionHandler(svc target.Service, cache *stackAPICache, au
 		}
 
 		runStart := func() (string, bool) {
+			if scriptRec != nil {
+				return runScriptCommand("start")
+			}
 			script, err := stackAPIStartScriptPath(srv.AppUser, req.StackName)
 			if err != nil {
 				fail(err.Error())
