@@ -14,8 +14,14 @@ import (
 	"github.com/moby/moby/api/types/swarm"
 )
 
+type stackServiceUpload struct {
+	path string
+	body string
+}
+
 type stackServiceDialer struct {
 	calls      [][]string
+	uploads    []stackServiceUpload
 	uploadPath string
 	uploadBody string
 	result     *target.ExecResult
@@ -49,6 +55,9 @@ func (d *stackServiceDialer) RunWithStdin(_ context.Context, _ string, _ target.
 	}
 	raw, _ := io.ReadAll(stdin)
 	d.uploadBody = string(raw)
+	if len(cmd) > 0 {
+		d.uploads = append(d.uploads, stackServiceUpload{path: cmd[len(cmd)-1], body: d.uploadBody})
+	}
 	return &target.ExecResult{ExitCode: 0}, nil
 }
 
@@ -470,5 +479,64 @@ func TestStackServiceCopyNameAccepted(t *testing.T) {
 	})
 	if code != http.StatusCreated || rec.Name != "comm-app副本" {
 		t.Fatalf("copy suffix stack name should be accepted: status=%d out=%+v raw=%s", code, rec, raw)
+	}
+}
+
+func TestStackServicePushUploadsStartStopAndEnvScripts(t *testing.T) {
+	repoURL := makeBareSourceRepo(t, map[string]string{
+		"scripts/deploy.sh": "# deploy\n",
+		"envs/prod.env":     "APP_ENV=prod\n",
+	})
+	withFakeStackAPIEngine(t, &fakeStackAPIEngine{}, "127.0.0.1:2375")
+	dialer := &stackServiceDialer{}
+	srv, clientHTTP, csrf := setupServerAPI(t, dialer)
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	serverID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+	repoBody, _ := json.Marshal(map[string]any{
+		"name": "ops-repo", "repoUrl": repoURL, "credentialId": credID,
+		"appUser": "commuser", "defaultBranch": "main",
+	})
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/deployment-repositories", csrf, string(repoBody))
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create repo status=%d: %s", resp.StatusCode, raw)
+	}
+	var repo deploymentRepoRecord
+	_ = json.Unmarshal(raw, &repo)
+
+	code, rec, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "comm-app", "template": "services:/n  app:/n    image: nginx:1\n",
+		"serverId": serverID, "scriptPackage": "scripts/deploy.sh", "deployScript": "deploy.sh",
+		"replicas": "1", "deployRepoId": repo.ID,
+		"scriptPaths": []string{"scripts/deploy.sh"}, "envScriptPaths": []string{"envs/prod.env"},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create stack service status=%d: %s", code, raw)
+	}
+	outResp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/"+rec.ID+"/action", csrf, `{"action":"push"}`)
+	outRaw, _ := io.ReadAll(outResp.Body)
+	outResp.Body.Close()
+	var out stackServiceDefActionDTO
+	_ = json.Unmarshal(outRaw, &out)
+	if !out.OK || out.Error != "" {
+		t.Fatalf("push failed: %+v raw=%s", out, outRaw)
+	}
+	byPath := map[string]string{}
+	for _, upload := range dialer.uploads {
+		byPath[upload.path] = upload.body
+	}
+	base := "/home/commuser/stack/comm/app/"
+	if got := byPath[base+"compose.yaml"]; !strings.Contains(got, "nginx:1") {
+		t.Fatalf("compose upload wrong: %q", got)
+	}
+	if got := byPath[base+"deploy.sh"]; got != "# deploy\n" {
+		t.Fatalf("deploy.sh upload wrong: %q", got)
+	}
+	if got := byPath[base+"prod.env"]; got != "APP_ENV=prod\n" {
+		t.Fatalf("env script upload wrong: %q", got)
+	}
+	if len(dialer.uploads) != 3 {
+		t.Fatalf("uploads = %#v, want compose + 2 scripts", dialer.uploads)
 	}
 }

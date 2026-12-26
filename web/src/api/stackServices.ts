@@ -16,6 +16,7 @@ export interface StackServiceRecord {
   templatePath?: string
   templateCommit?: string
   scriptPaths?: string[]
+  envScriptPaths?: string[]
   createdAt: string
   updatedAt: string
 }
@@ -32,6 +33,7 @@ export interface StackServiceInput {
   templatePath?: string
   templateCommit?: string
   scriptPaths?: string[]
+  envScriptPaths?: string[]
 }
 
 export type StackServiceActionKind = 'push' | 'validate' | 'deploy'

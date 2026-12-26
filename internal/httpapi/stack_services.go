@@ -17,6 +17,7 @@ import (
 	"github.com/huangchengsir/pipewright/internal/audit"
 	"github.com/huangchengsir/pipewright/internal/store"
 	"github.com/huangchengsir/pipewright/internal/target"
+	"github.com/huangchengsir/pipewright/internal/vault"
 	"github.com/moby/moby/client"
 )
 
@@ -42,6 +43,7 @@ type stackServiceRecord struct {
 	TemplatePath   string   `json:"templatePath"`
 	TemplateCommit string   `json:"templateCommit"`
 	ScriptPaths    []string `json:"scriptPaths"`
+	EnvScriptPaths []string `json:"envScriptPaths"`
 	CreatedAt      string   `json:"createdAt"`
 	UpdatedAt      string   `json:"updatedAt"`
 }
@@ -58,6 +60,7 @@ type stackServiceInput struct {
 	TemplatePath   string   `json:"templatePath"`
 	TemplateCommit string   `json:"templateCommit"`
 	ScriptPaths    []string `json:"scriptPaths"`
+	EnvScriptPaths []string `json:"envScriptPaths"`
 }
 
 type scanner interface {
@@ -78,21 +81,27 @@ func newStackServiceStore(db *sql.DB) *stackServiceStore {
 }
 
 const stackServiceSelectColumns = `id, name, template, server_id, script_package, deploy_script, replicas,
-	deploy_repo_id, template_mode, template_path, template_commit, script_paths, created_at, updated_at`
+	deploy_repo_id, template_mode, template_path, template_commit, script_paths, env_script_paths, created_at, updated_at`
 
 func scanStackService(sc scanner) (stackServiceRecord, error) {
 	var rec stackServiceRecord
-	var scriptPathsRaw string
+	var scriptPathsRaw, envScriptPathsRaw string
 	err := sc.Scan(&rec.ID, &rec.Name, &rec.Template, &rec.ServerID, &rec.ScriptPackage, &rec.DeployScript, &rec.Replicas,
-		&rec.DeployRepoID, &rec.TemplateMode, &rec.TemplatePath, &rec.TemplateCommit, &scriptPathsRaw, &rec.CreatedAt, &rec.UpdatedAt)
+		&rec.DeployRepoID, &rec.TemplateMode, &rec.TemplatePath, &rec.TemplateCommit, &scriptPathsRaw, &envScriptPathsRaw, &rec.CreatedAt, &rec.UpdatedAt)
 	if err != nil {
 		return rec, err
 	}
 	if strings.TrimSpace(scriptPathsRaw) != "" {
 		_ = json.Unmarshal([]byte(scriptPathsRaw), &rec.ScriptPaths)
 	}
+	if strings.TrimSpace(envScriptPathsRaw) != "" {
+		_ = json.Unmarshal([]byte(envScriptPathsRaw), &rec.EnvScriptPaths)
+	}
 	if rec.ScriptPaths == nil {
 		rec.ScriptPaths = []string{}
+	}
+	if rec.EnvScriptPaths == nil {
+		rec.EnvScriptPaths = []string{}
 	}
 	return rec, nil
 }
@@ -184,19 +193,23 @@ func (s *stackServiceStore) create(ctx context.Context, in stackServiceInput) (s
 		TemplatePath:   in.TemplatePath,
 		TemplateCommit: in.TemplateCommit,
 		ScriptPaths:    append([]string(nil), in.ScriptPaths...),
+		EnvScriptPaths: append([]string(nil), in.EnvScriptPaths...),
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
 	if rec.ScriptPaths == nil {
 		rec.ScriptPaths = []string{}
 	}
+	if rec.EnvScriptPaths == nil {
+		rec.EnvScriptPaths = []string{}
+	}
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO stack_services (id, name, template, server_id, script_package, deploy_script, replicas,
-		 deploy_repo_id, template_mode, template_path, template_commit, script_paths, created_at, updated_at)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 deploy_repo_id, template_mode, template_path, template_commit, script_paths, env_script_paths, created_at, updated_at)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		rec.ID, rec.Name, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas,
 		rec.DeployRepoID, rec.TemplateMode, rec.TemplatePath, rec.TemplateCommit,
-		marshalStackServiceScriptPaths(rec.ScriptPaths), rec.CreatedAt, rec.UpdatedAt)
+		marshalStackServiceScriptPaths(rec.ScriptPaths), marshalStackServiceScriptPaths(rec.EnvScriptPaths), rec.CreatedAt, rec.UpdatedAt)
 	if err != nil {
 		return rec, err
 	}
@@ -222,13 +235,17 @@ func (s *stackServiceStore) update(ctx context.Context, id string, in stackServi
 	if rec.ScriptPaths == nil {
 		rec.ScriptPaths = []string{}
 	}
+	rec.EnvScriptPaths = append([]string(nil), in.EnvScriptPaths...)
+	if rec.EnvScriptPaths == nil {
+		rec.EnvScriptPaths = []string{}
+	}
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	_, err = s.db.ExecContext(ctx,
 		`UPDATE stack_services SET name=?, template=?, server_id=?, script_package=?, deploy_script=?, replicas=?,
-		 deploy_repo_id=?, template_mode=?, template_path=?, template_commit=?, script_paths=?, updated_at=? WHERE id=?`,
+		 deploy_repo_id=?, template_mode=?, template_path=?, template_commit=?, script_paths=?, env_script_paths=?, updated_at=? WHERE id=?`,
 		rec.Name, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas,
 		rec.DeployRepoID, rec.TemplateMode, rec.TemplatePath, rec.TemplateCommit,
-		marshalStackServiceScriptPaths(rec.ScriptPaths), rec.UpdatedAt, id)
+		marshalStackServiceScriptPaths(rec.ScriptPaths), marshalStackServiceScriptPaths(rec.EnvScriptPaths), rec.UpdatedAt, id)
 	if err != nil {
 		return rec, err
 	}
@@ -321,9 +338,14 @@ func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string)
 		return in, pathMsg
 	}
 	in.ScriptPaths = paths
+	envPaths, envPathMsg := normalizeStackServiceScriptPaths(in.EnvScriptPaths)
+	if envPathMsg != "" {
+		return in, envPathMsg
+	}
+	in.EnvScriptPaths = envPaths
 	if len(paths) == 0 {
-		// 兼容历史调用:未选择仓库脚本路径时仍校验旧 scriptPackage 字段。
-		if in.ScriptPackage == "" || len(in.ScriptPackage) > 255 || strings.ContainsAny(in.ScriptPackage, "/\\\r\n\x00") || in.ScriptPackage == "." || in.ScriptPackage == ".." {
+		// 脚本包为可选配置；仅当仍填写旧 scriptPackage 字段时校验其文件名格式。
+		if in.ScriptPackage != "" && (len(in.ScriptPackage) > 255 || strings.ContainsAny(in.ScriptPackage, "/\\\r\n\x00") || in.ScriptPackage == "." || in.ScriptPackage == "..") {
 			return in, "脚本包文件名非法"
 		}
 	} else {
@@ -413,7 +435,7 @@ func makeCreateStackServiceHandler(store *stackServiceStore, svc target.Service,
 			Name: req.Name, Template: req.Template, ServerID: req.ServerID, ScriptPackage: req.ScriptPackage,
 			DeployScript: req.DeployScript, Replicas: req.Replicas, DeployRepoID: req.DeployRepoID,
 			TemplateMode: req.TemplateMode, TemplatePath: req.TemplatePath, TemplateCommit: req.TemplateCommit,
-			ScriptPaths: req.ScriptPaths,
+			ScriptPaths: req.ScriptPaths, EnvScriptPaths: req.EnvScriptPaths,
 		}
 		in, msg := validateStackServiceInput(in)
 		if msg != "" {
@@ -458,7 +480,7 @@ func makeUpdateStackServiceHandler(store *stackServiceStore, svc target.Service,
 			Name: req.Name, Template: req.Template, ServerID: req.ServerID, ScriptPackage: req.ScriptPackage,
 			DeployScript: req.DeployScript, Replicas: req.Replicas, DeployRepoID: req.DeployRepoID,
 			TemplateMode: req.TemplateMode, TemplatePath: req.TemplatePath, TemplateCommit: req.TemplateCommit,
-			ScriptPaths: req.ScriptPaths,
+			ScriptPaths: req.ScriptPaths, EnvScriptPaths: req.EnvScriptPaths,
 		}
 		in, msg := validateStackServiceInput(in)
 		if msg != "" {
@@ -554,7 +576,7 @@ func stackServicePaths(srv *target.Server, rec stackServiceRecord) (string, stri
 func stackServiceScriptRelPath(rec stackServiceRecord, basename string) string {
 	for _, p := range rec.ScriptPaths {
 		if path.Base(p) == basename {
-			return p
+			return basename
 		}
 	}
 	return basename
@@ -607,7 +629,7 @@ func runStackServiceScriptOp(ctx context.Context, svc target.Service, srv *targe
 	return stackActionCmdResult(ctx, svc, srv.ID, []string{"sh", "-c", pipeCmd})
 }
 
-func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Service, aud audit.Recorder) http.HandlerFunc {
+func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Service, deployRepos *deploymentRepoStore, v vault.Vault, reader SourceReader, aud audit.Recorder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if store == nil {
 			writeError(w, http.StatusServiceUnavailable, "internal", "Stack服务存储未初始化")
@@ -717,6 +739,41 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 					return
 				}
 			}
+			type scriptUpload struct {
+				dest    string
+				content string
+			}
+			scriptUploads := []scriptUpload{}
+			if strings.TrimSpace(rec.DeployRepoID) != "" && (len(rec.ScriptPaths) > 0 || len(rec.EnvScriptPaths) > 0) {
+				selectedScripts := make([]string, 0, len(rec.ScriptPaths)+len(rec.EnvScriptPaths))
+				selectedScripts = append(selectedScripts, rec.ScriptPaths...)
+				selectedScripts = append(selectedScripts, rec.EnvScriptPaths...)
+				seenNames := map[string]bool{}
+				for _, relPath := range selectedScripts {
+					fileName := path.Base(relPath)
+					if fileName == "" || fileName == "." || fileName == "/" || seenNames[fileName] {
+						continue
+					}
+					blob, err := readDeploymentRepoFileContent(cctx, deployRepos, v, reader, rec.DeployRepoID, relPath)
+					if err != nil {
+						switch {
+						case errors.Is(err, errSourcePathNotFound):
+							fail("部署仓库中找不到脚本文件: " + relPath)
+						case errors.Is(err, sql.ErrNoRows):
+							fail("部署仓库不存在,请重新选择部署文件来源")
+						default:
+							fail("读取部署仓库脚本失败: " + relPath)
+						}
+						return
+					}
+					if blob.Binary {
+						fail("脚本文件不是文本文件: " + relPath)
+						return
+					}
+					seenNames[fileName] = true
+					scriptUploads = append(scriptUploads, scriptUpload{dir + "/" + fileName, blob.Content})
+				}
+			}
 			// 兼容历史记录:旧数据 replicas 为空时按默认副本数 1 渲染,避免输出为空。
 			replicas := rec.Replicas
 			if strings.TrimSpace(replicas) == "" {
@@ -733,8 +790,16 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 				execFailure(err)
 				return
 			}
+			uploaded := []string{composePath}
+			for _, item := range scriptUploads {
+				if err := actSvc.Upload(cctx, srv.ID, strings.NewReader(item.content), item.dest); err != nil {
+					execFailure(err)
+					return
+				}
+				uploaded = append(uploaded, item.dest)
+			}
 			out.OK = true
-			out.Output = truncateLog("已生成 "+composePath, 4096)
+			out.Output = truncateLog("已生成 "+strings.Join(uploaded, ", "), 4096)
 		case "validate":
 			res, err := actSvc.Exec(cctx, srv.ID, []string{"test", "-f", composePath})
 			if err != nil {

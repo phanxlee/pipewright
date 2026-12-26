@@ -894,7 +894,7 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		ar.Post("/stack-services", makeCreateStackServiceHandler(stackServicesStore, sv, aud))
 		ar.Put("/stack-services/{id}", makeUpdateStackServiceHandler(stackServicesStore, sv, aud))
 		ar.Delete("/stack-services/{id}", makeDeleteStackServiceHandler(stackServicesStore, aud))
-		ar.Post("/stack-services/{id}/action", makeStackServiceDefActionHandler(stackServicesStore, sv, aud))
+		ar.Post("/stack-services/{id}/action", makeStackServiceDefActionHandler(stackServicesStore, sv, deploymentReposStore, v, o.sourceReader, aud))
 		// 「部署仓库」:独立于 projects 表,供 Stack服务读取模板与脚本文件树。
 		ar.Get("/deployment-repositories", makeListDeploymentReposHandler(deploymentReposStore))
 		ar.Post("/deployment-repositories", makeCreateDeploymentRepoHandler(deploymentReposStore, p, v, aud))

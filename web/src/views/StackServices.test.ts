@@ -68,6 +68,7 @@ beforeEach(() => {
   vi.mocked(deployApi.listDeploymentRepositories).mockResolvedValue([
     { id: 'repo-1', name: 'deploy-repo', repoUrl: 'https://example.com/repo.git', defaultBranch: 'main', credentialId: 'cred', credentialName: 'Git', appUser: 'commuser', createdAt: '', updatedAt: '' },
   ])
+  vi.mocked(deployApi.listDeploymentRepositoryFiles).mockReset()
   vi.mocked(deployApi.listDeploymentRepositoryFiles).mockResolvedValue({ ref: 'main', commit: 'abc123456', files: [] })
   vi.mocked(deployApi.readDeploymentRepositoryFile).mockResolvedValue({ ref: 'main', path: 'compose.yaml', size: 1, binary: false, truncated: false, content: 'services: {}', commit: 'abc123456' })
   vi.mocked(api.createStackService).mockResolvedValue(record('svc-new', 'new-app'))
@@ -144,7 +145,7 @@ it('creates a Stack service with sorted stack server options and a 20-row templa
     commit: 'abc123456',
     files: [{ path: 'ops/deploy.sh', name: 'deploy.sh', size: 10 }],
   })
-  await modal.findAll('button').find((b) => b.text() === '指定脚本')!.trigger('click')
+  await modal.findAll('button').find((b) => b.text() === '指定启停脚本')!.trigger('click')
   await flushPromises()
   const picker = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-picker-title"]')
   await picker.get('.picker-file input').setValue(true)
@@ -366,7 +367,7 @@ it('selects one start.sh and one stop.sh from deployment repo script picker', as
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
   const startStop = modal.findAll('.deploy-option').find((el) => el.text() === 'start.sh/stop.sh')!
   await startStop.get('input').setValue(true)
-  await modal.findAll('button').find((b) => b.text() === '指定脚本')!.trigger('click')
+  await modal.findAll('button').find((b) => b.text() === '指定启停脚本')!.trigger('click')
   await flushPromises()
   const picker = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-picker-title"]')
   expect(picker.findAll('.picker-file').map((el) => el.text())).toEqual(['a/start.sh', 'a/stop.sh', 'b/start.sh'])
@@ -392,7 +393,8 @@ it('copies a Stack service into the add modal without instance node selection', 
   expect((modal.get('textarea').element as HTMLTextAreaElement).value).toContain('<username>')
   expect(modal.findAll('.selected-script-tag').map((el) => el.text())).toEqual(['deploy.sh'])
   expect(modal.find('.target-node-chip').exists()).toBe(false)
-  expect(modal.text()).not.toContain('已设置为服务部署的实例节点')
+  expect(modal.text()).toContain('已设置为服务部署的实例节点')
+  expect(modal.text()).toContain('暂无已设置为服务部署的实例节点')
   await modal.get('form').trigger('submit')
   await flushPromises()
   expect(api.createStackService).toHaveBeenCalledWith(
@@ -406,4 +408,56 @@ it('copies a Stack service into the add modal without instance node selection', 
     }),
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   )
+})
+
+it('allows optional scripts and selects environment scripts with full relative path', async () => {
+  vi.mocked(deployApi.listDeploymentRepositoryFiles).mockResolvedValueOnce({
+    ref: 'main',
+    commit: 'c2',
+    files: [
+      { path: 'env/prod/app.env', name: 'app.env', size: 12 },
+      { path: 'scripts/deploy.sh', name: 'deploy.sh', size: 20 },
+    ],
+  })
+  const w = view()
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '新增Stack服务')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  expect(modal.findAll('input[type="text"]')).toHaveLength(2)
+  await modal.findAll('input[type="text"]')[0]!.setValue('optional-scripts')
+  await modal.get('textarea').setValue('services: {}')
+  // Without any script package, submit is allowed.
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createStackService).toHaveBeenCalledWith(
+    expect.objectContaining({ name: 'optional-scripts', scriptPaths: [], envScriptPaths: [] }),
+    expect.any(Object),
+  )
+  vi.mocked(api.createStackService).mockClear()
+  vi.mocked(deployApi.listDeploymentRepositoryFiles).mockResolvedValueOnce({
+    ref: 'main',
+    commit: 'c2',
+    files: [
+      { path: 'env/prod/app.env', name: 'app.env', size: 12 },
+      { path: 'scripts/deploy.sh', name: 'deploy.sh', size: 20 },
+    ],
+  })
+  await w.findAll('button').find((b) => b.text() === '新增Stack服务')!.trigger('click')
+  await flushPromises()
+  const modal2 = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  await modal2.findAll('input[type="text"]')[0]!.setValue('env-only')
+  await modal2.get('textarea').setValue('services: {}')
+  const envRow = modal2.findAll('.ss-script-row')
+  expect(envRow.find((el) => el.text().includes('脚本包'))).toBeTruthy()
+  expect(modal2.findAll('button').some((b) => b.text() === '指定启停脚本')).toBe(true)
+  await modal2.findAll('button').find((b) => b.text() === '指定环境脚本')!.trigger('click')
+  await flushPromises()
+  const picker = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-picker-title"]')
+  const labels = picker.findAll('.picker-file')
+  expect(labels.map((el) => el.text())).toEqual(['env/prod/app.env', 'scripts/deploy.sh'])
+  await labels[0]!.get('input').setValue(true)
+  await picker.findAll('button').find((b) => b.text() === '确定')!.trigger('click')
+  await flushPromises()
+  expect(modal2.findAll('.selected-env-script-tag').map((el) => el.text())).toEqual(['env/prod/app.env'])
 })

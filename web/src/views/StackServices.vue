@@ -214,8 +214,9 @@ const form = ref({
   templatePath: '',
   templateCommit: '',
   scriptPaths: [] as string[],
+  envScriptPaths: [] as string[],
 })
-const formErrors = ref({ name: '', template: '', serverId: '', scriptPaths: '', replicas: '' })
+const formErrors = ref({ name: '', template: '', serverId: '', scriptPaths: '', envScriptPaths: '', replicas: '' })
 const deployRepoOptions = computed(() =>
   deployRepos.value.map((repo) => ({
     value: repo.id,
@@ -267,11 +268,13 @@ function onDeployRepoChanged(): void {
   form.value.templatePath = ''
   form.value.templateCommit = ''
   form.value.scriptPaths = []
+  form.value.envScriptPaths = []
   formErrors.value.scriptPaths = ''
+  formErrors.value.envScriptPaths = ''
 }
 
 function clearErrors(): void {
-  formErrors.value = { name: '', template: '', serverId: '', scriptPaths: '', replicas: '' }
+  formErrors.value = { name: '', template: '', serverId: '', scriptPaths: '', envScriptPaths: '', replicas: '' }
 }
 
 function openAddModal(): void {
@@ -288,6 +291,7 @@ function openAddModal(): void {
     templatePath: '',
     templateCommit: '',
     scriptPaths: [],
+    envScriptPaths: [],
   }
   resetSwarmNodes()
   pickerOpen.value = false
@@ -316,6 +320,7 @@ function openCopyModal(item: StackServiceRecord): void {
     templatePath: item.templatePath || '',
     templateCommit: item.templateCommit || '',
     scriptPaths: existingPaths.filter(isSelectableScriptPath),
+    envScriptPaths: (item.envScriptPaths ?? []).filter(Boolean),
   }
   resetSwarmNodes()
   pickerOpen.value = false
@@ -344,6 +349,7 @@ function openEditModal(item: StackServiceRecord): void {
     templatePath: item.templatePath || '',
     templateCommit: item.templateCommit || '',
     scriptPaths: existingPaths.filter(isSelectableScriptPath),
+    envScriptPaths: (item.envScriptPaths ?? []).filter(Boolean),
   }
   resetSwarmNodes()
   pickerOpen.value = false
@@ -366,7 +372,7 @@ function onDeployScriptChanged(): void {
 }
 
 function validateScriptSelection(paths: string[]): string {
-  if (paths.length === 0) return t('stackServices.errScriptPathsRequired')
+  if (paths.length === 0) return ''
   if (form.value.deployScript === 'deploy.sh') {
     if (paths.length !== 1 || fileBaseName(paths[0]!) !== 'deploy.sh') {
       return t('stackServices.errDeployScriptSingle')
@@ -434,6 +440,7 @@ async function handleSubmit(): Promise<void> {
     templatePath: form.value.templateMode === 'read' ? form.value.templatePath : '',
     templateCommit: form.value.templateMode === 'read' ? form.value.templateCommit : '',
     scriptPaths,
+    envScriptPaths: form.value.envScriptPaths.map((p) => p.trim()).filter(Boolean),
   }
   try {
     if (modalMode.value !== 'edit') {
@@ -459,7 +466,7 @@ async function handleSubmit(): Promise<void> {
 // ─── deployment repository file picker (template / scripts) ─────────────────
 
 const pickerOpen = ref(false)
-const pickerMode = ref<'template' | 'script'>('template')
+const pickerMode = ref<'template' | 'script' | 'env'>('template')
 const pickerLoading = ref(false)
 const pickerBusy = ref(false)
 const pickerError = ref('')
@@ -470,11 +477,12 @@ const pickerFilteredFiles = computed(() => {
   const list = pickerFiles.value.slice().sort((a, b) => a.path.localeCompare(b.path))
   const nameOf = (file: DeploymentRepositoryFile) => file.name || fileBaseName(file.path)
   if (pickerMode.value === 'template') return list.filter((file) => /\.(yaml|yml)$/i.test(nameOf(file)))
+  if (pickerMode.value === 'env') return list
   if (form.value.deployScript === 'deploy.sh') return list.filter((file) => nameOf(file) === 'deploy.sh')
   return list.filter((file) => nameOf(file) === 'start.sh' || nameOf(file) === 'stop.sh')
 })
 
-async function openFilePicker(mode: 'template' | 'script'): Promise<void> {
+async function openFilePicker(mode: 'template' | 'script' | 'env'): Promise<void> {
   const repoId = form.value.deployRepoId
   if (!repoId) {
     toast.error(t('stackServices.errDeployRepoRequired'))
@@ -489,7 +497,9 @@ async function openFilePicker(mode: 'template' | 'script'): Promise<void> {
   pickerCommit.value = ''
   pickerSelected.value = mode === 'template'
     ? (form.value.templatePath ? [form.value.templatePath] : [])
-    : [...form.value.scriptPaths]
+    : mode === 'env'
+      ? [...form.value.envScriptPaths]
+      : [...form.value.scriptPaths]
   const identity = generation
   try {
     const res = await listDeploymentRepositoryFiles(repoId, requestOptions())
@@ -517,6 +527,12 @@ function closeFilePicker(): void {
 
 function togglePickerFile(path: string): void {
   if (pickerMode.value === 'template') return
+  if (pickerMode.value === 'env') {
+    pickerSelected.value = pickerSelected.value.includes(path)
+      ? pickerSelected.value.filter((item) => item !== path)
+      : [...pickerSelected.value, path]
+    return
+  }
   if (form.value.deployScript === 'deploy.sh') {
     pickerSelected.value = pickerSelected.value.includes(path) ? [] : [path]
     return
@@ -558,6 +574,12 @@ async function selectTemplateFile(path: string): Promise<void> {
 }
 
 function confirmScriptPicker(): void {
+  if (pickerMode.value === 'env') {
+    form.value.envScriptPaths = [...pickerSelected.value]
+    formErrors.value.envScriptPaths = ''
+    pickerOpen.value = false
+    return
+  }
   const err = validateScriptSelection(pickerSelected.value)
   if (err) {
     pickerError.value = err
@@ -841,7 +863,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
             <tr v-for="item in services" :key="item.id">
               <td class="mono ss-name">{{ item.name }}</td>
               <td>{{ serverLabel(item.serverId) }}</td>
-              <td class="mono">{{ item.scriptPaths?.length ? item.scriptPaths.join(', ') : item.scriptPackage }}</td>
+              <td class="mono">{{ [...(item.scriptPaths ?? []), ...(item.envScriptPaths ?? [])].length ? [...(item.scriptPaths ?? []), ...(item.envScriptPaths ?? [])].join(', ') : item.scriptPackage }}</td>
               <td class="mono">{{ item.deployScript }}</td>
               <td class="ss-actions">
                 <button type="button" class="btn-ghost btn-action" data-action="push" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'push')">{{ t('stackServices.actionPush') }}</button>
@@ -917,7 +939,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
             </div>
             <span v-if="deployRepos.length === 0" class="field-hint">{{ t('stackServices.noDeployRepos') }}</span>
 
-            <div v-if="nodesFetched || deploymentTargetNodes.length" class="field target-nodes-field">
+            <div class="field target-nodes-field">
               <span class="field-label">{{ t('stackServices.targetNodesTitle') }}</span>
               <div v-if="deploymentTargetNodes.length" class="target-node-list">
                 <button
@@ -983,22 +1005,31 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
               </div>
             </div>
 
-            <div class="field ss-script-field">
-              <span class="field-label">{{ t('stackServices.fieldScriptPackage') }}</span>
-              <div class="script-picker-row">
+            <div class="ss-row ss-row--inline ss-script-row">
+              <span class="field-label ss-inline-label">{{ t('stackServices.fieldScriptPackage') }}</span>
+              <div class="script-package-controls">
                 <button
                   type="button"
                   class="btn-ghost specify-script-btn"
                   :disabled="!form.deployRepoId"
                   @click="openFilePicker('script')"
                 >{{ t('stackServices.specifyScript') }}</button>
+                <button
+                  type="button"
+                  class="btn-ghost specify-env-script-btn"
+                  :disabled="!form.deployRepoId"
+                  @click="openFilePicker('env')"
+                >{{ t('stackServices.specifyEnvScript') }}</button>
                 <div v-if="form.scriptPaths.length" class="selected-script-list">
                   <span v-for="p in form.scriptPaths" :key="p" class="selected-script-tag mono">{{ p }}</span>
                 </div>
-                <span v-else class="field-hint">{{ t('stackServices.noScriptSelected') }}</span>
+                <div v-if="form.envScriptPaths.length" class="selected-script-list">
+                  <span v-for="p in form.envScriptPaths" :key="p" class="selected-script-tag selected-env-script-tag mono">{{ p }}</span>
+                </div>
               </div>
-              <span v-if="formErrors.scriptPaths" class="field-error">{{ formErrors.scriptPaths }}</span>
             </div>
+            <span v-if="formErrors.scriptPaths" class="field-error">{{ formErrors.scriptPaths }}</span>
+            <span v-if="formErrors.envScriptPaths" class="field-error">{{ formErrors.envScriptPaths }}</span>
 
             <div class="modal-actions">
               <button type="button" class="btn-ghost" :disabled="saving" @click="closeModal">{{ t('stackServices.cancel') }}</button>
@@ -1013,12 +1044,12 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
       <div v-if="pickerOpen" class="modal-backdrop modal-backdrop--nested">
         <div class="modal picker-modal" role="dialog" aria-modal="true" aria-labelledby="stack-service-picker-title">
           <h3 id="stack-service-picker-title" class="modal-title">
-            {{ pickerMode === 'template' ? t('stackServices.templateFilePickerTitle') : t('stackServices.scriptFilePickerTitle') }}
+            {{ pickerMode === 'template' ? t('stackServices.templateFilePickerTitle') : pickerMode === 'env' ? t('stackServices.envScriptFilePickerTitle') : t('stackServices.scriptFilePickerTitle') }}
           </h3>
           <div v-if="pickerError" class="banner banner--error" role="alert">{{ pickerError }}</div>
           <div v-if="pickerLoading" class="field-hint">{{ t('stackServices.loadingRepositoryFiles') }}</div>
           <div v-else-if="pickerFilteredFiles.length === 0" class="field-hint">
-            {{ pickerMode === 'template' ? t('stackServices.noTemplateFiles') : t('stackServices.noScriptFiles') }}
+            {{ pickerMode === 'template' ? t('stackServices.noTemplateFiles') : pickerMode === 'env' ? t('stackServices.noEnvScriptFiles') : t('stackServices.noScriptFiles') }}
           </div>
           <div v-else class="picker-list">
             <template v-if="pickerMode === 'template'">
@@ -1047,7 +1078,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
           </div>
           <div class="modal-actions">
             <button type="button" class="btn-ghost" :disabled="pickerBusy" @click="closeFilePicker">{{ t('stackServices.cancel') }}</button>
-            <button v-if="pickerMode === 'script'" type="button" class="btn-primary" :disabled="pickerBusy" @click="confirmScriptPicker">{{ t('stackServices.confirm') }}</button>
+            <button v-if="pickerMode !== 'template'" type="button" class="btn-primary" :disabled="pickerBusy" @click="confirmScriptPicker">{{ t('stackServices.confirm') }}</button>
           </div>
         </div>
       </div>
@@ -1423,10 +1454,12 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
 }
 .ss-row--top {
   align-items: center;
-  gap: 12px;
+  gap: 32px;
 }
 .ss-name-field {
-  flex: 1 1 auto;
+  flex: 0 0 60%;
+  width: 60%;
+  max-width: 60%;
   min-width: 0;
   flex-direction: row;
   align-items: center;
@@ -1451,8 +1484,8 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   min-width: 0;
 }
 .ss-replicas-block .replicas-text {
-  align-items: flex-end;
-  text-align: right;
+  align-items: flex-start;
+  text-align: left;
   grid-column: auto;
   grid-row: auto;
 }
@@ -1521,11 +1554,16 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   color: var(--color-primary);
   white-space: nowrap;
 }
-.script-picker-row {
+.script-package-controls {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
+}
+.selected-env-script-tag {
+  border-style: dashed;
 }
 .selected-script-list {
   display: flex;
@@ -1630,6 +1668,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
 }
 .target-nodes-field {
   gap: 6px;
+  min-height: 54px;
 }
 .target-node-list {
   display: flex;

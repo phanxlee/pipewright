@@ -388,6 +388,36 @@ func makeDeleteDeploymentRepoHandler(store *deploymentRepoStore, aud audit.Recor
 	}
 }
 
+// readDeploymentRepoFileContent reads a single repository-relative file using
+// the deployment repository's stored credential and TLS verification option.
+func readDeploymentRepoFileContent(ctx context.Context, store *deploymentRepoStore, v vault.Vault, reader SourceReader, repoID, filePath string) (deploymentRepoBlobDTO, error) {
+	if store == nil || reader == nil {
+		return deploymentRepoBlobDTO{}, errors.New("deployment repository reader unavailable")
+	}
+	rec, err := store.get(ctx, repoID)
+	if err != nil {
+		return deploymentRepoBlobDTO{}, err
+	}
+	cleanPath, valid := cleanRelPath(filePath)
+	if !valid || cleanPath == "" {
+		return deploymentRepoBlobDTO{}, errSourcePathNotFound
+	}
+	username, token, release, authErr := acquireRequestGitAuth(ctx, v, rec.CredentialID)
+	if authErr != nil {
+		return deploymentRepoBlobDTO{}, authErr
+	}
+	defer release()
+	readCtx := gitauth.WithInsecureSkipTLS(ctx, rec.InsecureSkipTLS)
+	blob, err := reader.Blob(readCtx, rec.RepoURL, username, token, rec.DefaultBranch, cleanPath)
+	if err != nil {
+		return deploymentRepoBlobDTO{}, err
+	}
+	return deploymentRepoBlobDTO{
+		Ref: rec.DefaultBranch, Path: cleanPath, Size: blob.Size, Binary: blob.Binary,
+		Truncated: blob.Truncated, Content: blob.Content, Commit: blob.CommitSHA,
+	}, nil
+}
+
 // ─── deployment repo file tree / blob ──────────────────────────────────────
 
 type deploymentRepoFileDTO struct {
