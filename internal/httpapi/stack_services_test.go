@@ -437,7 +437,9 @@ func TestStackServicesPushChecksHomeAndCreatesDirectory(t *testing.T) {
 		foundMkdir := false
 		for _, call := range dialer.calls {
 			if len(call) == 3 && call[0] == "sh" && call[1] == "-c" &&
-				call[2] == "mkdir -p /home/commuser/stack/comm/app && chown commuser:commuser /home/commuser/stack/comm/app" {
+				strings.Contains(call[2], "mkdir -p /home/commuser/stack/comm/app") &&
+				strings.Contains(call[2], "chown -R commuser:commuser /home/commuser/stack") &&
+				strings.Contains(call[2], "chown -R commuser:commuser /home/commuser/stack/comm/app") {
 				foundMkdir = true
 			}
 		}
@@ -538,5 +540,15 @@ func TestStackServicePushUploadsStartStopAndEnvScripts(t *testing.T) {
 	}
 	if len(dialer.uploads) != 3 {
 		t.Fatalf("uploads = %#v, want compose + 2 scripts", dialer.uploads)
+	}
+	foundChmod := false
+	for _, call := range dialer.calls {
+		if len(call) == 4 && call[0] == "chmod" && call[1] == "755" &&
+			call[2] == base+"deploy.sh" && call[3] == base+"prod.env" {
+			foundChmod = true
+		}
+	}
+	if !foundChmod {
+		t.Fatalf("missing chmod 755 calls: %#v", dialer.calls)
 	}
 }

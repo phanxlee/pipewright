@@ -87,6 +87,7 @@ export default {
   close: '关闭',
   errDeployRepoRequired: '请先选择部署文件来源',
   errReadRepository: '读取仓库文件树失败',
+  errEnvScriptDuplicateName: '环境脚本不能包含同名文件：{name}',
   errReadTemplate: '读取模板文件失败',
   errTemplateBinary: '所选文件为二进制文件，无法作为模板',
   errScriptPathsRequired: '请通过“指定脚本”选择部署脚本',

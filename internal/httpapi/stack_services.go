@@ -343,6 +343,14 @@ func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string)
 		return in, envPathMsg
 	}
 	in.EnvScriptPaths = envPaths
+	envNames := map[string]bool{}
+	for _, p := range envPaths {
+		base := path.Base(p)
+		if envNames[base] {
+			return in, "环境脚本不能包含同名文件: " + base
+		}
+		envNames[base] = true
+	}
 	if len(paths) == 0 {
 		// 脚本包为可选配置；仅当仍填写旧 scriptPackage 字段时校验其文件名格式。
 		if in.ScriptPackage != "" && (len(in.ScriptPackage) > 255 || strings.ContainsAny(in.ScriptPackage, "/\\\r\n\x00") || in.ScriptPackage == "." || in.ScriptPackage == "..") {
@@ -717,7 +725,8 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 				return
 			}
 			if dirRes == nil || dirRes.ExitCode != 0 {
-				mkdirCmd := "mkdir -p " + dir + " && chown " + srv.AppUser + ":" + srv.AppUser + " " + dir
+				stackRoot := "/home/" + srv.AppUser + "/stack"
+				mkdirCmd := "mkdir -p " + dir + " && chown -R " + srv.AppUser + ":" + srv.AppUser + " " + stackRoot + " && chown -R " + srv.AppUser + ":" + srv.AppUser + " " + dir
 				mkdirRes, err := actSvc.Exec(cctx, srv.ID, []string{"sh", "-c", mkdirCmd})
 				if err != nil {
 					execFailure(err)
@@ -791,12 +800,37 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 				return
 			}
 			uploaded := []string{composePath}
+			scriptDestinations := make([]string, 0, len(scriptUploads))
 			for _, item := range scriptUploads {
 				if err := actSvc.Upload(cctx, srv.ID, strings.NewReader(item.content), item.dest); err != nil {
 					execFailure(err)
 					return
 				}
 				uploaded = append(uploaded, item.dest)
+				scriptDestinations = append(scriptDestinations, item.dest)
+			}
+			if len(scriptDestinations) > 0 {
+				chmodCmd := append([]string{"chmod", "755"}, scriptDestinations...)
+				chmodRes, chmodErr := actSvc.Exec(cctx, srv.ID, chmodCmd)
+				if chmodErr != nil {
+					execFailure(chmodErr)
+					return
+				}
+				if chmodRes == nil || chmodRes.ExitCode != 0 {
+					detail := ""
+					if chmodRes != nil {
+						detail = strings.TrimSpace(chmodRes.Stderr)
+						if detail == "" {
+							detail = strings.TrimSpace(chmodRes.Stdout)
+						}
+					}
+					if detail != "" {
+						fail("设置脚本执行权限失败:" + detail)
+					} else {
+						fail("设置脚本执行权限失败")
+					}
+					return
+				}
 			}
 			out.OK = true
 			out.Output = truncateLog("已生成 "+strings.Join(uploaded, ", "), 4096)

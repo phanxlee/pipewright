@@ -391,7 +391,7 @@ it('copies a Stack service into the add modal without instance node selection', 
   const nameInput = modal.findAll('input[type="text"]')[0]!
   expect((nameInput.element as HTMLInputElement).value).toBe('comm-app副本')
   expect((modal.get('textarea').element as HTMLTextAreaElement).value).toContain('<username>')
-  expect(modal.findAll('.selected-script-tag').map((el) => el.text())).toEqual(['deploy.sh'])
+  expect(modal.findAll('.selected-script-tag')).toHaveLength(0)
   expect(modal.find('.target-node-chip').exists()).toBe(false)
   expect(modal.text()).toContain('已设置为服务部署的实例节点')
   expect(modal.text()).toContain('暂无已设置为服务部署的实例节点')
@@ -403,7 +403,8 @@ it('copies a Stack service into the add modal without instance node selection', 
       serverId: 's2',
       deployRepoId: 'repo-1',
       deployScript: 'deploy.sh',
-      scriptPaths: ['deploy.sh'],
+      scriptPaths: [],
+      envScriptPaths: [],
       replicas: '1',
     }),
     expect.objectContaining({ signal: expect.any(AbortSignal) }),

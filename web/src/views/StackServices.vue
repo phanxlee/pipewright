@@ -304,11 +304,6 @@ function openAddModal(): void {
 function openCopyModal(item: StackServiceRecord): void {
   modalMode.value = 'copy'
   editingId.value = ''
-  const existingPaths = item.scriptPaths && item.scriptPaths.length
-    ? [...item.scriptPaths]
-    : item.scriptPackage && /^(deploy\.sh|start\.sh|stop\.sh)$/.test(fileBaseName(item.scriptPackage))
-      ? [item.scriptPackage]
-      : []
   form.value = {
     name: `${item.name}副本`,
     template: item.template,
@@ -319,8 +314,8 @@ function openCopyModal(item: StackServiceRecord): void {
     templateMode: item.templateMode === 'read' ? 'read' : 'input',
     templatePath: item.templatePath || '',
     templateCommit: item.templateCommit || '',
-    scriptPaths: existingPaths.filter(isSelectableScriptPath),
-    envScriptPaths: (item.envScriptPaths ?? []).filter(Boolean),
+    scriptPaths: [],
+    envScriptPaths: [],
   }
   resetSwarmNodes()
   pickerOpen.value = false
@@ -391,6 +386,17 @@ function validateScriptSelection(paths: string[]): string {
   return ''
 }
 
+function validateEnvScriptSelection(paths: string[]): string {
+  const names = new Map<string, string>()
+  for (const p of paths) {
+    const base = fileBaseName(p)
+    const prior = names.get(base)
+    if (prior && prior !== p) return t('stackServices.errEnvScriptDuplicateName', { name: base })
+    names.set(base, p)
+  }
+  return ''
+}
+
 function validateForm(): boolean {
   clearErrors()
   let ok = true
@@ -417,6 +423,11 @@ function validateForm(): boolean {
   const scriptError = validateScriptSelection(form.value.scriptPaths)
   if (scriptError) {
     formErrors.value.scriptPaths = scriptError
+    ok = false
+  }
+  const envScriptError = validateEnvScriptSelection(form.value.envScriptPaths)
+  if (envScriptError) {
+    formErrors.value.envScriptPaths = envScriptError
     ok = false
   }
   return ok
@@ -528,9 +539,18 @@ function closeFilePicker(): void {
 function togglePickerFile(path: string): void {
   if (pickerMode.value === 'template') return
   if (pickerMode.value === 'env') {
-    pickerSelected.value = pickerSelected.value.includes(path)
-      ? pickerSelected.value.filter((item) => item !== path)
-      : [...pickerSelected.value, path]
+    if (pickerSelected.value.includes(path)) {
+      pickerSelected.value = pickerSelected.value.filter((item) => item !== path)
+      pickerError.value = ''
+      return
+    }
+    const base = fileBaseName(path)
+    if (pickerSelected.value.some((item) => fileBaseName(item) === base)) {
+      pickerError.value = t('stackServices.errEnvScriptDuplicateName', { name: base })
+      return
+    }
+    pickerError.value = ''
+    pickerSelected.value = [...pickerSelected.value, path]
     return
   }
   if (form.value.deployScript === 'deploy.sh') {
@@ -575,6 +595,11 @@ async function selectTemplateFile(path: string): Promise<void> {
 
 function confirmScriptPicker(): void {
   if (pickerMode.value === 'env') {
+    const envErr = validateEnvScriptSelection(pickerSelected.value)
+    if (envErr) {
+      pickerError.value = envErr
+      return
+    }
     form.value.envScriptPaths = [...pickerSelected.value]
     formErrors.value.envScriptPaths = ''
     pickerOpen.value = false

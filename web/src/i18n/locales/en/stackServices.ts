@@ -87,6 +87,7 @@ export default {
   close: 'Close',
   errDeployRepoRequired: 'Select a deployment file source first',
   errReadRepository: 'Failed to read repository file tree',
+  errEnvScriptDuplicateName: 'Environment scripts cannot contain duplicate filenames: {name}',
   errReadTemplate: 'Failed to read template file',
   errTemplateBinary: 'The selected file is binary and cannot be used as a template',
   errScriptPathsRequired: 'Select deployment scripts via "Specify Scripts"',
