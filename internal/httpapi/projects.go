@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/huangchengsir/pipewright/internal/audit"
+	"github.com/huangchengsir/pipewright/internal/consolelog"
 	"github.com/huangchengsir/pipewright/internal/gitauth"
 	"github.com/huangchengsir/pipewright/internal/project"
 	"github.com/huangchengsir/pipewright/internal/releaseguard"
@@ -290,16 +290,16 @@ func makeTestCloneHandler(svc project.Service) http.HandlerFunc {
 		skipTLS := req.InsecureSkipTLS || req.SkipTLSVerify || req.SkipTLS
 		repoForLog := safeRepoURLForLog(req.RepoURL)
 		started := time.Now()
-		log.Printf("[test-connection] start repo=%s credentialId=%s insecureSkipTls=%t", repoForLog, req.CredentialID, skipTLS)
+		consolelog.Printf("[test-connection] start repo=%s credentialId=%s insecureSkipTls=%t", repoForLog, req.CredentialID, skipTLS)
 		ctx := gitauth.WithInsecureSkipTLS(r.Context(), skipTLS)
 		res, err := svc.TestClone(ctx, req.RepoURL, req.CredentialID)
 		if err != nil {
-			log.Printf("[test-connection] failed repo=%s credentialId=%s insecureSkipTls=%t durationMs=%d error=%v",
+			consolelog.Printf("[test-connection] failed repo=%s credentialId=%s insecureSkipTls=%t durationMs=%d error=%v",
 				repoForLog, req.CredentialID, skipTLS, time.Since(started).Milliseconds(), err)
 			writeProjectError(w, err)
 			return
 		}
-		log.Printf("[test-connection] success repo=%s credentialId=%s insecureSkipTls=%t defaultBranch=%s durationMs=%d",
+		consolelog.Printf("[test-connection] success repo=%s credentialId=%s insecureSkipTls=%t defaultBranch=%s durationMs=%d",
 			repoForLog, req.CredentialID, skipTLS, res.DefaultBranch, time.Since(started).Milliseconds())
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":            true,

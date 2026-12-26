@@ -59,3 +59,6 @@
 
 # DEBUG=1 时在进程工作目录生成的远端 SSH 命令调试日志
 /ssh-remote-cmd.log
+
+# Git test-connection diagnostics written by backend
+console.log

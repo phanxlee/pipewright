@@ -129,6 +129,13 @@ function shortId(id: string | undefined): string {
   return id && id.length > 12 ? id.slice(0, 12) : (id ?? '')
 }
 
+// IMAGE 列只展示 <repo>:<tag>，去掉 @sha256:<digest> 后缀。
+function imageTag(image: string | undefined): string {
+  const value = image || ''
+  const at = value.indexOf('@')
+  return at > 0 ? value.slice(0, at) : value
+}
+
 // 仅在展开后的 task 行内操作;仅该行 DESIRED STATE 为 Running 时展示 Restart/Stop。
 function canActOnTask(task: DockerStackTask): boolean {
   return task.desiredState === 'Running'
@@ -1107,7 +1114,7 @@ onUnmounted(() => {
                   <td class="mono stack-table__name">{{ svc.name }}</td>
                   <td>{{ svc.mode }}</td>
                   <td class="mono">{{ svc.replicas }}</td>
-                  <td class="mono stack-table__image" :title="svc.image">{{ svc.image }}</td>
+                  <td class="mono stack-table__image" :title="imageTag(svc.image)">{{ imageTag(svc.image) }}</td>
                   <td class="mono">{{ svc.ports || t('stacks.emptyPorts') }}</td>
                 </tr>
                 <tr v-if="isStackExpanded(stackRowKey(node.id, svc))" class="stack-subrow">
@@ -1137,7 +1144,7 @@ onUnmounted(() => {
                           <tr v-for="task in stackTasks(svc)" :key="task.id || task.name">
                             <td class="mono">{{ shortId(task.id) }}</td>
                             <td class="mono stack-table__name">{{ task.name }}</td>
-                            <td class="mono stack-table__image" :title="task.image">{{ task.image }}</td>
+                            <td class="mono stack-table__image" :title="imageTag(task.image)">{{ imageTag(task.image) }}</td>
                             <td class="mono">{{ task.node }}</td>
                             <td>{{ task.desiredState }}</td>
                             <td>{{ task.currentState }}</td>
@@ -1566,7 +1573,7 @@ onUnmounted(() => {
                               </PermissionGate>
                               </td>
                               <td class="mono stack-table__name">{{ row.task.name }}</td>
-                              <td class="mono stack-table__image" :title="row.task.image">{{ row.task.image }}</td>
+                              <td class="mono stack-table__image" :title="imageTag(row.task.image)">{{ imageTag(row.task.image) }}</td>
                               <td class="mono">{{ deploymentNode(node.id, row.task) || t('stackApi.emptyValue') }}</td>
                               <td>{{ row.task.desiredState }}</td>
                               <td>{{ row.task.currentState }}</td>

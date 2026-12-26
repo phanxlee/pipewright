@@ -637,6 +637,62 @@ func runStackServiceScriptOp(ctx context.Context, svc target.Service, srv *targe
 	return stackActionCmdResult(ctx, svc, srv.ID, []string{"sh", "-c", pipeCmd})
 }
 
+const stackAPIHomeMissingMarker = "__PIPEWRIGHT_HOME_MISSING__"
+
+type stackPushFile struct {
+	name    string
+	content string
+}
+
+func stackServicePathChain(home, dir string) []string {
+	rel := strings.TrimPrefix(dir, home)
+	if rel == dir || !strings.HasPrefix(rel, "/") {
+		return []string{dir}
+	}
+	parts := strings.Split(strings.Trim(rel, "/"), "/")
+	chain := make([]string, 0, len(parts))
+	prefix := home
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		prefix += "/" + part
+		chain = append(chain, prefix)
+	}
+	if len(chain) == 0 {
+		return []string{dir}
+	}
+	return chain
+}
+
+func buildStackServicePushScript(srv *target.Server, dir string, files []stackPushFile, scriptNames []string) string {
+	home := "/home/" + srv.AppUser
+	var b strings.Builder
+	b.WriteString("set -e\n")
+	b.WriteString("if [ ! -d " + home + " ]; then\n")
+	b.WriteString("  printf '%s\\n' " + stackAPIHomeMissingMarker + "\n")
+	b.WriteString("  exit 42\n")
+	b.WriteString("fi\n")
+	b.WriteString("if [ ! -d " + dir + " ]; then\n")
+	b.WriteString("  mkdir -p " + dir + "\n")
+	b.WriteString("  chown " + srv.AppUser + ":" + srv.AppUser + " " + strings.Join(stackServicePathChain(home, dir), " ") + "\n")
+	b.WriteString("fi\n")
+	b.WriteString("cd " + dir + "\n")
+	fileNames := make([]string, 0, len(files))
+	for _, file := range files {
+		fileNames = append(fileNames, file.name)
+		b.WriteString("printf '%s' " + stackAPIShellQuote(file.content) + " > " + file.name + "\n")
+	}
+	if len(fileNames) > 0 {
+		b.WriteString("chown " + srv.AppUser + ":" + srv.AppUser + " " + strings.Join(fileNames, " "))
+		if len(scriptNames) > 0 {
+			b.WriteString(" && chmod 755 " + strings.Join(scriptNames, " "))
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
 func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Service, deployRepos *deploymentRepoStore, v vault.Vault, reader SourceReader, aud audit.Recorder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if store == nil {
@@ -705,83 +761,10 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 
 		switch req.Action {
 		case "push":
-			homeDir := "/home/" + srv.AppUser
-			homeRes, err := actSvc.Exec(cctx, srv.ID, []string{"test", "-d", homeDir})
-			if err != nil {
-				execFailure(err)
+			execStdin, supportsStdin := actSvc.(target.StdinExecutor)
+			if !supportsStdin {
+				fail("当前服务器连接不支持批量下发")
 				return
-			}
-			if homeRes == nil || homeRes.ExitCode != 0 {
-				serverName := srv.Name
-				if strings.TrimSpace(serverName) == "" {
-					serverName = srv.Host
-				}
-				fail(fmt.Sprintf("目标服务器 %s ， 应用用户 %s 的主目录 %s 不存在", serverName, srv.AppUser, homeDir))
-				return
-			}
-			dirRes, err := actSvc.Exec(cctx, srv.ID, []string{"test", "-d", dir})
-			if err != nil {
-				execFailure(err)
-				return
-			}
-			if dirRes == nil || dirRes.ExitCode != 0 {
-				stackRoot := "/home/" + srv.AppUser + "/stack"
-				mkdirCmd := "mkdir -p " + dir + " && chown -R " + srv.AppUser + ":" + srv.AppUser + " " + stackRoot + " && chown -R " + srv.AppUser + ":" + srv.AppUser + " " + dir
-				mkdirRes, err := actSvc.Exec(cctx, srv.ID, []string{"sh", "-c", mkdirCmd})
-				if err != nil {
-					execFailure(err)
-					return
-				}
-				if mkdirRes == nil || mkdirRes.ExitCode != 0 {
-					detail := ""
-					if mkdirRes != nil {
-						detail = strings.TrimSpace(mkdirRes.Stderr)
-						if detail == "" {
-							detail = strings.TrimSpace(mkdirRes.Stdout)
-						}
-					}
-					if detail != "" {
-						fail("创建部署目录失败:" + detail)
-					} else {
-						fail("创建部署目录失败: " + dir)
-					}
-					return
-				}
-			}
-			type scriptUpload struct {
-				dest    string
-				content string
-			}
-			scriptUploads := []scriptUpload{}
-			if strings.TrimSpace(rec.DeployRepoID) != "" && (len(rec.ScriptPaths) > 0 || len(rec.EnvScriptPaths) > 0) {
-				selectedScripts := make([]string, 0, len(rec.ScriptPaths)+len(rec.EnvScriptPaths))
-				selectedScripts = append(selectedScripts, rec.ScriptPaths...)
-				selectedScripts = append(selectedScripts, rec.EnvScriptPaths...)
-				seenNames := map[string]bool{}
-				for _, relPath := range selectedScripts {
-					fileName := path.Base(relPath)
-					if fileName == "" || fileName == "." || fileName == "/" || seenNames[fileName] {
-						continue
-					}
-					blob, err := readDeploymentRepoFileContent(cctx, deployRepos, v, reader, rec.DeployRepoID, relPath)
-					if err != nil {
-						switch {
-						case errors.Is(err, errSourcePathNotFound):
-							fail("部署仓库中找不到脚本文件: " + relPath)
-						case errors.Is(err, sql.ErrNoRows):
-							fail("部署仓库不存在,请重新选择部署文件来源")
-						default:
-							fail("读取部署仓库脚本失败: " + relPath)
-						}
-						return
-					}
-					if blob.Binary {
-						fail("脚本文件不是文本文件: " + relPath)
-						return
-					}
-					seenNames[fileName] = true
-					scriptUploads = append(scriptUploads, scriptUpload{dir + "/" + fileName, blob.Content})
-				}
 			}
 			// 兼容历史记录:旧数据 replicas 为空时按默认副本数 1 渲染,避免输出为空。
 			replicas := rec.Replicas
@@ -795,57 +778,140 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 			if !strings.HasSuffix(content, "\n") {
 				content += "\n"
 			}
-			if err := actSvc.Upload(cctx, srv.ID, strings.NewReader(content), composePath); err != nil {
-				execFailure(err)
+			files := []stackPushFile{{name: "compose.yaml", content: content}}
+			scriptNames := []string{}
+			if strings.TrimSpace(rec.DeployRepoID) != "" && (len(rec.ScriptPaths) > 0 || len(rec.EnvScriptPaths) > 0) {
+				selectedScripts := make([]string, 0, len(rec.ScriptPaths)+len(rec.EnvScriptPaths))
+				selectedScripts = append(selectedScripts, rec.ScriptPaths...)
+				selectedScripts = append(selectedScripts, rec.EnvScriptPaths...)
+				blobs, fetchErr := readDeploymentRepoFilesContent(cctx, deployRepos, v, reader, rec.DeployRepoID, selectedScripts)
+				if fetchErr != nil {
+					var readErr *deploymentRepoFileReadError
+					switch {
+					case errors.As(fetchErr, &readErr):
+						if errors.Is(readErr.Err, errSourcePathNotFound) {
+							fail("部署仓库中找不到脚本文件: " + readErr.Path)
+						} else {
+							fail("读取部署仓库脚本失败: " + readErr.Path)
+						}
+					case errors.Is(fetchErr, sql.ErrNoRows):
+						fail("部署仓库不存在,请重新选择部署文件来源")
+					default:
+						fail("读取部署仓库脚本失败")
+					}
+					return
+				}
+				seenNames := map[string]bool{}
+				for _, relPath := range selectedScripts {
+					fileName := path.Base(relPath)
+					if fileName == "" || fileName == "." || fileName == "/" || seenNames[fileName] {
+						continue
+					}
+					cleanPath, valid := cleanRelPath(relPath)
+					if !valid || cleanPath == "" {
+						fail("脚本路径非法: " + relPath)
+						return
+					}
+					blob, exists := blobs[cleanPath]
+					if !exists {
+						fail("部署仓库中找不到脚本文件: " + relPath)
+						return
+					}
+					if blob.Binary {
+						fail("脚本文件不是文本文件: " + relPath)
+						return
+					}
+					seenNames[fileName] = true
+					files = append(files, stackPushFile{name: fileName, content: blob.Content})
+					scriptNames = append(scriptNames, fileName)
+				}
+			}
+			// 一次 SSH 连接内完成主目录检查、目录创建/权限链修正、全部文件写入和 chown/chmod。
+			scriptText := buildStackServicePushScript(srv, dir, files, scriptNames)
+			res, runErr := execStdin.ExecStdin(cctx, srv.ID, []string{"sh", "-s"}, strings.NewReader(scriptText))
+			if runErr != nil {
+				execFailure(runErr)
 				return
 			}
-			uploaded := []string{composePath}
-			scriptDestinations := make([]string, 0, len(scriptUploads))
-			for _, item := range scriptUploads {
-				if err := actSvc.Upload(cctx, srv.ID, strings.NewReader(item.content), item.dest); err != nil {
-					execFailure(err)
-					return
-				}
-				uploaded = append(uploaded, item.dest)
-				scriptDestinations = append(scriptDestinations, item.dest)
+			if res == nil {
+				fail("下发文件失败: 空响应")
+				return
 			}
-			if len(scriptDestinations) > 0 {
-				chmodCmd := append([]string{"chmod", "755"}, scriptDestinations...)
-				chmodRes, chmodErr := actSvc.Exec(cctx, srv.ID, chmodCmd)
-				if chmodErr != nil {
-					execFailure(chmodErr)
+			if res.ExitCode != 0 {
+				combined := res.Stdout + "\n" + res.Stderr
+				homeDir := "/home/" + srv.AppUser
+				if strings.Contains(combined, stackAPIHomeMissingMarker) {
+					serverName := srv.Name
+					if strings.TrimSpace(serverName) == "" {
+						serverName = srv.Host
+					}
+					fail(fmt.Sprintf("目标服务器 %s ， 应用用户 %s 的主目录 %s 不存在", serverName, srv.AppUser, homeDir))
 					return
 				}
-				if chmodRes == nil || chmodRes.ExitCode != 0 {
-					detail := ""
-					if chmodRes != nil {
-						detail = strings.TrimSpace(chmodRes.Stderr)
-						if detail == "" {
-							detail = strings.TrimSpace(chmodRes.Stdout)
-						}
-					}
-					if detail != "" {
-						fail("设置脚本执行权限失败:" + detail)
-					} else {
-						fail("设置脚本执行权限失败")
-					}
-					return
+				detail := strings.TrimSpace(res.Stderr)
+				if detail == "" {
+					detail = strings.TrimSpace(res.Stdout)
 				}
+				if detail != "" {
+					fail("下发文件失败:" + detail)
+				} else {
+					fail("下发文件失败")
+				}
+				return
+			}
+			uploaded := make([]string, 0, len(files))
+			for _, file := range files {
+				uploaded = append(uploaded, dir+"/"+file.name)
 			}
 			out.OK = true
 			out.Output = truncateLog("已生成 "+strings.Join(uploaded, ", "), 4096)
 		case "validate":
-			res, err := actSvc.Exec(cctx, srv.ID, []string{"test", "-f", composePath})
-			if err != nil {
-				execFailure(err)
-				return
+			requiredFiles := []string{composePath}
+			seenFiles := map[string]bool{composePath: true}
+			addFile := func(file string) {
+				if file == "" || seenFiles[file] {
+					return
+				}
+				seenFiles[file] = true
+				requiredFiles = append(requiredFiles, file)
 			}
-			if res == nil || res.ExitCode != 0 {
-				fail("文件不存在: " + composePath)
+			if len(rec.ScriptPaths) > 0 {
+				for _, rel := range rec.ScriptPaths {
+					addFile(dir + "/" + path.Base(rel))
+				}
+			} else {
+				switch rec.DeployScript {
+				case "deploy.sh":
+					addFile(dir + "/deploy.sh")
+				case "start.sh/stop.sh":
+					addFile(dir + "/start.sh")
+					addFile(dir + "/stop.sh")
+				}
+			}
+			if len(rec.EnvScriptPaths) > 0 {
+				for _, rel := range rec.EnvScriptPaths {
+					addFile(dir + "/" + path.Base(rel))
+				}
+			} else {
+				addFile(dir + "/env.sh")
+			}
+			missingFiles := []string{}
+			for _, file := range requiredFiles {
+				res, err := actSvc.Exec(cctx, srv.ID, []string{"test", "-f", file})
+				if err != nil {
+					execFailure(err)
+					return
+				}
+				if res == nil || res.ExitCode != 0 {
+					missingFiles = append(missingFiles, file)
+				}
+			}
+			if len(missingFiles) > 0 {
+				fail("文件不存在: " + strings.Join(missingFiles, ", "))
 				return
 			}
 			out.OK = true
-			out.Output = truncateLog("文件存在: "+composePath, 4096)
+			out.Output = truncateLog("文件存在: "+strings.Join(requiredFiles, ", "), 4096)
 		case "deploy":
 			command, err := stackServiceStartCommand(rec, dir)
 			if err != nil {

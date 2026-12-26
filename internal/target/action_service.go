@@ -2,6 +2,7 @@ package target
 
 import (
 	"context"
+	"errors"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
 	"io"
 )
@@ -73,6 +74,17 @@ func (s *actionService) Upload(ctx context.Context, id string, content io.Reader
 		return err
 	}
 	return s.Service.Upload(s.bind(ctx, id), id, content, path)
+}
+func (s *actionService) ExecStdin(ctx context.Context, id string, cmd []string, stdin io.Reader) (*ExecResult, error) {
+	if err := s.authorize(ctx, id); err != nil {
+		return nil, err
+	}
+	if executor, ok := s.Service.(interface {
+		ExecStdin(context.Context, string, []string, io.Reader) (*ExecResult, error)
+	}); ok {
+		return executor.ExecStdin(s.bind(ctx, id), id, cmd, stdin)
+	}
+	return nil, errors.New("target: stdin execution unsupported")
 }
 func (s *actionService) ExecInteractive(ctx context.Context, id string, cmd []string) (Session, error) {
 	if s.action != "container.terminal" || !validContainerTerminal(cmd) {

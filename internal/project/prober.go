@@ -3,7 +3,6 @@ package project
 import (
 	"context"
 	"errors"
-	"log"
 	"net/url"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport"
 
 	"github.com/go-git/go-git/v5/storage/memory"
+	"github.com/huangchengsir/pipewright/internal/consolelog"
 	"github.com/huangchengsir/pipewright/internal/gitauth"
 
 	gogit "github.com/go-git/go-git/v5"
@@ -109,7 +109,7 @@ func logProbeFailure(repoURL, token string, insecureSkipTLS bool, err error) {
 	if safeURL != "" {
 		detail = strings.ReplaceAll(detail, repoURL, safeURL)
 	}
-	log.Printf("[git-probe] failed repo=%s insecureSkipTls=%t error=%s", safeURL, insecureSkipTLS, detail)
+	consolelog.Printf("[git-probe] failed repo=%s insecureSkipTls=%t error=%s", safeURL, insecureSkipTLS, detail)
 }
 
 // classifyProbeErr 把 go-git/transport 错误映射为干净领域错误(不携带底层文本)。

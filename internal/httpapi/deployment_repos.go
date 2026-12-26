@@ -388,6 +388,72 @@ func makeDeleteDeploymentRepoHandler(store *deploymentRepoStore, aud audit.Recor
 	}
 }
 
+type deploymentRepoFileReadError struct {
+	Path string
+	Err  error
+}
+
+func (e *deploymentRepoFileReadError) Error() string {
+	return "deployment repository file read failed: " + e.Path
+}
+func (e *deploymentRepoFileReadError) Unwrap() error { return e.Err }
+
+type deploymentRepoBatchReader interface {
+	ReadFileContents(ctx context.Context, repoURL, username, token, ref string, paths []string) (map[string]deploymentRepoBlobDTO, string, error)
+}
+
+// readDeploymentRepoFilesContent fetches all requested files with one repo
+// credential acquisition and, when supported by the reader, one clone/snapshot.
+func readDeploymentRepoFilesContent(ctx context.Context, store *deploymentRepoStore, v vault.Vault, reader SourceReader, repoID string, filePaths []string) (map[string]deploymentRepoBlobDTO, error) {
+	out := map[string]deploymentRepoBlobDTO{}
+	if len(filePaths) == 0 {
+		return out, nil
+	}
+	if store == nil || reader == nil {
+		return nil, errors.New("deployment repository reader unavailable")
+	}
+	rec, err := store.get(ctx, repoID)
+	if err != nil {
+		return nil, err
+	}
+	cleanPaths := make([]string, 0, len(filePaths))
+	seen := map[string]bool{}
+	for _, raw := range filePaths {
+		cleanPath, valid := cleanRelPath(raw)
+		if !valid || cleanPath == "" {
+			return nil, &deploymentRepoFileReadError{Path: raw, Err: errSourcePathNotFound}
+		}
+		if !seen[cleanPath] {
+			seen[cleanPath] = true
+			cleanPaths = append(cleanPaths, cleanPath)
+		}
+	}
+	username, token, release, authErr := acquireRequestGitAuth(ctx, v, rec.CredentialID)
+	if authErr != nil {
+		return nil, authErr
+	}
+	defer release()
+	readCtx := gitauth.WithInsecureSkipTLS(ctx, rec.InsecureSkipTLS)
+	if batch, ok := reader.(deploymentRepoBatchReader); ok {
+		blobs, _, batchErr := batch.ReadFileContents(readCtx, rec.RepoURL, username, token, rec.DefaultBranch, cleanPaths)
+		if batchErr != nil {
+			return nil, batchErr
+		}
+		return blobs, nil
+	}
+	for _, cleanPath := range cleanPaths {
+		blob, readErr := reader.Blob(readCtx, rec.RepoURL, username, token, rec.DefaultBranch, cleanPath)
+		if readErr != nil {
+			return nil, &deploymentRepoFileReadError{Path: cleanPath, Err: readErr}
+		}
+		out[cleanPath] = deploymentRepoBlobDTO{
+			Ref: rec.DefaultBranch, Path: cleanPath, Size: blob.Size, Binary: blob.Binary,
+			Truncated: blob.Truncated, Content: blob.Content, Commit: blob.CommitSHA,
+		}
+	}
+	return out, nil
+}
+
 // readDeploymentRepoFileContent reads a single repository-relative file using
 // the deployment repository's stored credential and TLS verification option.
 func readDeploymentRepoFileContent(ctx context.Context, store *deploymentRepoStore, v vault.Vault, reader SourceReader, repoID, filePath string) (deploymentRepoBlobDTO, error) {

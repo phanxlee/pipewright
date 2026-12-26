@@ -113,12 +113,12 @@ it('lists Stack services without showing template and runs row actions', async (
   expect(row.text()).toContain('deploy.sh')
   expect(row.text()).not.toContain('<username>')
   const buttonTexts = row.findAll('button').map((b) => b.text())
-  expect(buttonTexts).toEqual(expect.arrayContaining(['下发文件到服务控制节点', '校验环境', '部署服务']))
+  expect(buttonTexts).toEqual(expect.arrayContaining(['下发文件到服务控制节点', '校验文件', '部署服务']))
 
   await row.findAll('button').find((b) => b.text() === '下发文件到服务控制节点')!.trigger('click')
   await flushPromises()
   expect(api.stackServiceAction).toHaveBeenCalledWith('svc-1', 'push', expect.objectContaining({ signal: expect.any(AbortSignal) }))
-  await row.findAll('button').find((b) => b.text() === '校验环境')!.trigger('click')
+  await row.findAll('button').find((b) => b.text() === '校验文件')!.trigger('click')
   await flushPromises()
   expect(api.stackServiceAction).toHaveBeenCalledWith('svc-1', 'validate', expect.any(Object))
   await row.findAll('button').find((b) => b.text() === '部署服务')!.trigger('click')
@@ -461,4 +461,23 @@ it('allows optional scripts and selects environment scripts with full relative p
   await picker.findAll('button').find((b) => b.text() === '确定')!.trigger('click')
   await flushPromises()
   expect(modal2.findAll('.selected-env-script-tag').map((el) => el.text())).toEqual(['env/prod/app.env'])
+})
+
+it('saves and pushes in one action from the form', async () => {
+  const w = view()
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '新增Stack服务')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  await modal.findAll('input[type="text"]')[0]!.setValue('save-push')
+  await modal.get('textarea').setValue('services: {}')
+  vi.mocked(api.stackServiceAction).mockResolvedValueOnce({ ok: true, output: 'pushed', error: '' })
+  await modal.findAll('button').find((b) => b.text() === '保存并下发')!.trigger('click')
+  await flushPromises()
+  expect(api.createStackService).toHaveBeenCalledWith(
+    expect.objectContaining({ name: 'save-push', template: 'services: {}' }),
+    expect.any(Object),
+  )
+  expect(api.stackServiceAction).toHaveBeenCalledWith('svc-new', 'push', expect.any(Object))
+  expect(new DOMWrapper(document.body).find('[aria-labelledby="stack-service-modal-title"]').exists()).toBe(false)
 })

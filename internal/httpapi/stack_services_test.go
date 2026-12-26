@@ -20,12 +20,13 @@ type stackServiceUpload struct {
 }
 
 type stackServiceDialer struct {
-	calls      [][]string
-	uploads    []stackServiceUpload
-	uploadPath string
-	uploadBody string
-	result     *target.ExecResult
-	runFn      func(cmd []string) (*target.ExecResult, error)
+	calls          [][]string
+	uploads        []stackServiceUpload
+	uploadPath     string
+	uploadBody     string
+	result         *target.ExecResult
+	runFn          func(cmd []string) (*target.ExecResult, error)
+	runWithStdinFn func(cmd []string, stdin string) (*target.ExecResult, error)
 }
 
 func (d *stackServiceDialer) Run(_ context.Context, _ string, _ target.SSHConfig, cmd []string) (*target.ExecResult, error) {
@@ -50,13 +51,14 @@ func (d *stackServiceDialer) RunInteractive(_ context.Context, _ string, _ targe
 
 func (d *stackServiceDialer) RunWithStdin(_ context.Context, _ string, _ target.SSHConfig, cmd []string, stdin io.Reader) (*target.ExecResult, error) {
 	d.calls = append(d.calls, append([]string(nil), cmd...))
-	if len(cmd) > 0 {
-		d.uploadPath = cmd[len(cmd)-1]
-	}
 	raw, _ := io.ReadAll(stdin)
 	d.uploadBody = string(raw)
 	if len(cmd) > 0 {
+		d.uploadPath = cmd[len(cmd)-1]
 		d.uploads = append(d.uploads, stackServiceUpload{path: cmd[len(cmd)-1], body: d.uploadBody})
+	}
+	if d.runWithStdinFn != nil {
+		return d.runWithStdinFn(cmd, d.uploadBody)
 	}
 	return &target.ExecResult{ExitCode: 0}, nil
 }
@@ -197,19 +199,25 @@ func TestStackServicesPushValidateDeployActions(t *testing.T) {
 		t.Fatalf("push failed: %+v %s", out, raw)
 	}
 	wantPath := "/home/commuser/stack/comm/app/compose.yaml"
-	wantBody := "services:\n  app:\n    user: commuser\n    replicas: 4\n"
-	if dialer.uploadPath != wantPath || dialer.uploadBody != wantBody {
-		t.Fatalf("push upload wrong: path=%q body=%q want=%q", dialer.uploadPath, dialer.uploadBody, wantBody)
+	if !strings.Contains(dialer.uploadBody, "cd /home/commuser/stack/comm/app\n") ||
+		!strings.Contains(dialer.uploadBody, "> compose.yaml\n") ||
+		!strings.Contains(dialer.uploadBody, "user: commuser") ||
+		!strings.Contains(dialer.uploadBody, "replicas: 4") ||
+		!strings.Contains(dialer.uploadBody, "chown commuser:commuser compose.yaml") {
+		t.Fatalf("push script wrong: %q", dialer.uploadBody)
 	}
-
-	// validate: test -f compose path.
+	// validate: checks compose.yaml plus configured deploy/env scripts.
 	dialer.calls = nil
 	dialer.result = &target.ExecResult{ExitCode: 0}
 	out, _ = action("validate")
 	if !out.OK || out.Error != "" {
 		t.Fatalf("validate existing failed: %+v", out)
 	}
-	wantValidate := [][]string{{"test", "-f", wantPath}}
+	wantValidate := [][]string{
+		{"test", "-f", wantPath},
+		{"test", "-f", "/home/commuser/stack/comm/app/deploy.sh"},
+		{"test", "-f", "/home/commuser/stack/comm/app/env.sh"},
+	}
 	if !reflect.DeepEqual(dialer.calls, wantValidate) {
 		t.Fatalf("validate commands = %#v, want %#v", dialer.calls, wantValidate)
 	}
@@ -384,9 +392,9 @@ func TestStackServicesEmptyReplicasDefaultsToOne(t *testing.T) {
 
 func TestStackServicesPushChecksHomeAndCreatesDirectory(t *testing.T) {
 	withFakeStackAPIEngine(t, &fakeStackAPIEngine{}, "127.0.0.1:2375")
-	runPush := func(t *testing.T, runFn func(cmd []string) (*target.ExecResult, error)) (*stackServiceDefActionDTO, *stackServiceDialer) {
+	runPush := func(t *testing.T, runWithStdinFn func(cmd []string, stdin string) (*target.ExecResult, error)) (*stackServiceDefActionDTO, *stackServiceDialer) {
 		t.Helper()
-		dialer := &stackServiceDialer{runFn: runFn}
+		dialer := &stackServiceDialer{runWithStdinFn: runWithStdinFn}
 		srv, clientHTTP, csrf := setupServerAPI(t, dialer)
 		credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
 		serverID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
@@ -409,62 +417,56 @@ func TestStackServicesPushChecksHomeAndCreatesDirectory(t *testing.T) {
 	}
 
 	t.Run("home missing", func(t *testing.T) {
-		out, dialer := runPush(t, func(cmd []string) (*target.ExecResult, error) {
-			if len(cmd) == 3 && cmd[0] == "test" && cmd[1] == "-d" && cmd[2] == "/home/commuser" {
-				return &target.ExecResult{ExitCode: 1}, nil
-			}
-			return &target.ExecResult{ExitCode: 0}, nil
+		out, _ := runPush(t, func(_ []string, _ string) (*target.ExecResult, error) {
+			return &target.ExecResult{ExitCode: 42, Stdout: stackAPIHomeMissingMarker + "\n"}, nil
 		})
 		if out.OK || !strings.Contains(out.Error, "目标服务器 typed-stack") ||
 			!strings.Contains(out.Error, "应用用户 commuser 的主目录 /home/commuser 不存在") {
 			t.Fatalf("home missing error wrong: %+v", out)
 		}
-		if dialer.uploadPath != "" || dialer.uploadBody != "" {
-			t.Fatalf("home missing must not upload: path=%q body=%q", dialer.uploadPath, dialer.uploadBody)
-		}
 	})
 
 	t.Run("target dir missing creates and chowns", func(t *testing.T) {
-		out, dialer := runPush(t, func(cmd []string) (*target.ExecResult, error) {
-			if len(cmd) == 3 && cmd[0] == "test" && cmd[1] == "-d" && cmd[2] == "/home/commuser/stack/comm/app" {
-				return &target.ExecResult{ExitCode: 1}, nil
-			}
+		out, dialer := runPush(t, func(_ []string, _ string) (*target.ExecResult, error) {
 			return &target.ExecResult{ExitCode: 0}, nil
 		})
 		if !out.OK || out.Error != "" {
 			t.Fatalf("push failed: %+v", out)
 		}
-		foundMkdir := false
-		for _, call := range dialer.calls {
-			if len(call) == 3 && call[0] == "sh" && call[1] == "-c" &&
-				strings.Contains(call[2], "mkdir -p /home/commuser/stack/comm/app") &&
-				strings.Contains(call[2], "chown -R commuser:commuser /home/commuser/stack") &&
-				strings.Contains(call[2], "chown -R commuser:commuser /home/commuser/stack/comm/app") {
-				foundMkdir = true
+		script := dialer.uploadBody
+		for _, want := range []string{
+			"if [ ! -d /home/commuser/stack/comm/app ]; then",
+			"mkdir -p /home/commuser/stack/comm/app",
+			"chown commuser:commuser /home/commuser/stack /home/commuser/stack/comm /home/commuser/stack/comm/app",
+			"cd /home/commuser/stack/comm/app",
+			"> compose.yaml",
+			"chown commuser:commuser compose.yaml",
+		} {
+			if !strings.Contains(script, want) {
+				t.Fatalf("push script missing %q: %s", want, script)
 			}
 		}
-		if !foundMkdir {
-			t.Fatalf("missing mkdir/chown command: %#v", dialer.calls)
+		if strings.Contains(script, "chown -R") {
+			t.Fatalf("push script must not recursive-chown whole stack: %s", script)
 		}
-		if dialer.uploadPath != "/home/commuser/stack/comm/app/compose.yaml" {
-			t.Fatalf("upload path = %q", dialer.uploadPath)
+		if len(dialer.calls) != 1 || len(dialer.calls[0]) != 2 || dialer.calls[0][0] != "sh" || dialer.calls[0][1] != "-s" {
+			t.Fatalf("push should use one SSH stdin command: %#v", dialer.calls)
 		}
 	})
 
 	t.Run("target dir exists uploads directly", func(t *testing.T) {
-		out, dialer := runPush(t, func(cmd []string) (*target.ExecResult, error) {
+		out, dialer := runPush(t, func(_ []string, _ string) (*target.ExecResult, error) {
 			return &target.ExecResult{ExitCode: 0}, nil
 		})
 		if !out.OK || out.Error != "" {
 			t.Fatalf("push failed: %+v", out)
 		}
-		for _, call := range dialer.calls {
-			if len(call) == 3 && call[0] == "sh" && strings.Contains(call[2], "mkdir -p") {
-				t.Fatalf("existing dir must not run mkdir: %#v", dialer.calls)
-			}
+		if !strings.Contains(dialer.uploadBody, "if [ ! -d /home/commuser/stack/comm/app ]; then") ||
+			!strings.Contains(dialer.uploadBody, "chown commuser:commuser compose.yaml") {
+			t.Fatalf("existing dir push script wrong: %s", dialer.uploadBody)
 		}
-		if dialer.uploadPath != "/home/commuser/stack/comm/app/compose.yaml" {
-			t.Fatalf("upload path = %q", dialer.uploadPath)
+		if len(dialer.calls) != 1 {
+			t.Fatalf("push should use one SSH stdin command: %#v", dialer.calls)
 		}
 	})
 }
@@ -524,31 +526,23 @@ func TestStackServicePushUploadsStartStopAndEnvScripts(t *testing.T) {
 	if !out.OK || out.Error != "" {
 		t.Fatalf("push failed: %+v raw=%s", out, outRaw)
 	}
-	byPath := map[string]string{}
-	for _, upload := range dialer.uploads {
-		byPath[upload.path] = upload.body
-	}
-	base := "/home/commuser/stack/comm/app/"
-	if got := byPath[base+"compose.yaml"]; !strings.Contains(got, "nginx:1") {
-		t.Fatalf("compose upload wrong: %q", got)
-	}
-	if got := byPath[base+"deploy.sh"]; got != "# deploy\n" {
-		t.Fatalf("deploy.sh upload wrong: %q", got)
-	}
-	if got := byPath[base+"prod.env"]; got != "APP_ENV=prod\n" {
-		t.Fatalf("env script upload wrong: %q", got)
-	}
-	if len(dialer.uploads) != 3 {
-		t.Fatalf("uploads = %#v, want compose + 2 scripts", dialer.uploads)
-	}
-	foundChmod := false
-	for _, call := range dialer.calls {
-		if len(call) == 4 && call[0] == "chmod" && call[1] == "755" &&
-			call[2] == base+"deploy.sh" && call[3] == base+"prod.env" {
-			foundChmod = true
+	script := dialer.uploadBody
+	for _, want := range []string{
+		"cd /home/commuser/stack/comm/app",
+		"image: nginx:1",
+		" > compose.yaml",
+		"> deploy.sh",
+		"> prod.env",
+		"chown commuser:commuser compose.yaml deploy.sh prod.env && chmod 755 deploy.sh prod.env",
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("push script missing %q: %s", want, script)
 		}
 	}
-	if !foundChmod {
-		t.Fatalf("missing chmod 755 calls: %#v", dialer.calls)
+	if len(dialer.uploads) != 1 {
+		t.Fatalf("push should upload once as a single script, got %#v", dialer.uploads)
+	}
+	if len(dialer.calls) != 1 || len(dialer.calls[0]) != 2 || dialer.calls[0][0] != "sh" || dialer.calls[0][1] != "-s" {
+		t.Fatalf("push should use one SSH stdin connection: %#v", dialer.calls)
 	}
 }

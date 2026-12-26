@@ -181,6 +181,12 @@ type Service interface {
 	Upload(ctx context.Context, serverID string, content io.Reader, remotePath string) error
 }
 
+// StdinExecutor 是 target.Service 的可选能力:复用一次 SSH 连接执行单个数组命令,
+// 并把 stdin 流式送入远端命令(用于把多个文件写入/目录准备/chmod 合并成一次交互)。
+type StdinExecutor interface {
+	ExecStdin(ctx context.Context, serverID string, cmd []string, stdin io.Reader) (*ExecResult, error)
+}
+
 // Session 是一个双向交互式 SSH/PTY 会话(Story 6.4;FR-18)。
 //
 // 它把远端伪终端的 stdin(写)/ stdout+stderr 合流(读)/ 窗口尺寸(resize)/ 生命周期
@@ -584,6 +590,66 @@ func (s *service) Exec(ctx context.Context, serverID string, cmd []string) (*Exe
 	cfg.Password = ""
 	_ = secret
 
+	if runErr != nil {
+		return nil, runErr
+	}
+	return res, nil
+}
+
+// ExecStdin 与 Exec 相同的凭据取用/清引用纪律,但经 RunWithStdin 流式提供 stdin,
+// 一次性完成远端脚本需要的目录检查、写入与权限设置,避免多次 SSH 握手。
+func (s *service) ExecStdin(ctx context.Context, serverID string, cmd []string, stdin io.Reader) (*ExecResult, error) {
+	if err := tenancy.VerifyExecution(ctx); err != nil {
+		return nil, err
+	}
+	if err := tenancy.Check(ctx, s.db, "server.use", "server", serverID); err != nil {
+		return nil, err
+	}
+	if len(cmd) == 0 {
+		return nil, fmt.Errorf("target: empty command")
+	}
+	if stdin == nil {
+		return nil, fmt.Errorf("target: nil stdin")
+	}
+	srv, err := s.Get(ctx, serverID)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.checkExecutionIdentity(ctx, srv); err != nil {
+		return nil, err
+	}
+	if s.vault == nil {
+		return nil, ErrVaultUnconfigured
+	}
+	secret, err := vault.Use(ctx, s.vault, srv.CredentialID)
+	if err != nil {
+		switch {
+		case errors.Is(err, tenancy.ErrForbidden):
+			return nil, err
+		case errors.Is(err, vault.ErrVaultUnconfigured):
+			return nil, ErrVaultUnconfigured
+		case errors.Is(err, vault.ErrNotFound):
+			return nil, ErrCredentialNotFound
+		default:
+			return nil, ErrAuth
+		}
+	}
+	hostKey, err := s.executionHostKey(ctx, srv)
+	if err != nil {
+		return nil, err
+	}
+	cfg := SSHConfig{User: srv.User, HostKey: hostKey}
+	if looksLikePEM(secret) {
+		cfg.PrivateKey = secret
+	} else {
+		cfg.Password = secret
+	}
+	addr := fmt.Sprintf("%s:%d", srv.Host, srv.Port)
+	res, runErr := s.dialer.RunWithStdin(ctx, addr, cfg, cmd, stdin)
+	secret = ""
+	cfg.PrivateKey = ""
+	cfg.Password = ""
+	_ = secret
 	if runErr != nil {
 		return nil, runErr
 	}

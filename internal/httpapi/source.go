@@ -240,6 +240,43 @@ func (g goGitSourceReader) Blob(ctx context.Context, repoURL, username, token, r
 	return out, nil
 }
 
+// ReadFileContents reads multiple repository-relative files from one shallow clone.
+func (g goGitSourceReader) ReadFileContents(ctx context.Context, repoURL, username, token, ref string, paths []string) (map[string]deploymentRepoBlobDTO, string, error) {
+	fs, sha, err := g.cloneSnapshot(ctx, repoURL, username, token, ref)
+	if err != nil {
+		return nil, "", err
+	}
+	out := make(map[string]deploymentRepoBlobDTO, len(paths))
+	for _, file := range paths {
+		info, serr := fs.Stat(file)
+		if serr != nil || info.IsDir() {
+			return nil, "", &deploymentRepoFileReadError{Path: file, Err: errSourcePathNotFound}
+		}
+		f, oerr := fs.Open(file)
+		if oerr != nil {
+			return nil, "", &deploymentRepoFileReadError{Path: file, Err: errSourcePathNotFound}
+		}
+		data, rerr := io.ReadAll(io.LimitReader(f, maxBlobBytes+1))
+		_ = f.Close()
+		if rerr != nil {
+			return nil, "", &deploymentRepoFileReadError{Path: file, Err: errSourcePathNotFound}
+		}
+		blob := deploymentRepoBlobDTO{Ref: ref, Path: file, Size: info.Size(), Commit: sha}
+		if int64(len(data)) > maxBlobBytes {
+			data = data[:maxBlobBytes]
+			blob.Truncated = true
+		}
+		if bytes.IndexByte(data, 0) >= 0 {
+			blob.Binary = true
+			blob.Content = ""
+		} else {
+			blob.Content = string(data)
+		}
+		out[file] = blob
+	}
+	return out, sha, nil
+}
+
 // ListFiles lists all files recursively from one shallow clone (bounded), used by
 // 部署仓库 template/script pickers. It also returns the resolved commit hash.
 func (g goGitSourceReader) ListFiles(ctx context.Context, repoURL, username, token, ref string) ([]deploymentRepoFileDTO, string, error) {

@@ -433,13 +433,9 @@ function validateForm(): boolean {
   return ok
 }
 
-async function handleSubmit(): Promise<void> {
-  if (saving.value || !validateForm()) return
-  saving.value = true
-  formBanner.value = ''
-  const identity = generation
+function buildStackServiceInput(): StackServiceInput {
   const scriptPaths = form.value.scriptPaths.map((p) => p.trim()).filter(Boolean)
-  const input: StackServiceInput = {
+  return {
     name: form.value.name.trim(),
     template: form.value.template.replace(/\r\n?/g, '\n'),
     serverId: form.value.serverId,
@@ -453,19 +449,63 @@ async function handleSubmit(): Promise<void> {
     scriptPaths,
     envScriptPaths: form.value.envScriptPaths.map((p) => p.trim()).filter(Boolean),
   }
+}
+
+async function persistStackService(input: StackServiceInput, identity: number): Promise<StackServiceRecord | null> {
+  if (modalMode.value === 'edit') {
+    const updated = await updateStackService(editingId.value, input, requestOptions())
+    if (identity !== generation) return null
+    services.value = services.value.map((item) => (item.id === updated.id ? updated : item))
+    return updated
+  }
+  const created = await createStackService(input, requestOptions())
+  if (identity !== generation) return null
+  services.value = [...services.value, created].sort((a, b) => a.name.localeCompare(b.name))
+  return created
+}
+
+async function handleSubmit(): Promise<void> {
+  if (saving.value || !validateForm()) return
+  saving.value = true
+  formBanner.value = ''
+  const identity = generation
   try {
-    if (modalMode.value !== 'edit') {
-      const created = await createStackService(input, requestOptions())
-      if (identity !== generation) return
-      services.value = [...services.value, created].sort((a, b) => a.name.localeCompare(b.name))
-      toast.success(t('stackServices.saved'), { detail: created.name })
-    } else {
-      const updated = await updateStackService(editingId.value, input, requestOptions())
-      if (identity !== generation) return
-      services.value = services.value.map((item) => (item.id === updated.id ? updated : item))
-      toast.success(t('stackServices.saved'), { detail: updated.name })
-    }
+    const saved = await persistStackService(buildStackServiceInput(), identity)
+    if (!saved) return
+    toast.success(t('stackServices.saved'), { detail: saved.name })
     modalOpen.value = false
+  } catch (err) {
+    if (identity !== generation) return
+    formBanner.value = errorDetail(err, t('stackServices.errSave'))
+  } finally {
+    if (identity === generation) saving.value = false
+  }
+}
+
+async function handleSaveAndPush(): Promise<void> {
+  if (saving.value || !validateForm()) return
+  saving.value = true
+  formBanner.value = ''
+  const identity = generation
+  try {
+    const saved = await persistStackService(buildStackServiceInput(), identity)
+    if (!saved) return
+    toast.success(t('stackServices.saved'), { detail: saved.name })
+    modalMode.value = 'edit'
+    editingId.value = saved.id
+    try {
+      const result = await stackServiceAction(saved.id, 'push', requestOptions())
+      if (identity !== generation) return
+      if (result.ok) {
+        toast.success(t('stackServices.pushDone'), { detail: result.output || saved.name })
+        modalOpen.value = false
+      } else {
+        formBanner.value = result.error || t('stackServices.actionFailed')
+      }
+    } catch (err) {
+      if (identity !== generation) return
+      formBanner.value = errorDetail(err, t('stackServices.errActionRetry'))
+    }
   } catch (err) {
     if (identity !== generation) return
     formBanner.value = errorDetail(err, t('stackServices.errSave'))
@@ -1060,6 +1100,9 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
               <button type="button" class="btn-ghost" :disabled="saving" @click="closeModal">{{ t('stackServices.cancel') }}</button>
               <button type="submit" class="btn-primary" :disabled="saving">
                 {{ saving ? t('stackServices.saving') : t('stackServices.save') }}
+              </button>
+              <button type="button" class="btn-ghost btn-action--primary save-and-push-btn" :disabled="saving" @click="handleSaveAndPush">
+                {{ saving ? t('stackServices.saving') : t('stackServices.saveAndPush') }}
               </button>
             </div>
           </form>

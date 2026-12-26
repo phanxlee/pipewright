@@ -1074,3 +1074,39 @@ it('shows red icon-only Force Delete for stopped stack and removes it from local
   expect(afterRows).toHaveLength(1)
   expect(afterRows[0]!.text()).toContain('zeta')
 })
+
+it('shows image repo:tag without sha256 digest in services and deployments tabs', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  const imageWithDigest = 'registry.example.com/team/app:release-1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+  vi.mocked(getServerStackApiServices).mockResolvedValue(
+    result('s1', [{
+      id: 'svc-digest', name: 'alpha_app', stackName: 'alpha', mode: 'replicated', replicas: '1/1',
+      image: imageWithDigest, ports: '',
+      tasks: [{
+        id: 't1', name: 'alpha_app.1', image: imageWithDigest, node: 'raw', nodeId: 'n1',
+        desiredState: 'Running', currentState: 'Running 1 min ago', error: '', ports: '',
+      }],
+    }]),
+  )
+  vi.mocked(getServerStackApiNodes).mockResolvedValue({
+    serverId: 's1', serverIp: '192.0.2.10', collectedAt: '',
+    nodes: [{ serverIp: '192.0.2.10', nodeId: 'n1', nodeIp: '10.0.0.21', hostname: 'node-a', labels: {}, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1' }],
+  })
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  const expectTag = 'registry.example.com/team/app:release-1'
+  const serviceRow = w.get('.stack-table tbody tr')
+  expect(serviceRow.get('.stack-table__image').text()).toBe(expectTag)
+  expect(serviceRow.get('.stack-table__image').attributes('title')).toBe(expectTag)
+  await serviceRow.get('.stack-expand').trigger('click')
+  await flushPromises()
+  expect(w.get('.stack-table--sub .stack-table__image').text()).toBe(expectTag)
+  await w.findAll('.stack-tab')[2]!.trigger('click')
+  await flushPromises()
+  const deployRow = w.findAll('.stack-table tbody tr')[0]!
+  await deployRow.get('.stack-expand').trigger('click')
+  await flushPromises()
+  await flushPromises()
+  expect(w.get('.stack-table--sub .stack-table__image').text()).toBe(expectTag)
+})
