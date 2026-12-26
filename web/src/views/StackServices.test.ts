@@ -40,6 +40,7 @@ const stackServer = (id: string, name: string, host: string, type: Server['type'
 const record = (id: string, name: string): api.StackServiceRecord => ({
   id,
   name,
+  purpose: '订单服务',
   template: 'services:/n  app:/n    user: <username>\n    replicas: {{ svc_replicas }}\n',
   serverId: 's2',
   scriptPackage: 'deploy.sh',
@@ -151,9 +152,10 @@ it('lists Stack services without showing template and runs row actions', async (
   const w = view()
   await flushPromises()
   const table = w.get('.ss-table')
-  expect(table.findAll('thead th').map((th) => th.text())).toEqual(['Stack 名称', '目标服务器', '脚本包', '部署脚本', 'Action'])
+  expect(table.findAll('thead th').map((th) => th.text())).toEqual(['Stack 名称', 'Stack 用途', '目标服务器', '脚本包', '部署脚本', 'Action'])
   const row = table.get('tbody tr')
   expect(row.text()).toContain('comm-app')
+  expect(row.text()).toContain('订单服务')
   expect(row.text()).toContain('node-2 (192.0.2.2)')
   expect(row.text()).toContain('deploy.sh')
   expect(row.text()).toContain('deploy.sh')
@@ -181,8 +183,13 @@ it('creates a Stack service with sorted stack server options and a 20-row templa
   const textarea = modal.get('textarea')
   expect(textarea.attributes('rows')).toBe('20')
   const textInputs = modal.findAll('input[type="text"]')
-  expect(textInputs).toHaveLength(2)
+  expect(textInputs).toHaveLength(3)
+  const topFields = modal.findAll('.ss-top-field')
+  expect(topFields).toHaveLength(2)
+  expect(topFields[0]!.text()).toContain('Stack 名称')
+  expect(topFields[1]!.text()).toContain('Stack 用途')
   await textInputs[0]!.setValue('new-app')
+  await textInputs[1]!.setValue('订单处理')
   await textarea.setValue('services:/n  app:/n    user: <username>\n    replicas: {{ svc_replicas }}\n')
   expect(modal.findAll('input[type="radio"]')).toHaveLength(4)
   expect(modal.findAll('.deploy-option').map((el) => el.text())).toEqual(expect.arrayContaining(['deploy.sh', 'start.sh/stop.sh', '输入模板', '读取模板']))
@@ -202,6 +209,7 @@ it('creates a Stack service with sorted stack server options and a 20-row templa
   expect(api.createStackService).toHaveBeenCalledWith(
     expect.objectContaining({
       name: 'new-app',
+      purpose: '订单处理',
       template: 'services:/n  app:/n    user: <username>\n    replicas: {{ svc_replicas }}\n',
       serverId: 's2',
       deployRepoId: 'repo-1',
@@ -436,6 +444,7 @@ it('copies a Stack service into the add modal without instance node selection', 
   expect(modal.get('.modal-title').text()).toBe('复制Stack服务')
   const nameInput = modal.findAll('input[type="text"]')[0]!
   expect((nameInput.element as HTMLInputElement).value).toBe('comm-app副本')
+  expect((modal.findAll('input[type="text"]')[1]!.element as HTMLInputElement).value).toBe('订单服务')
   expect((modal.get('textarea').element as HTMLTextAreaElement).value).toContain('<username>')
   expect(modal.findAll('.selected-script-tag')).toHaveLength(0)
   expect(modal.find('.target-node-chip').exists()).toBe(false)
@@ -446,6 +455,7 @@ it('copies a Stack service into the add modal without instance node selection', 
   expect(api.createStackService).toHaveBeenCalledWith(
     expect.objectContaining({
       name: 'comm-app副本',
+      purpose: '订单服务',
       serverId: 's2',
       deployRepoId: 'repo-1',
       deployScript: 'deploy.sh',
@@ -471,7 +481,7 @@ it('allows optional scripts and selects environment scripts with full relative p
   await w.findAll('button').find((b) => b.text() === '新增Stack服务')!.trigger('click')
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
-  expect(modal.findAll('input[type="text"]')).toHaveLength(2)
+  expect(modal.findAll('input[type="text"]')).toHaveLength(3)
   await modal.findAll('input[type="text"]')[0]!.setValue('optional-scripts')
   await modal.get('textarea').setValue('services:/n  app:/n    replicas: {{ svc_replicas }}\n')
   // Without any script package, submit is allowed.
@@ -678,6 +688,7 @@ it('saves replicas before scaling and pushes compose.yaml after scaling when rep
     'svc-1',
     expect.objectContaining({
       name: 'comm-app',
+      purpose: '订单服务',
       template: 'services:/n  app:/n    user: <username>\n    replicas: {{ svc_replicas }}\n',
       serverId: 's2',
       scriptPackage: 'deploy.sh',
@@ -831,4 +842,19 @@ it('refreshes dynamic scaling service and node information from the dialog heade
   expect((modal.get('#stack-service-scale-replicas').element as HTMLInputElement).value).toBe('3')
   expect(modal.get('.scale-stats').text()).toBe('运行中 3 个 / 期望部署 3 个 / 单节点最多 1 个')
   expect(modal.findAll('.scale-node-btn')).toHaveLength(5)
+})
+
+it('shows close button to the right of refresh in dynamic scaling dialog header', async () => {
+  const w = view()
+  await flushPromises()
+  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-scale-title"]')
+  const headerButtons = modal.get('.scale-modal-actions').findAll('button')
+  expect(headerButtons.map((b) => b.text())).toEqual(['刷新', '×'])
+  expect(headerButtons[1]!.classes()).toContain('scale-close-btn')
+  expect(headerButtons[1]!.attributes('aria-label')).toBe('关闭')
+  await headerButtons[1]!.trigger('click')
+  await flushPromises()
+  expect(new DOMWrapper(document.body).find('[aria-labelledby="stack-service-scale-title"]').exists()).toBe(false)
 })

@@ -83,13 +83,14 @@ func TestStackServicesCRUDAndValidation(t *testing.T) {
 
 	code, created, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
 		"name":          "comm-app",
+		"purpose":       "订单服务",
 		"template":      "services:\r\n  app:\r\n    user: <username>\r\n    replicas: {{  svc_replicas  }}\r\n",
 		"serverId":      stackServerID,
 		"scriptPackage": "stack-scripts.tar.gz",
 		"deployScript":  "deploy.sh",
 		"replicas":      "3",
 	})
-	if code != http.StatusCreated || created.ID == "" || created.Name != "comm-app" || created.ServerID != stackServerID ||
+	if code != http.StatusCreated || created.ID == "" || created.Name != "comm-app" || created.Purpose != "订单服务" || created.ServerID != stackServerID ||
 		created.ScriptPackage != "stack-scripts.tar.gz" || created.DeployScript != "deploy.sh" || created.Replicas != "3" ||
 		!strings.Contains(created.Template, "<username>") {
 		t.Fatalf("create stack service wrong: status=%d out=%+v raw=%s", code, created, raw)
@@ -105,7 +106,7 @@ func TestStackServicesCRUDAndValidation(t *testing.T) {
 		Items []stackServiceRecord `json:"items"`
 	}
 	_ = json.Unmarshal(listRaw, &list)
-	if len(list.Items) != 1 || list.Items[0].ID != created.ID || list.Items[0].Template != created.Template || list.Items[0].Replicas != "3" {
+	if len(list.Items) != 1 || list.Items[0].ID != created.ID || list.Items[0].Template != created.Template || list.Items[0].Replicas != "3" || list.Items[0].Purpose != "订单服务" {
 		t.Fatalf("list stack services wrong: %+v", list)
 	}
 	wantLF := "services:\n  app:\n    user: <username>\n    replicas: {{  svc_replicas  }}\n"
@@ -132,6 +133,7 @@ func TestStackServicesCRUDAndValidation(t *testing.T) {
 
 	updateBody, _ := json.Marshal(map[string]any{
 		"name":          "comm-app",
+		"purpose":       "核心订单",
 		"template":      "services:\n  app:\n    image: reg/app:1\n    user: <username>\n",
 		"serverId":      stackServerID,
 		"scriptPackage": "stack-scripts-v2.tar.gz",
@@ -143,7 +145,7 @@ func TestStackServicesCRUDAndValidation(t *testing.T) {
 	resp.Body.Close()
 	var updated stackServiceRecord
 	_ = json.Unmarshal(updRaw, &updated)
-	if resp.StatusCode != http.StatusOK || updated.DeployScript != "start.sh/stop.sh" || updated.ScriptPackage != "stack-scripts-v2.tar.gz" || updated.Replicas != "2" || updated.ID != created.ID {
+	if resp.StatusCode != http.StatusOK || updated.DeployScript != "start.sh/stop.sh" || updated.ScriptPackage != "stack-scripts-v2.tar.gz" || updated.Replicas != "2" || updated.ID != created.ID || updated.Purpose != "核心订单" {
 		t.Fatalf("update stack service wrong: status=%d out=%+v raw=%s", resp.StatusCode, updated, updRaw)
 	}
 

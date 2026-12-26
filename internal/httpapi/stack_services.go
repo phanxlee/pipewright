@@ -33,6 +33,7 @@ var (
 type stackServiceRecord struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
+	Purpose        string   `json:"purpose"`
 	Template       string   `json:"template"`
 	ServerID       string   `json:"serverId"`
 	ScriptPackage  string   `json:"scriptPackage"`
@@ -50,6 +51,7 @@ type stackServiceRecord struct {
 
 type stackServiceInput struct {
 	Name           string   `json:"name"`
+	Purpose        string   `json:"purpose"`
 	Template       string   `json:"template"`
 	ServerID       string   `json:"serverId"`
 	ScriptPackage  string   `json:"scriptPackage"`
@@ -80,13 +82,13 @@ func newStackServiceStore(db *sql.DB) *stackServiceStore {
 	return &stackServiceStore{db: db}
 }
 
-const stackServiceSelectColumns = `id, name, template, server_id, script_package, deploy_script, replicas,
+const stackServiceSelectColumns = `id, name, purpose, template, server_id, script_package, deploy_script, replicas,
 	deploy_repo_id, template_mode, template_path, template_commit, script_paths, env_script_paths, created_at, updated_at`
 
 func scanStackService(sc scanner) (stackServiceRecord, error) {
 	var rec stackServiceRecord
 	var scriptPathsRaw, envScriptPathsRaw string
-	err := sc.Scan(&rec.ID, &rec.Name, &rec.Template, &rec.ServerID, &rec.ScriptPackage, &rec.DeployScript, &rec.Replicas,
+	err := sc.Scan(&rec.ID, &rec.Name, &rec.Purpose, &rec.Template, &rec.ServerID, &rec.ScriptPackage, &rec.DeployScript, &rec.Replicas,
 		&rec.DeployRepoID, &rec.TemplateMode, &rec.TemplatePath, &rec.TemplateCommit, &scriptPathsRaw, &envScriptPathsRaw, &rec.CreatedAt, &rec.UpdatedAt)
 	if err != nil {
 		return rec, err
@@ -183,6 +185,7 @@ func (s *stackServiceStore) create(ctx context.Context, in stackServiceInput) (s
 	rec := stackServiceRecord{
 		ID:             uuid.NewString(),
 		Name:           in.Name,
+		Purpose:        in.Purpose,
 		Template:       in.Template,
 		ServerID:       in.ServerID,
 		ScriptPackage:  in.ScriptPackage,
@@ -204,10 +207,10 @@ func (s *stackServiceStore) create(ctx context.Context, in stackServiceInput) (s
 		rec.EnvScriptPaths = []string{}
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO stack_services (id, name, template, server_id, script_package, deploy_script, replicas,
+		`INSERT INTO stack_services (id, name, purpose, template, server_id, script_package, deploy_script, replicas,
 		 deploy_repo_id, template_mode, template_path, template_commit, script_paths, env_script_paths, created_at, updated_at)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		rec.ID, rec.Name, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas,
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		rec.ID, rec.Name, rec.Purpose, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas,
 		rec.DeployRepoID, rec.TemplateMode, rec.TemplatePath, rec.TemplateCommit,
 		marshalStackServiceScriptPaths(rec.ScriptPaths), marshalStackServiceScriptPaths(rec.EnvScriptPaths), rec.CreatedAt, rec.UpdatedAt)
 	if err != nil {
@@ -222,6 +225,7 @@ func (s *stackServiceStore) update(ctx context.Context, id string, in stackServi
 		return rec, err
 	}
 	rec.Name = in.Name
+	rec.Purpose = in.Purpose
 	rec.Template = in.Template
 	rec.ServerID = in.ServerID
 	rec.ScriptPackage = in.ScriptPackage
@@ -241,9 +245,9 @@ func (s *stackServiceStore) update(ctx context.Context, id string, in stackServi
 	}
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	_, err = s.db.ExecContext(ctx,
-		`UPDATE stack_services SET name=?, template=?, server_id=?, script_package=?, deploy_script=?, replicas=?,
+		`UPDATE stack_services SET name=?, purpose=?, template=?, server_id=?, script_package=?, deploy_script=?, replicas=?,
 		 deploy_repo_id=?, template_mode=?, template_path=?, template_commit=?, script_paths=?, env_script_paths=?, updated_at=? WHERE id=?`,
-		rec.Name, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas,
+		rec.Name, rec.Purpose, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas,
 		rec.DeployRepoID, rec.TemplateMode, rec.TemplatePath, rec.TemplateCommit,
 		marshalStackServiceScriptPaths(rec.ScriptPaths), marshalStackServiceScriptPaths(rec.EnvScriptPaths), rec.UpdatedAt, id)
 	if err != nil {
@@ -285,6 +289,7 @@ func normalizeStackServiceScriptPaths(raw []string) ([]string, string) {
 
 func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string) {
 	in.Name = strings.TrimSpace(in.Name)
+	in.Purpose = strings.TrimSpace(in.Purpose)
 	in.ServerID = strings.TrimSpace(in.ServerID)
 	in.ScriptPackage = strings.TrimSpace(in.ScriptPackage)
 	in.DeployScript = strings.TrimSpace(in.DeployScript)
@@ -303,6 +308,9 @@ func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string)
 	in.Template = strings.ReplaceAll(strings.ReplaceAll(in.Template, "\r\n", "\n"), "\r", "\n")
 	if in.Name == "" || len(in.Name) > 128 || in.Name == "." || in.Name == ".." || !reStackServiceName.MatchString(in.Name) {
 		return in, "Stack 名称非法(仅支持字母/数字/下划线/连字符/点,且不能以点/连字符开头)"
+	}
+	if len(in.Purpose) > 255 || strings.ContainsAny(in.Purpose, "\r\n\x00") {
+		return in, "Stack 用途非法(最多 255 字符且不能包含换行)"
 	}
 	if strings.TrimSpace(in.Template) == "" {
 		return in, "请输入 Stack 服务模板"
@@ -440,7 +448,7 @@ func makeCreateStackServiceHandler(store *stackServiceStore, svc target.Service,
 			return
 		}
 		in := stackServiceInput{
-			Name: req.Name, Template: req.Template, ServerID: req.ServerID, ScriptPackage: req.ScriptPackage,
+			Name: req.Name, Purpose: req.Purpose, Template: req.Template, ServerID: req.ServerID, ScriptPackage: req.ScriptPackage,
 			DeployScript: req.DeployScript, Replicas: req.Replicas, DeployRepoID: req.DeployRepoID,
 			TemplateMode: req.TemplateMode, TemplatePath: req.TemplatePath, TemplateCommit: req.TemplateCommit,
 			ScriptPaths: req.ScriptPaths, EnvScriptPaths: req.EnvScriptPaths,
@@ -485,7 +493,7 @@ func makeUpdateStackServiceHandler(store *stackServiceStore, svc target.Service,
 			return
 		}
 		in := stackServiceInput{
-			Name: req.Name, Template: req.Template, ServerID: req.ServerID, ScriptPackage: req.ScriptPackage,
+			Name: req.Name, Purpose: req.Purpose, Template: req.Template, ServerID: req.ServerID, ScriptPackage: req.ScriptPackage,
 			DeployScript: req.DeployScript, Replicas: req.Replicas, DeployRepoID: req.DeployRepoID,
 			TemplateMode: req.TemplateMode, TemplatePath: req.TemplatePath, TemplateCommit: req.TemplateCommit,
 			ScriptPaths: req.ScriptPaths, EnvScriptPaths: req.EnvScriptPaths,

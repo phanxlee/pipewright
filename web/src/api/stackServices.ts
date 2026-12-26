@@ -6,6 +6,7 @@ export type StackServiceTemplateMode = 'input' | 'read'
 export interface StackServiceRecord {
   id: string
   name: string
+  purpose?: string
   template: string
   serverId: string
   scriptPackage: string
@@ -23,6 +24,7 @@ export interface StackServiceRecord {
 
 export interface StackServiceInput {
   name: string
+  purpose?: string
   template: string
   serverId: string
   scriptPackage: string

@@ -218,6 +218,7 @@ const formBanner = ref('')
 const saving = ref(false)
 const form = ref({
   name: '',
+  purpose: '',
   template: '',
   serverId: '',
   deployScript: 'deploy.sh' as StackServiceDeployScript,
@@ -295,6 +296,7 @@ function openAddModal(): void {
   editingId.value = ''
   form.value = {
     name: '',
+    purpose: '',
     template: '',
     serverId: stackServers.value[0]?.id ?? '',
     deployScript: 'deploy.sh',
@@ -319,6 +321,7 @@ function openCopyModal(item: StackServiceRecord): void {
   editingId.value = ''
   form.value = {
     name: `${item.name}副本`,
+    purpose: item.purpose ?? '',
     template: item.template,
     serverId: item.serverId,
     deployScript: item.deployScript,
@@ -348,6 +351,7 @@ function openEditModal(item: StackServiceRecord): void {
       : []
   form.value = {
     name: item.name,
+    purpose: item.purpose ?? '',
     template: item.template,
     serverId: item.serverId,
     deployScript: item.deployScript,
@@ -453,6 +457,7 @@ function buildStackServiceInput(): StackServiceInput {
   const scriptPaths = form.value.scriptPaths.map((p) => p.trim()).filter(Boolean)
   return {
     name: form.value.name.trim(),
+    purpose: form.value.purpose.trim(),
     template: form.value.template.replace(/\r\n?/g, '\n'),
     serverId: form.value.serverId,
     scriptPackage: scriptPaths[0] ?? '',
@@ -869,6 +874,7 @@ function stackServiceInputFromRecord(record: StackServiceRecord, replicas: strin
   const templateMode: StackServiceTemplateMode = record.templateMode === 'read' ? 'read' : 'input'
   return {
     name: record.name,
+    purpose: (record.purpose ?? '').trim(),
     template: record.template.replace(/\r\n?/g, '\n'),
     serverId: record.serverId,
     scriptPackage: record.scriptPackage ?? '',
@@ -1240,6 +1246,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
           <thead>
             <tr>
               <th>{{ t('stackServices.colName') }}</th>
+              <th>{{ t('stackServices.colPurpose') }}</th>
               <th>{{ t('stackServices.colServer') }}</th>
               <th>{{ t('stackServices.colScriptPackage') }}</th>
               <th>{{ t('stackServices.colDeployScript') }}</th>
@@ -1249,6 +1256,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
           <tbody>
             <tr v-for="item in services" :key="item.id">
               <td class="mono ss-name">{{ item.name }}</td>
+              <td class="ss-purpose">{{ item.purpose }}</td>
               <td>{{ serverLabel(item.serverId) }}</td>
               <td class="mono">{{ [...(item.scriptPaths ?? []), ...(item.envScriptPaths ?? [])].length ? [...(item.scriptPaths ?? []), ...(item.envScriptPaths ?? [])].join(', ') : item.scriptPackage }}</td>
               <td class="mono">{{ item.deployScript }}</td>
@@ -1276,10 +1284,16 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
           <div v-if="formBanner" class="banner banner--error" role="alert">{{ formBanner }}</div>
           <form class="ss-form" @submit.prevent="handleSubmit">
             <div class="ss-row ss-row--top">
-              <label class="ss-inline-field ss-name-field">
-                <span class="field-label">{{ t('stackServices.fieldName') }}</span>
-                <input v-model="form.name" class="field-input" type="text" autocomplete="off" />
-              </label>
+              <div class="ss-top-fields">
+                <label class="ss-inline-field ss-top-field ss-name-field">
+                  <span class="field-label">{{ t('stackServices.fieldName') }}</span>
+                  <input v-model="form.name" class="field-input" type="text" autocomplete="off" />
+                </label>
+                <label class="ss-inline-field ss-top-field ss-purpose-field">
+                  <span class="field-label">{{ t('stackServices.fieldPurpose') }}</span>
+                  <input v-model="form.purpose" class="field-input" type="text" maxlength="255" autocomplete="off" />
+                </label>
+              </div>
               <div class="ss-replicas-block">
                 <span class="replicas-text">
                   <span class="field-label">{{ t('stackServices.fieldReplicas') }}</span>
@@ -1534,13 +1548,24 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
         <div class="modal modal--wide scale-modal" role="dialog" aria-modal="true" aria-labelledby="stack-service-scale-title">
           <div class="scale-modal-head">
             <h3 id="stack-service-scale-title" class="modal-title">{{ t('stackServices.scaleTitle', { name: scaleTarget.name }) }}</h3>
-            <button
-              type="button"
-              class="btn-ghost scale-refresh-btn"
-              data-action="scale-refresh"
-              :disabled="scaleLoading || scaleBusy"
-              @click="refreshScaleInfo"
-            >{{ t('stackServices.refresh') }}</button>
+            <div class="scale-modal-actions">
+              <button
+                type="button"
+                class="btn-ghost scale-refresh-btn"
+                data-action="scale-refresh"
+                :disabled="scaleLoading || scaleBusy"
+                @click="refreshScaleInfo"
+              >{{ t('stackServices.refresh') }}</button>
+              <button
+                type="button"
+                class="btn-ghost scale-close-btn"
+                data-action="scale-close"
+                :aria-label="t('stackServices.close')"
+                :title="t('stackServices.close')"
+                :disabled="scaleBusy"
+                @click="closeScaleModal()"
+              >×</button>
+            </div>
           </div>
           <div v-if="scaleError" class="banner banner--error" role="alert">{{ scaleError }}</div>
           <div v-if="scaleLoading" class="field-hint">{{ t('stackServices.scaleLoading') }}</div>
@@ -1965,22 +1990,27 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   align-items: center;
   gap: 32px;
 }
-.ss-name-field {
-  flex: 0 0 60%;
-  width: 60%;
-  max-width: 60%;
+.ss-top-fields {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ss-top-field {
+  flex: 1 1 0;
   min-width: 0;
   flex-direction: row;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
-.ss-name-field .field-label,
+.ss-top-field .field-label,
 .ss-inline-label,
 .ss-replicas-block .field-label {
   white-space: nowrap;
   flex: 0 0 auto;
 }
-.ss-name-field .field-input {
+.ss-top-field .field-input {
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -2316,8 +2346,23 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   justify-content: space-between;
   gap: 12px;
 }
-.scale-refresh-btn {
+.scale-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex: 0 0 auto;
+  margin-left: auto;
+}
+.scale-refresh-btn,
+.scale-close-btn {
+  flex: 0 0 auto;
+}
+.scale-close-btn {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 8px;
+  font-size: 18px;
+  line-height: 1;
 }
 .scale-top-row {
   display: flex;
