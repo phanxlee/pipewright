@@ -36,13 +36,17 @@ type fakeStackAPIEngine struct {
 	taskInspectErrs  []error
 	taskInspectCall  int
 
-	serviceListOptions []client.ServiceListOptions
-	containers         []container.Summary
-	containerListCalls int
-	stoppedIDs         []string
-	removedServices    []string
-	serviceRemoveErr   error
-	closed             int
+	serviceListOptions  []client.ServiceListOptions
+	serviceInspectCalls []string
+	serviceUpdateCalls  []client.ServiceUpdateOptions
+	serviceInspectErr   error
+	serviceUpdateErr    error
+	containers          []container.Summary
+	containerListCalls  int
+	stoppedIDs          []string
+	removedServices     []string
+	serviceRemoveErr    error
+	closed              int
 }
 
 func (f *fakeStackAPIEngine) ServiceList(_ context.Context, opts client.ServiceListOptions) (client.ServiceListResult, error) {
@@ -51,6 +55,35 @@ func (f *fakeStackAPIEngine) ServiceList(_ context.Context, opts client.ServiceL
 		return client.ServiceListResult{}, f.serviceListErr
 	}
 	return client.ServiceListResult{Items: f.services}, nil
+}
+
+func (f *fakeStackAPIEngine) ServiceInspect(_ context.Context, serviceID string, _ client.ServiceInspectOptions) (client.ServiceInspectResult, error) {
+	f.serviceInspectCalls = append(f.serviceInspectCalls, serviceID)
+	if f.serviceInspectErr != nil {
+		return client.ServiceInspectResult{}, f.serviceInspectErr
+	}
+	for _, service := range f.services {
+		if service.ID == serviceID {
+			return client.ServiceInspectResult{Service: service}, nil
+		}
+	}
+	return client.ServiceInspectResult{}, errors.New("service not found")
+}
+
+func (f *fakeStackAPIEngine) ServiceUpdate(_ context.Context, serviceID string, opts client.ServiceUpdateOptions) (client.ServiceUpdateResult, error) {
+	if f.serviceUpdateErr != nil {
+		return client.ServiceUpdateResult{}, f.serviceUpdateErr
+	}
+	f.serviceUpdateCalls = append(f.serviceUpdateCalls, opts)
+	for i := range f.services {
+		if f.services[i].ID == serviceID {
+			f.services[i].Version = opts.Version
+			f.services[i].Version.Index++
+			f.services[i].Spec = opts.Spec
+			return client.ServiceUpdateResult{}, nil
+		}
+	}
+	return client.ServiceUpdateResult{}, errors.New("service not found")
 }
 
 func (f *fakeStackAPIEngine) TaskList(_ context.Context, _ client.TaskListOptions) (client.TaskListResult, error) {

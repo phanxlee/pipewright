@@ -8,7 +8,9 @@ import { listServers, type Server } from '../api/servers'
 import {
   createStackService,
   deleteStackService,
+  getStackServiceScaleInfo,
   listStackServices,
+  scaleStackService,
   stackServiceAction,
   updateStackNodeLabels,
   updateStackService,
@@ -16,6 +18,8 @@ import {
   type StackServiceDeployScript,
   type StackServiceInput,
   type StackServiceRecord,
+  type StackServiceScaleInfo,
+  type StackServiceScaleNode,
   type StackServiceTemplateMode,
 } from '../api/stackServices'
 import {
@@ -175,6 +179,15 @@ watch(
     deployRepos.value = []
     modalOpen.value = false
     deleteOpen.value = false
+    scaleOpen.value = false
+    scaleBusy.value = false
+    scaleLoading.value = false
+    scaleTarget.value = null
+    scaleInfo.value = null
+    scaleNodes.value = []
+    scaleConfirm.value = null
+    scaleMessage.value = ''
+    scaleError.value = ''
     if (session.user && !session.isNetworkError) void load()
     else loadState.value = 'idle'
   },
@@ -813,6 +826,238 @@ async function applyNodeLabels(action: 'add' | 'remove'): Promise<void> {
   }
 }
 
+// ─── dynamic scaling ────────────────────────────────────────────────────────
+
+type ScaleNodeColor = 'green' | 'red' | 'white' | 'blue' | 'gray'
+
+interface ScaleNodeState extends StackServiceScaleNode {
+  baseColor: ScaleNodeColor
+  color: ScaleNodeColor
+}
+
+const scaleOpen = ref(false)
+const scaleTarget = ref<StackServiceRecord | null>(null)
+const scaleLoading = ref(false)
+const scaleError = ref('')
+const scaleInfo = ref<StackServiceScaleInfo | null>(null)
+const scaleReplicas = ref('')
+const scaleReplicasError = ref('')
+const scaleNodes = ref<ScaleNodeState[]>([])
+const scaleMessage = ref('')
+const scaleConfirm = ref<{
+  targetReplicas: number
+  serviceId: string
+  addNodeIds: string[]
+  removeNodeIds: string[]
+  message: string
+  addedNodes: string[]
+  removedNodes: string[]
+} | null>(null)
+const scaleBusy = ref(false)
+let scaleRequestSeq = 0
+
+function shortId(id: string | undefined): string {
+  return id && id.length > 12 ? id.slice(0, 12) : (id ?? '')
+}
+
+function imageTag(image: string | undefined): string {
+  const value = image || ''
+  const at = value.indexOf('@')
+  return at > 0 ? value.slice(0, at) : value
+}
+
+function isHistoricalScaleTask(name: string | undefined): boolean {
+  return (name ?? '').trimStart().startsWith('\\_')
+}
+
+function buildScaleNodes(info: StackServiceScaleInfo, stackName: string): ScaleNodeState[] {
+  const workers = (info.nodes ?? []).filter((item) => item.role === 'worker')
+  const nodeById = new Map<string, StackServiceScaleNode>()
+  const nodeByHostname = new Map<string, StackServiceScaleNode>()
+  for (const item of workers) {
+    nodeById.set(item.nodeId, item)
+    if (item.hostname) nodeByHostname.set(item.hostname, item)
+  }
+  const taskStateByNode = new Map<string, 'green' | 'red'>()
+  for (const task of info.service?.tasks ?? []) {
+    if (isHistoricalScaleTask(task.name)) continue
+    let node = task.nodeId ? nodeById.get(task.nodeId) : undefined
+    if (!node && task.node) node = nodeByHostname.get(task.node)
+    if (!node) continue
+    const running = (task.currentState ?? '').trim().startsWith('Running')
+    const state = running ? 'green' : 'red'
+    if (taskStateByNode.get(node.nodeId) !== 'green') taskStateByNode.set(node.nodeId, state)
+  }
+  return workers
+    .slice()
+    .sort((a, b) => {
+      const byHost = compareStackHostnames(a.hostname || '', b.hostname || '')
+      if (byHost !== 0) return byHost
+      return a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0
+    })
+    .map((node) => {
+      const taskState = taskStateByNode.get(node.nodeId)
+      let baseColor: ScaleNodeColor
+      if (taskState) baseColor = taskState
+      else if (node.labels?.stack === stackName) baseColor = 'blue'
+      else baseColor = 'white'
+      return { ...node, baseColor, color: baseColor }
+    })
+}
+
+async function loadScaleInfo(item: StackServiceRecord): Promise<void> {
+  const seq = ++scaleRequestSeq
+  const identity = generation
+  scaleLoading.value = true
+  scaleError.value = ''
+  try {
+    const info = await getStackServiceScaleInfo(item.serverId, item.name, requestOptions())
+    if (seq !== scaleRequestSeq || identity !== generation) return
+    if (info.error) {
+      scaleError.value = info.error
+      scaleInfo.value = null
+      scaleNodes.value = []
+      return
+    }
+    scaleInfo.value = info
+    scaleReplicas.value = String(info.currentReplicas)
+    scaleNodes.value = buildScaleNodes(info, item.name)
+  } catch (err) {
+    if (seq !== scaleRequestSeq || identity !== generation) return
+    scaleError.value = errorDetail(err, t('stackServices.scaleLoadFailed'))
+  } finally {
+    if (seq === scaleRequestSeq && identity === generation) scaleLoading.value = false
+  }
+}
+
+function openScaleModal(item: StackServiceRecord): void {
+  scaleTarget.value = item
+  scaleOpen.value = true
+  scaleInfo.value = null
+  scaleNodes.value = []
+  scaleError.value = ''
+  scaleMessage.value = ''
+  scaleConfirm.value = null
+  scaleReplicas.value = ''
+  scaleReplicasError.value = ''
+  scaleLoading.value = true
+  void loadScaleInfo(item)
+}
+
+function closeScaleModal(force = false): void {
+  if (scaleBusy.value && !force) return
+  scaleRequestSeq++
+  scaleOpen.value = false
+  scaleTarget.value = null
+  scaleInfo.value = null
+  scaleNodes.value = []
+  scaleLoading.value = false
+  scaleMessage.value = ''
+  scaleError.value = ''
+  scaleConfirm.value = null
+  scaleReplicasError.value = ''
+}
+
+function toggleScaleNode(node: ScaleNodeState): void {
+  if (scaleBusy.value) return
+  scaleMessage.value = ''
+  scaleConfirm.value = null
+  if (node.color === 'green' || node.color === 'red') node.color = 'gray'
+  else if (node.color === 'gray') node.color = node.baseColor
+  else if (node.color === 'white') node.color = 'blue'
+  else if (node.color === 'blue') node.color = 'white'
+}
+
+watch(scaleReplicas, () => {
+  scaleReplicasError.value = ''
+  scaleMessage.value = ''
+  scaleConfirm.value = null
+})
+
+function handleScaleExecute(): void {
+  if (!scaleInfo.value || !scaleTarget.value || scaleBusy.value) return
+  scaleMessage.value = ''
+  scaleConfirm.value = null
+  if (scaleInfo.value.maxPerNode !== 1) {
+    scaleMessage.value = t('stackServices.scaleUnsupportedMax')
+    return
+  }
+  const raw = scaleReplicas.value.trim()
+  if (!/^\d{1,4}$/.test(raw)) {
+    scaleReplicasError.value = t('stackServices.errReplicasInvalid')
+    return
+  }
+  scaleReplicasError.value = ''
+  const targetReplicas = Number(raw)
+  const currentReplicas = scaleInfo.value.currentReplicas
+  const nodes = scaleNodes.value
+  const added = nodes.filter((node) => node.color === 'blue' && node.baseColor === 'white')
+  const removed = nodes.filter(
+    (node) => node.color === 'gray' || (node.color === 'white' && node.baseColor === 'blue'),
+  )
+  const effective = nodes.filter(
+    (node) => node.color === 'green' || node.color === 'red' || node.color === 'blue',
+  ).length
+  const hasChanges = added.length > 0 || removed.length > 0
+  if (!hasChanges) {
+    if (targetReplicas === currentReplicas) scaleMessage.value = t('stackServices.scaleNoChange')
+    else if (targetReplicas > currentReplicas) scaleMessage.value = t('stackServices.scaleIncreaseWithoutNodes')
+    else scaleMessage.value = t('stackServices.scaleDecreaseWithoutNodes')
+    return
+  }
+  if (effective > targetReplicas) {
+    scaleMessage.value = t('stackServices.scaleOverCapacity')
+    return
+  }
+  const message = t(
+    effective < targetReplicas ? 'stackServices.scaleTempShrink' : 'stackServices.scaleAdjustNodes',
+  )
+  scaleConfirm.value = {
+    targetReplicas,
+    serviceId: scaleInfo.value.serviceId,
+    addNodeIds: added.map((node) => node.nodeId),
+    removeNodeIds: removed.map((node) => node.nodeId),
+    message,
+    addedNodes: added.map((node) => node.hostname || node.nodeId),
+    removedNodes: removed.map((node) => node.hostname || node.nodeId),
+  }
+}
+
+async function confirmScaleExecute(): Promise<void> {
+  if (!scaleInfo.value || !scaleTarget.value || !scaleConfirm.value || scaleBusy.value) return
+  const target = scaleTarget.value
+  const plan = scaleConfirm.value
+  const identity = generation
+  scaleBusy.value = true
+  try {
+    const result = await scaleStackService(
+      target.serverId,
+      {
+        serviceId: plan.serviceId,
+        stackName: target.name,
+        targetReplicas: plan.targetReplicas,
+        addNodeIds: plan.addNodeIds,
+        removeNodeIds: plan.removeNodeIds,
+      },
+      requestOptions(),
+    )
+    if (identity !== generation) return
+    if (result.ok) {
+      toast.success(t('stackServices.scaleDone'), { detail: target.name })
+      closeScaleModal(true)
+      return
+    }
+    scaleConfirm.value = null
+    scaleMessage.value = result.error || t('stackServices.scaleFailed')
+  } catch (err) {
+    if (identity !== generation) return
+    scaleConfirm.value = null
+    scaleMessage.value = errorDetail(err, t('stackServices.scaleFailed'))
+  } finally {
+    if (identity === generation) scaleBusy.value = false
+  }
+}
+
 // ─── delete ─────────────────────────────────────────────────────────────────
 
 const deleteOpen = ref(false)
@@ -937,6 +1182,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
                 <button type="button" class="btn-ghost" @click="openCopyModal(item)">{{ t('stackServices.copyButton') }}</button>
                 <button type="button" class="btn-ghost" @click="openEditModal(item)">{{ t('stackServices.editButton') }}</button>
                 <button type="button" class="btn-ghost btn-danger" @click="openDeleteModal(item)">{{ t('stackServices.deleteButton') }}</button>
+                <button type="button" class="btn-ghost" data-action="scale" :disabled="!!actionBusy || loadState !== 'idle'" @click="openScaleModal(item)">{{ t('stackServices.scaleButton') }}</button>
               </td>
             </tr>
           </tbody>
@@ -1203,6 +1449,115 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
             <button type="button" class="btn-primary btn-danger" :disabled="deleting" @click="confirmDelete">
               {{ deleting ? t('stackServices.deleting') : t('stackServices.confirmDelete') }}
             </button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="scaleOpen && scaleTarget" class="modal-backdrop">
+        <div class="modal modal--wide scale-modal" role="dialog" aria-modal="true" aria-labelledby="stack-service-scale-title">
+          <h3 id="stack-service-scale-title" class="modal-title">{{ t('stackServices.scaleTitle', { name: scaleTarget.name }) }}</h3>
+          <div v-if="scaleError" class="banner banner--error" role="alert">{{ scaleError }}</div>
+          <div v-if="scaleLoading" class="field-hint">{{ t('stackServices.scaleLoading') }}</div>
+          <template v-else-if="scaleInfo">
+            <div class="scale-stats-row">
+              <span class="scale-stats">{{ t('stackServices.scaleStats', { running: scaleInfo.running, desired: scaleInfo.desired, max: scaleInfo.maxPerNode }) }}</span>
+            </div>
+            <div class="scale-replicas-row">
+              <label class="field-label" for="stack-service-scale-replicas">{{ t('stackServices.scaleSetReplicas') }}</label>
+              <input
+                id="stack-service-scale-replicas"
+                v-model="scaleReplicas"
+                class="field-input input-replicas scale-replicas-input"
+                type="text"
+                maxlength="4"
+                inputmode="numeric"
+                autocomplete="off"
+              />
+            </div>
+            <span v-if="scaleReplicasError" class="field-error">{{ scaleReplicasError }}</span>
+            <div class="scale-table-wrap">
+              <table class="ss-table scale-service-table">
+                <thead>
+                  <tr>
+                    <th>{{ t('stackServices.scaleColId') }}</th>
+                    <th>{{ t('stackServices.scaleColName') }}</th>
+                    <th>{{ t('stackServices.scaleColMode') }}</th>
+                    <th>{{ t('stackServices.scaleColReplicas') }}</th>
+                    <th>{{ t('stackServices.scaleColImage') }}</th>
+                    <th>{{ t('stackServices.scaleColPorts') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="mono">{{ shortId(scaleInfo.service.id) }}</td>
+                    <td class="mono">{{ scaleInfo.service.name }}</td>
+                    <td>{{ scaleInfo.service.mode }}</td>
+                    <td class="mono">{{ scaleInfo.service.replicas }}</td>
+                    <td class="mono" :title="imageTag(scaleInfo.service.image)">{{ imageTag(scaleInfo.service.image) }}</td>
+                    <td class="mono">{{ scaleInfo.service.ports || t('stackServices.scaleEmptyPorts') }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="field">
+              <span class="field-label">{{ t('stackServices.scaleNodesTitle') }}</span>
+              <div v-if="scaleNodes.length === 0" class="field-hint">{{ t('stackServices.noWorkerNodes') }}</div>
+              <div v-else class="scale-node-grid">
+                <button
+                  v-for="node in scaleNodes"
+                  :key="node.nodeId"
+                  type="button"
+                  class="scale-node-btn"
+                  :class="`scale-node-btn--${node.color}`"
+                  :data-node-id="node.nodeId"
+                  :data-color="node.color"
+                  :disabled="scaleBusy"
+                  @click="toggleScaleNode(node)"
+                >
+                  <span class="mono">{{ node.hostname || node.nodeId }}</span>
+                  <span class="mono scale-node-ip">{{ node.nodeIp }}</span>
+                </button>
+              </div>
+            </div>
+            <div v-if="scaleMessage" class="banner banner--error" role="alert">{{ scaleMessage }}</div>
+            <div v-if="scaleConfirm" class="scale-confirm" role="alert">
+              <p class="scale-confirm__message">{{ scaleConfirm.message }}</p>
+              <p v-if="scaleConfirm.removedNodes.length" class="scale-confirm__nodes">
+                <span class="field-label">{{ t('stackServices.scaleRemovedNodes') }}:</span>
+                <span class="mono">{{ scaleConfirm.removedNodes.join(', ') }}</span>
+              </p>
+              <p v-if="scaleConfirm.addedNodes.length" class="scale-confirm__nodes">
+                <span class="field-label">{{ t('stackServices.scaleAddedNodes') }}:</span>
+                <span class="mono">{{ scaleConfirm.addedNodes.join(', ') }}</span>
+              </p>
+              <div class="scale-confirm__actions">
+                <button type="button" class="btn-ghost" :disabled="scaleBusy" @click="scaleConfirm = null">{{ t('stackServices.cancel') }}</button>
+                <button
+                  type="button"
+                  class="btn-primary"
+                  data-action="scale-confirm"
+                  :disabled="scaleBusy"
+                  @click="confirmScaleExecute"
+                >
+                  {{ scaleBusy ? t('stackServices.scaleExecuting') : t('stackServices.scaleConfirmExecute') }}
+                </button>
+              </div>
+            </div>
+            <div class="modal-actions">
+              <button type="button" class="btn-ghost" :disabled="scaleBusy" @click="closeScaleModal()">{{ t('stackServices.cancel') }}</button>
+              <button
+                type="button"
+                class="btn-primary"
+                data-action="scale-execute"
+                :disabled="scaleBusy || scaleLoading || !!scaleConfirm"
+                @click="handleScaleExecute"
+              >
+                {{ scaleBusy ? t('stackServices.scaleExecuting') : t('stackServices.scaleExecute') }}
+              </button>
+            </div>
+          </template>
+          <div v-else class="modal-actions">
+            <button type="button" class="btn-ghost" @click="closeScaleModal()">{{ t('stackServices.close') }}</button>
           </div>
         </div>
       </div>
@@ -1868,5 +2223,132 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   justify-content: flex-end;
   gap: 8px;
   margin-top: 4px;
+}
+.scale-stats-row {
+  display: flex;
+  align-items: center;
+  font-size: var(--text-label);
+  color: var(--color-dim);
+}
+.scale-stats {
+  white-space: nowrap;
+}
+.scale-replicas-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.scale-replicas-row .field-label {
+  white-space: nowrap;
+}
+.scale-replicas-input {
+  width: 6ch;
+  max-width: 6ch;
+  min-width: 6ch;
+  text-align: center;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.scale-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+.scale-service-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-label);
+}
+.scale-service-table th,
+.scale-service-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+.scale-service-table th {
+  color: var(--color-dim);
+  font-weight: 600;
+  background: var(--color-card);
+}
+.scale-service-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.scale-node-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.scale-node-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 12px;
+  font-size: var(--text-label);
+  color: var(--color-text);
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  line-height: 1.3;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.scale-node-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+.scale-node-btn--green {
+  border-color: var(--color-success, #2e9e5b);
+  background: color-mix(in oklch, var(--color-success, #2e9e5b) 16%, var(--color-card));
+}
+.scale-node-btn--red {
+  border-color: var(--color-danger, #d4503e);
+  background: color-mix(in oklch, var(--color-danger, #d4503e) 16%, var(--color-card));
+}
+.scale-node-btn--blue {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+.scale-node-btn--gray {
+  border-color: var(--color-border);
+  background: color-mix(in oklch, var(--color-text) 10%, var(--color-card));
+  color: var(--color-faint);
+}
+.scale-node-btn--white {
+  border-color: var(--color-border);
+  background: var(--color-card);
+}
+.scale-node-ip {
+  font-size: var(--text-micro);
+  color: var(--color-faint);
+}
+.scale-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-card);
+  font-size: var(--text-label);
+}
+.scale-confirm__message {
+  margin: 0;
+  font-weight: 600;
+  color: var(--color-text);
+}
+.scale-confirm__nodes {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.scale-confirm__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
 }
 </style>

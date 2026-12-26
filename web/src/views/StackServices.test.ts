@@ -20,6 +20,8 @@ vi.mock('../api/stackServices', () => ({
   deleteStackService: vi.fn(),
   stackServiceAction: vi.fn(),
   updateStackNodeLabels: vi.fn(),
+  getStackServiceScaleInfo: vi.fn(),
+  scaleStackService: vi.fn(),
 }))
 vi.mock('../api/deploymentRepos', () => ({
   listDeploymentRepositories: vi.fn(),
@@ -54,6 +56,38 @@ const record = (id: string, name: string): api.StackServiceRecord => ({
 
 const wrappers: ReturnType<typeof mount>[] = []
 
+const scaleInfoFixture = (): api.StackServiceScaleInfo => ({
+  serverId: 's2',
+  stackName: 'comm-app',
+  serviceId: 'svc-1abcdefghijklmnop',
+  currentReplicas: 2,
+  running: 2,
+  desired: 2,
+  maxPerNode: 1,
+  service: {
+    id: 'svc-1abcdefghijklmnop',
+    name: 'comm-app_app',
+    stackName: 'comm-app',
+    mode: 'replicated',
+    replicas: '2/2 (max 1 per node)',
+    image: 'registry.example.com/app/app:1.0@sha256:abcdef0123456789',
+    ports: '*:8080->80/tcp',
+    tasks: [
+      { id: 't1', name: 'comm-app_app.1', image: 'registry.example.com/app/app:1.0', node: 'node-dev1', nodeId: 'n1', desiredState: 'Running', currentState: 'Running 2 minutes ago', error: '', ports: '' },
+      { id: 't2', name: 'comm-app_app.2', image: 'registry.example.com/app/app:1.0', node: 'node-dev2', nodeId: 'n2', desiredState: 'Running', currentState: 'Pending 1 second ago', error: '', ports: '' },
+      { id: 't-old', name: '\\_ comm-app_app.3', image: 'registry.example.com/app/app:1.0', node: 'node-dev3', nodeId: 'n3', desiredState: 'Shutdown', currentState: 'Running 5 days ago', error: '', ports: '' },
+    ],
+  },
+  nodes: [
+    { nodeId: 'n1', role: 'worker', hostname: 'node-dev1', nodeIp: '10.0.0.1', labels: { stack: 'comm-app' }, status: 'Ready', availability: 'Active' },
+    { nodeId: 'n2', role: 'worker', hostname: 'node-dev2', nodeIp: '10.0.0.2', labels: { stack: 'comm-app' }, status: 'Ready', availability: 'Active' },
+    { nodeId: 'n3', role: 'worker', hostname: 'node-dev3', nodeIp: '10.0.0.3', labels: {}, status: 'Ready', availability: 'Active' },
+    { nodeId: 'n4', role: 'worker', hostname: 'node-dev4', nodeIp: '10.0.0.4', labels: {}, status: 'Ready', availability: 'Active' },
+    { nodeId: 'n5', role: 'worker', hostname: 'node-dev5', nodeIp: '10.0.0.5', labels: { stack: 'comm-app' }, status: 'Ready', availability: 'Active' },
+    { nodeId: 'mgr', role: 'manager', hostname: 'node-mgr', nodeIp: '10.0.0.9', labels: {}, status: 'Ready', availability: 'Active' },
+  ],
+})
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
@@ -76,6 +110,18 @@ beforeEach(() => {
   vi.mocked(api.deleteStackService).mockResolvedValue(undefined)
   vi.mocked(api.stackServiceAction).mockResolvedValue({ ok: true, output: 'done', error: '' })
   vi.mocked(api.updateStackNodeLabels).mockResolvedValue({ ok: true, updated: 2, error: '' })
+  vi.mocked(api.getStackServiceScaleInfo).mockResolvedValue(scaleInfoFixture())
+  vi.mocked(api.scaleStackService).mockResolvedValue({
+    serverId: 's2',
+    stackName: 'comm-app',
+    serviceId: 'svc-1abcdefghijklmnop',
+    ok: true,
+    targetReplicas: 3,
+    currentReplicas: 2,
+    addedNodeIds: ['n3'],
+    removedNodeIds: ['n1'],
+    error: '',
+  })
 })
 
 afterEach(() => {
@@ -480,4 +526,130 @@ it('saves and pushes in one action from the form', async () => {
   )
   expect(api.stackServiceAction).toHaveBeenCalledWith('svc-new', 'push', expect.any(Object))
   expect(new DOMWrapper(document.body).find('[aria-labelledby="stack-service-modal-title"]').exists()).toBe(false)
+})
+
+it('opens dynamic scaling dialog, toggles node colors and validates rules before confirming', async () => {
+  const w = view()
+  await flushPromises()
+  const row = w.get('.ss-table tbody tr')
+  const buttons = row.findAll('button').map((b) => b.text())
+  expect(buttons[buttons.indexOf('删除') + 1]).toBe('动态扩缩容')
+  await row.findAll('button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
+  await flushPromises()
+  expect(api.getStackServiceScaleInfo).toHaveBeenCalledWith(
+    's2',
+    'comm-app',
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-scale-title"]')
+  expect(modal.get('.modal-title').text()).toContain('动态扩缩容')
+  expect((modal.get('#stack-service-scale-replicas').element as HTMLInputElement).value).toBe('2')
+  expect(modal.get('.scale-stats').text()).toBe('运行中 2 个 / 期望部署 2 个 / 单节点最多 1 个')
+  expect(modal.findAll('.scale-service-table thead th').map((th) => th.text())).toEqual([
+    'ID', 'NAME', 'MODE', 'REPLICAS', 'IMAGE', 'PORTS',
+  ])
+  const serviceRow = modal.get('.scale-service-table tbody').text()
+  expect(serviceRow).toContain('svc-1abcdefg')
+  expect(serviceRow).toContain('comm-app_app')
+  expect(serviceRow).toContain('replicated')
+  expect(serviceRow).toContain('2/2 (max 1 per node)')
+  expect(serviceRow).toContain('registry.example.com/app/app:1.0')
+  expect(serviceRow).not.toContain('@sha256')
+  expect(serviceRow).toContain('*:8080->80/tcp')
+
+  const node = (id: string) => modal.get(`.scale-node-btn[data-node-id="${id}"]`)
+  expect(modal.findAll('.scale-node-btn').map((b) => b.attributes('data-node-id'))).toEqual(['n1', 'n2', 'n3', 'n4', 'n5'])
+  expect(modal.findAll('.scale-node-btn').map((b) => b.attributes('data-color'))).toEqual([
+    'green', 'red', 'white', 'white', 'blue',
+  ])
+  await node('n1').trigger('click')
+  expect(node('n1').attributes('data-color')).toBe('gray')
+  await node('n1').trigger('click')
+  expect(node('n1').attributes('data-color')).toBe('green')
+  await node('n3').trigger('click')
+  expect(node('n3').attributes('data-color')).toBe('blue')
+  await node('n3').trigger('click')
+  expect(node('n3').attributes('data-color')).toBe('white')
+  await node('n5').trigger('click')
+  expect(node('n5').attributes('data-color')).toBe('white')
+  await node('n5').trigger('click')
+  expect(node('n5').attributes('data-color')).toBe('blue')
+
+  const executeBtn = modal.get('[data-action="scale-execute"]')
+  const input = modal.get('#stack-service-scale-replicas')
+  await executeBtn.trigger('click')
+  await flushPromises()
+  expect(modal.text()).toContain('无变化，无需执行扩缩容动作')
+  await input.setValue('3')
+  await executeBtn.trigger('click')
+  await flushPromises()
+  expect(modal.text()).toContain('增加了设定副本数，但未指定增加的节点')
+  await input.setValue('1')
+  await executeBtn.trigger('click')
+  await flushPromises()
+  expect(modal.text()).toContain('减少了设定副本数，但未指定减少的节点')
+  expect(api.scaleStackService).not.toHaveBeenCalled()
+
+  await input.setValue('2')
+  await node('n1').trigger('click')
+  await node('n3').trigger('click')
+  await executeBtn.trigger('click')
+  await flushPromises()
+  expect(modal.text()).toContain('扩容数量超过设定')
+  expect(modal.find('.scale-confirm').exists()).toBe(false)
+
+  await input.setValue('3')
+  await executeBtn.trigger('click')
+  await flushPromises()
+  expect(modal.get('.scale-confirm').text()).toContain('按设定进行服务部署节点的调整')
+  expect(modal.get('.scale-confirm').text()).toContain('减少节点')
+  expect(modal.get('.scale-confirm').text()).toContain('node-dev1')
+  expect(modal.get('.scale-confirm').text()).toContain('增加节点')
+  expect(modal.get('.scale-confirm').text()).toContain('node-dev3')
+  expect(api.scaleStackService).not.toHaveBeenCalled()
+
+  await modal.get('[data-action="scale-confirm"]').trigger('click')
+  await flushPromises()
+  expect(api.scaleStackService).toHaveBeenCalledExactlyOnceWith(
+    's2',
+    {
+      serviceId: 'svc-1abcdefghijklmnop',
+      stackName: 'comm-app',
+      targetReplicas: 3,
+      addNodeIds: ['n3'],
+      removeNodeIds: ['n1'],
+    },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+  expect(new DOMWrapper(document.body).find('[aria-labelledby="stack-service-scale-title"]').exists()).toBe(false)
+})
+
+it('prompts before temporarily reducing service capacity and includes initial blue node removals', async () => {
+  const w = view()
+  await flushPromises()
+  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-scale-title"]')
+  await modal.get('#stack-service-scale-replicas').setValue('4')
+  await modal.get('.scale-node-btn[data-node-id="n1"]').trigger('click')
+  await modal.get('.scale-node-btn[data-node-id="n5"]').trigger('click')
+  await modal.get('[data-action="scale-execute"]').trigger('click')
+  await flushPromises()
+  const confirm = modal.get('.scale-confirm')
+  expect(confirm.text()).toContain('临时缩减服务容量')
+  expect(confirm.text()).toContain('node-dev1')
+  expect(confirm.text()).toContain('node-dev5')
+  await modal.get('[data-action="scale-confirm"]').trigger('click')
+  await flushPromises()
+  expect(api.scaleStackService).toHaveBeenCalledExactlyOnceWith(
+    's2',
+    {
+      serviceId: 'svc-1abcdefghijklmnop',
+      stackName: 'comm-app',
+      targetReplicas: 4,
+      addNodeIds: [],
+      removeNodeIds: ['n1', 'n5'],
+    },
+    expect.any(Object),
+  )
 })

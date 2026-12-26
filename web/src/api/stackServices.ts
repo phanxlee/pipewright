@@ -89,3 +89,97 @@ export async function updateStackNodeLabels(
 ): Promise<StackNodeLabelResult> {
   return http.post<StackNodeLabelResult>(`/api/servers/${serverId}/stack-api/node-labels`, input, { ...options, throwOnUnauthorized: true })
 }
+
+export interface StackServiceScaleNode {
+  serverIp?: string
+  nodeId: string
+  role: string
+  nodeIp: string
+  hostname: string
+  labels: Record<string, string>
+  status: string
+  availability: string
+  managerStatus?: string
+  engineVersion?: string
+}
+
+export interface StackServiceScaleTask {
+  id: string
+  name: string
+  image: string
+  node: string
+  nodeId?: string
+  desiredState: string
+  currentState: string
+  error: string
+  ports: string
+}
+
+export interface StackServiceScaleInfo {
+  serverId: string
+  stackName: string
+  serviceId: string
+  service: {
+    id: string
+    name: string
+    stackName?: string
+    stopped?: boolean
+    mode: string
+    replicas: string
+    image: string
+    ports: string
+    tasks?: StackServiceScaleTask[]
+    tasksError?: string
+  }
+  nodes: StackServiceScaleNode[]
+  currentReplicas: number
+  running: number
+  desired: number
+  maxPerNode: number
+  error?: string
+}
+
+export interface StackServiceScaleInput {
+  serviceId: string
+  stackName: string
+  targetReplicas: number
+  addNodeIds: string[]
+  removeNodeIds: string[]
+}
+
+export interface StackServiceScaleResult {
+  serverId: string
+  stackName: string
+  serviceId: string
+  ok: boolean
+  targetReplicas: number
+  currentReplicas: number
+  addedNodeIds?: string[]
+  removedNodeIds?: string[]
+  error: string
+}
+
+/** Load the Docker service and worker nodes used by the dynamic scaling dialog. */
+export async function getStackServiceScaleInfo(
+  serverId: string,
+  stackName: string,
+  options: HttpOptions = {},
+): Promise<StackServiceScaleInfo> {
+  const query = new URLSearchParams({ stackName })
+  return http.get<StackServiceScaleInfo>(`/api/servers/${serverId}/stack-api/services/scale-info?${query.toString()}`, {
+    ...options,
+    throwOnUnauthorized: true,
+  })
+}
+
+/** Validate and apply node label changes plus ServiceUpdate replicas via Docker Engine API. */
+export async function scaleStackService(
+  serverId: string,
+  input: StackServiceScaleInput,
+  options: HttpOptions = {},
+): Promise<StackServiceScaleResult> {
+  return http.post<StackServiceScaleResult>(`/api/servers/${serverId}/stack-api/services/scale`, input, {
+    ...options,
+    throwOnUnauthorized: true,
+  })
+}
