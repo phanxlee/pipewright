@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import StackApi from './StackApi.vue'
-import { getServerStackApiNodes, getServerStackApiServices, stackApiServiceAction, stackApiStackAction, type ServerStackServices } from '../api/containers'
+import { forceDeleteStackApiService, getServerStackApiNodes, getServerStackApiServices, stackApiServiceAction, stackApiStackAction, type ServerStackServices } from '../api/containers'
 import { listServers, type Server } from '../api/servers'
 import { HttpError } from '../api/http'
 import { access } from '../api/access'
@@ -15,7 +15,7 @@ import zhStackApi from '../i18n/locales/zh-CN/stackApi'
 const { resolve } = vi.hoisted(() => ({ resolve: vi.fn() }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ resolve }) }))
 vi.mock('../api/servers', () => ({ listServers: vi.fn() }))
-vi.mock('../api/containers', () => ({ getServerStackApiNodes: vi.fn(), getServerStackApiServices: vi.fn(), stackApiServiceAction: vi.fn(), stackApiStackAction: vi.fn() }))
+vi.mock('../api/containers', () => ({ forceDeleteStackApiService: vi.fn(), getServerStackApiNodes: vi.fn(), getServerStackApiServices: vi.fn(), stackApiServiceAction: vi.fn(), stackApiStackAction: vi.fn() }))
 vi.mock('../api/access', () => ({ access: { decisions: vi.fn() } }))
 
 const node = (id: string, type: Server['type'] = 'stack'): Server => ({
@@ -381,10 +381,10 @@ it('shows Restart/Stop only on Running task rows in the expanded subtable and po
   expect(taskRows[0]!.get('td').text()).toBe('t5sn3ufeakn6')
   const restartBtn = taskRows[0]!.get('.stack-action--restart')
   const stopBtn = taskRows[0]!.get('.stack-action--stop')
-  expect(restartBtn.text()).toBe('Restart')
-  expect(stopBtn.text()).toBe('Stop')
-  expect(restartBtn.attributes('aria-label')).toBe('Restart')
-  expect(stopBtn.attributes('aria-label')).toBe('Stop')
+  expect(restartBtn.text()).toBe('重新部署')
+  expect(stopBtn.text()).toBe('停止')
+  expect(restartBtn.attributes('aria-label')).toBe('重新部署')
+  expect(stopBtn.attributes('aria-label')).toBe('停止')
   expect(restartBtn.findAll('svg path')).toHaveLength(4)
   expect(stopBtn.findAll('svg rect')).toHaveLength(1)
   expect(taskRows[1]!.find('.stack-actions').exists()).toBe(false)
@@ -684,7 +684,7 @@ it('renders Service / Node / Deployment tabs with sqlite node hostname associati
   await flushPromises()
   const sub = w.get('.stack-table--sub')
   expect(sub.findAll('thead th').map((th) => th.text())).toEqual([
-    '', 'RestartStop', 'NAME', 'IMAGE', 'NODE', 'DESIRED STATE', 'CURRENT STATE', 'PORTS',
+    '', '重新部署停止', 'NAME', 'IMAGE', 'NODE', 'DESIRED STATE', 'CURRENT STATE', 'PORTS',
   ])
   const deployRows = sub.get('tbody').findAll('tr')
   expect(deployRows).toHaveLength(1)
@@ -822,7 +822,7 @@ it('runs parent stack Start/Stop/Restart only for the clicked stack and shows St
   expect(rows[0]!.get('.stack-stopped-badge').text()).toBe('Stopped')
   const alphaButtonWrappers = rows[0]!.findAll('.stack-action-text')
   const alphaButtons = alphaButtonWrappers.map((b) => b.text().trim())
-  expect(alphaButtons).toEqual(['Start', 'Stop', 'Restart'])
+  expect(alphaButtons).toEqual(['启动', '停止', '重新部署'])
   expect(alphaButtonWrappers.map((b) => b.findAll('svg').length)).toEqual([1, 1, 1])
   expect(alphaButtonWrappers[0]!.classes()).toContain('stack-action-text--start')
   expect(alphaButtonWrappers[1]!.classes()).toContain('stack-action-text--stop')
@@ -832,7 +832,7 @@ it('runs parent stack Start/Stop/Restart only for the clicked stack and shows St
   )
   expect(alphaButtonWrappers[1]!.findAll('svg rect')).toHaveLength(1)
   expect(alphaButtonWrappers[2]!.findAll('svg path')).toHaveLength(4)
-  await rows[0]!.findAll('.stack-action-text').find((b) => b.text() === 'Start')!.trigger('click')
+  await rows[0]!.findAll('.stack-action-text').find((b) => b.text() === '启动')!.trigger('click')
   await flushPromises()
   expect(stackApiStackAction).toHaveBeenLastCalledWith(
     's1',
@@ -840,7 +840,7 @@ it('runs parent stack Start/Stop/Restart only for the clicked stack and shows St
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   )
   const refreshedRows = w.findAll('.stack-table tbody tr')
-  await refreshedRows[1]!.findAll('.stack-action-text').find((b) => b.text() === 'Restart')!.trigger('click')
+  await refreshedRows[1]!.findAll('.stack-action-text').find((b) => b.text() === '重新部署')!.trigger('click')
   await flushPromises()
   expect(stackApiStackAction).toHaveBeenLastCalledWith(
     's1',
@@ -1021,4 +1021,56 @@ it('refreshes only the clicked server via its tab-row Refresh and keeps top Refr
   }
   expect(getServerStackApiNodes).toHaveBeenCalledWith('s1', expect.any(Object), true)
   expect(getServerStackApiNodes).toHaveBeenCalledWith('s2', expect.any(Object), false)
+})
+
+it('shows red icon-only Force Delete for stopped stack and removes it from local cache', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  const stoppedTask = {
+    id: 'a1', name: 'alpha_app.1', image: 'img:a', node: 'raw', nodeId: 'n1',
+    desiredState: 'Stopped' as const, currentState: 'Stopped', error: '', ports: '',
+  }
+  vi.mocked(getServerStackApiServices).mockResolvedValue(
+    result('s1', [
+      {
+        id: 'svc-a', name: 'alpha_app', stackName: 'alpha', mode: 'replicated', replicas: '1/1',
+        image: 'img:a', ports: '', stopped: true, tasks: [stoppedTask],
+      },
+      {
+        id: 'svc-z', name: 'zeta_app', stackName: 'zeta', mode: 'replicated', replicas: '1/1',
+        image: 'img:z', ports: '', tasks: [{ ...stoppedTask, id: 'z1', name: 'zeta_app.1', desiredState: 'Running', currentState: 'Running 1 min ago' }],
+      },
+    ]),
+  )
+  vi.mocked(getServerStackApiNodes).mockResolvedValue({
+    serverId: 's1', serverIp: '192.0.2.10', collectedAt: '',
+    nodes: [{ serverIp: '192.0.2.10', nodeId: 'n1', nodeIp: '10.0.0.21', hostname: 'node-a', labels: {}, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1' }],
+  })
+  vi.mocked(forceDeleteStackApiService).mockResolvedValue({
+    serverId: 's1', stackName: 'alpha', ok: true, deleted: 1, error: '',
+  })
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  await w.findAll('.stack-tab')[2]!.trigger('click')
+  await flushPromises()
+  const rows = w.findAll('.stack-table tbody tr')
+  expect(rows).toHaveLength(2)
+  const alphaRow = rows.find((r) => r.text().includes('alpha'))!
+  const forceBtn = alphaRow.get('.stack-action--force-delete')
+  expect(forceBtn.text()).toBe('')
+  expect(forceBtn.attributes('aria-label')).toBe('Force Delete')
+  expect(forceBtn.attributes('title')).toBe('Force Delete')
+  expect(forceBtn.findAll('svg')).toHaveLength(1)
+  expect(forceBtn.classes()).toContain('stack-action--force-delete')
+  expect(rows.find((r) => r.text().includes('zeta'))!.find('.stack-action--force-delete').exists()).toBe(false)
+  await forceBtn.trigger('click')
+  await flushPromises()
+  expect(forceDeleteStackApiService).toHaveBeenCalledWith(
+    's1',
+    { stackName: 'alpha' },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+  const afterRows = w.findAll('.stack-table tbody tr')
+  expect(afterRows).toHaveLength(1)
+  expect(afterRows[0]!.text()).toContain('zeta')
 })

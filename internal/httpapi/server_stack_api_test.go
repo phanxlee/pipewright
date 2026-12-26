@@ -1254,3 +1254,63 @@ func TestStackAPIServiceActionUsesConfiguredDeployScript(t *testing.T) {
 			len(fake.nodeUpdateCalls), fake.removedServices, fake.taskInspectCall)
 	}
 }
+
+func TestStackAPIForceDeleteStoppedCache(t *testing.T) {
+	fake := &fakeStackAPIEngine{
+		services: []swarm.Service{{
+			ID: "svc-force",
+			Spec: swarm.ServiceSpec{
+				Annotations:  swarm.Annotations{Name: "comm-app_app", Labels: map[string]string{"com.docker.stack.namespace": "comm-app"}},
+				TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+			},
+		}},
+		tasks: []swarm.Task{{
+			ID: "task-force", ServiceID: "svc-force", Slot: 1,
+			DesiredState: swarm.TaskStateRunning,
+			Status:       swarm.TaskStatus{State: swarm.TaskStateRunning},
+			Spec:         swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+		}},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "deploy")
+
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/stack-action", csrf,
+		`{"action":"stop","stackName":"comm-app"}`)
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stop status=%d: %s", resp.StatusCode, raw)
+	}
+	// Stopped service remains in cache before force delete.
+	resp, _ = clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/services")
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var cached serverStackServicesDTO
+	_ = json.Unmarshal(raw, &cached)
+	if len(cached.Services) != 1 || !cached.Services[0].Stopped {
+		t.Fatalf("stopped service not cached: %+v", cached)
+	}
+
+	resp = doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/services/force-delete", csrf,
+		`{"stackName":"comm-app"}`)
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("force-delete status=%d: %s", resp.StatusCode, raw)
+	}
+	var deleted stackAPIForceDeleteDTO
+	_ = json.Unmarshal(raw, &deleted)
+	if !deleted.OK || deleted.Error != "" || deleted.Deleted != 1 {
+		t.Fatalf("force-delete result wrong: %+v", deleted)
+	}
+	resp, _ = clientHTTP.Get(srv.URL + "/api/servers/" + id + "/stack-api/services")
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var after serverStackServicesDTO
+	_ = json.Unmarshal(raw, &after)
+	if len(after.Services) != 0 {
+		t.Fatalf("force-deleted entry still cached: %+v", after)
+	}
+}

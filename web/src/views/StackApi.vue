@@ -30,7 +30,7 @@ import { useRouter } from 'vue-router'
 import { usePermissionStore } from '../stores/permissions'
 import { useSessionStore } from '../stores/session'
 import { listServers } from '../api/servers'
-import { getServerStackApiNodes, getServerStackApiServices, stackApiServiceAction, stackApiStackAction } from '../api/containers'
+import { forceDeleteStackApiService, getServerStackApiNodes, getServerStackApiServices, stackApiServiceAction, stackApiStackAction } from '../api/containers'
 import type { PermissionQuery } from '../api/access'
 import { HttpError } from '../api/http'
 import { useToast } from '../composables/useToast'
@@ -260,7 +260,7 @@ async function runStackAction(
     if (identity !== generation) return
     if (result.ok) {
       succeeded = true
-      toast.success(t(action === 'restart' ? 'stacks.restartDone' : 'stacks.stopDone'), { detail: svc.name })
+      toast.success(t(action === 'restart' ? 'stackApi.restartDone' : 'stackApi.stopDone'), { detail: svc.name })
     } else {
       toast.error(t('stacks.actionFailed'), { detail: result.error || svc.name })
     }
@@ -500,6 +500,7 @@ function deploymentGroupKey(nodeId: string, stackName: string): string {
 const selectedDeployments = ref<Record<string, Set<string>>>({})
 const busyStackLevelAction = ref('')
 const busyDeploymentBulk = ref('')
+const busyForceDelete = ref('')
 
 function deploymentSelectionSet(nodeId: string, stackName: string): Set<string> {
   return selectedDeployments.value[deploymentGroupKey(nodeId, stackName)] ?? EMPTY_SELECTION
@@ -587,7 +588,7 @@ async function runStackLevelAction(node: Server, group: StackDeploymentGroup, ac
     if (result.ok) {
       succeeded = true
       clearDeploymentSelection(node.id, group.stackName)
-      const doneKey = action === 'start' ? 'stackApi.startDone' : action === 'stop' ? 'stacks.stopDone' : 'stacks.restartDone'
+      const doneKey = action === 'start' ? 'stackApi.startDone' : action === 'stop' ? 'stackApi.stopDone' : 'stackApi.restartDone'
       toast.success(t(doneKey), { detail: group.stackName })
     } else {
       toast.error(t('stacks.actionFailed'), { detail: result.error || group.stackName })
@@ -599,6 +600,41 @@ async function runStackLevelAction(node: Server, group: StackDeploymentGroup, ac
     if (busyStackLevelAction.value === key) busyStackLevelAction.value = ''
   }
   if (succeeded) void load()
+}
+
+async function runForceDelete(node: Server, group: StackDeploymentGroup): Promise<void> {
+  const key = deploymentGroupKey(node.id, group.stackName)
+  if (busyForceDelete.value || !permissions.allowed(permissions.activeTeam, operateQuery(node))) return
+  const identity = generation
+  busyForceDelete.value = key
+  let succeeded = false
+  try {
+    const result = await forceDeleteStackApiService(node.id, { stackName: group.stackName }, requestOptions())
+    if (identity !== generation) return
+    if (result.ok) {
+      succeeded = true
+      const current = results.value[node.id]
+      if (current) {
+        const remaining = (current.services ?? []).filter(
+          (svc) => !(svc.stopped === true && (svc.stackName || svc.name).trim() === group.stackName),
+        )
+        results.value = { ...results.value, [node.id]: { ...current, services: remaining } }
+      }
+      clearDeploymentSelection(node.id, group.stackName)
+      const nextExpanded = new Set(expandedDeploymentStacks.value)
+      if (nextExpanded.delete(key)) expandedDeploymentStacks.value = nextExpanded
+      persistSnapshot(cacheIdentity())
+      toast.success(t('stackApi.forceDeleteDone'), { detail: group.stackName })
+    } else {
+      toast.error(t('stacks.actionFailed'), { detail: result.error || group.stackName })
+    }
+  } catch (err) {
+    if (identity !== generation) return
+    toast.error(t('stacks.actionFailed'), { detail: stackActionErrorDetail(err) })
+  } finally {
+    if (identity === generation && busyForceDelete.value === key) busyForceDelete.value = ''
+  }
+  if (!succeeded) return
 }
 
 async function runBulkDeploymentAction(
@@ -645,7 +681,7 @@ async function runBulkDeploymentAction(
       }
     })
     if (failCount === 0) {
-      toast.success(t(action === 'restart' ? 'stacks.restartDone' : 'stacks.stopDone'), { detail: group.stackName })
+      toast.success(t(action === 'restart' ? 'stackApi.restartDone' : 'stackApi.stopDone'), { detail: group.stackName })
     } else if (okCount === 0) {
       toast.error(t('stacks.actionFailed'), { detail: group.stackName })
     } else {
@@ -897,6 +933,7 @@ watch(
     selectedDeployments.value = {}
     busyStackLevelAction.value = ''
     busyDeploymentBulk.value = ''
+    busyForceDelete.value = ''
     busyStackAction.value = ''
     refreshingServers.value = {}
     clearAllRestartPolls()
@@ -1114,8 +1151,8 @@ onUnmounted(() => {
                                     class="stack-action stack-action--restart"
                                     :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, svc, task) }"
                                     :disabled="busyStackAction === stackTaskKey(node.id, svc, task)"
-                                    :aria-label="t('stacks.restart')"
-                                    :title="t('stacks.restart')"
+                                    :aria-label="t('stackApi.restart')"
+                                    :title="t('stackApi.restart')"
                                     @click="runStackAction(node, svc, task, 'restart')"
                                   >
                                     <svg
@@ -1136,15 +1173,15 @@ onUnmounted(() => {
                                       <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
                                       <path d="M8 16H3v5" />
                                     </svg>
-                                    <span class="sr-only">{{ t('stacks.restart') }}</span>
+                                    <span class="sr-only">{{ t('stackApi.restart') }}</span>
                                   </button>
                                   <button
                                     type="button"
                                     class="stack-action stack-action--stop"
                                     :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, svc, task) }"
                                     :disabled="busyStackAction === stackTaskKey(node.id, svc, task)"
-                                    :aria-label="t('stacks.stop')"
-                                    :title="t('stacks.stop')"
+                                    :aria-label="t('stackApi.stop')"
+                                    :title="t('stackApi.stop')"
                                     @click="runStackAction(node, svc, task, 'stop')"
                                   >
                                     <svg
@@ -1162,7 +1199,7 @@ onUnmounted(() => {
                                     >
                                       <rect width="18" height="18" x="3" y="3" rx="2" />
                                     </svg>
-                                    <span class="sr-only">{{ t('stacks.stop') }}</span>
+                                    <span class="sr-only">{{ t('stackApi.stop') }}</span>
                                   </button>
                                 </div>
                               </PermissionGate>
@@ -1281,7 +1318,7 @@ onUnmounted(() => {
                             class="stack-action-text stack-action-text--stop"
                             :class="{ 'stack-action-text--busy': busyStackLevelAction === deploymentGroupKey(node.id, group.stackName) }"
                             :disabled="busyStackLevelAction === deploymentGroupKey(node.id, group.stackName)"
-                            :aria-label="t('stacks.stop')"
+                            :aria-label="t('stackApi.stop')"
                             @click="runStackLevelAction(node, group, 'stop')"
                           >
                             <svg
@@ -1299,14 +1336,14 @@ onUnmounted(() => {
                             >
                               <rect width="18" height="18" x="3" y="3" rx="2" />
                             </svg>
-                            {{ t('stacks.stop') }}
+                            {{ t('stackApi.stop') }}
                           </button>
                           <button
                             type="button"
                             class="stack-action-text stack-action-text--restart"
                             :class="{ 'stack-action-text--busy': busyStackLevelAction === deploymentGroupKey(node.id, group.stackName) }"
                             :disabled="busyStackLevelAction === deploymentGroupKey(node.id, group.stackName)"
-                            :aria-label="t('stacks.restart')"
+                            :aria-label="t('stackApi.restart')"
                             @click="runStackLevelAction(node, group, 'restart')"
                           >
                             <svg
@@ -1327,7 +1364,37 @@ onUnmounted(() => {
                               <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
                               <path d="M8 16H3v5" />
                             </svg>
-                            {{ t('stacks.restart') }}
+                            {{ t('stackApi.restart') }}
+                          </button>
+                          <button
+                            v-if="group.stopped"
+                            type="button"
+                            class="stack-action stack-action--force-delete"
+                            :class="{ 'stack-action--busy': busyForceDelete === deploymentGroupKey(node.id, group.stackName) }"
+                            :disabled="busyForceDelete === deploymentGroupKey(node.id, group.stackName)"
+                            :aria-label="t('stackApi.forceDelete')"
+                            :title="t('stackApi.forceDelete')"
+                            data-action="force-delete"
+                            @click="runForceDelete(node, group)"
+                          >
+                            <svg
+                              xmlns="http://www.w3.org/2000/svg"
+                              width="15"
+                              height="15"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="2"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              aria-hidden="true"
+                              focusable="false"
+                            >
+                              <path d="M3 6h18" />
+                              <path d="M8 6V4h8v2" />
+                              <path d="M19 6l-1 14H6L5 6" />
+                              <path d="M10 11v6M14 11v6" />
+                            </svg>
                           </button>
                         </div>
                       </PermissionGate>
@@ -1365,8 +1432,8 @@ onUnmounted(() => {
                                       class="stack-action stack-action--restart"
                                       :class="{ 'stack-action--busy': busyDeploymentBulk === deploymentGroupKey(node.id, group.stackName) }"
                                       :disabled="!hasDeploymentSelection(node.id, group) || busyDeploymentBulk === deploymentGroupKey(node.id, group.stackName)"
-                                      :aria-label="t('stacks.restart')"
-                                      :title="t('stacks.restart')"
+                                      :aria-label="t('stackApi.restart')"
+                                      :title="t('stackApi.restart')"
                                       @click="runBulkDeploymentAction(node, group, 'restart')"
                                     >
                                       <svg
@@ -1387,15 +1454,15 @@ onUnmounted(() => {
                                         <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
                                         <path d="M8 16H3v5" />
                                       </svg>
-                                      <span class="sr-only">{{ t('stacks.restart') }}</span>
+                                      <span class="sr-only">{{ t('stackApi.restart') }}</span>
                                     </button>
                                     <button
                                       type="button"
                                       class="stack-action stack-action--stop"
                                       :class="{ 'stack-action--busy': busyDeploymentBulk === deploymentGroupKey(node.id, group.stackName) }"
                                       :disabled="!hasDeploymentSelection(node.id, group) || busyDeploymentBulk === deploymentGroupKey(node.id, group.stackName)"
-                                      :aria-label="t('stacks.stop')"
-                                      :title="t('stacks.stop')"
+                                      :aria-label="t('stackApi.stop')"
+                                      :title="t('stackApi.stop')"
                                       @click="runBulkDeploymentAction(node, group, 'stop')"
                                     >
                                       <svg
@@ -1413,7 +1480,7 @@ onUnmounted(() => {
                                       >
                                         <rect width="18" height="18" x="3" y="3" rx="2" />
                                       </svg>
-                                      <span class="sr-only">{{ t('stacks.stop') }}</span>
+                                      <span class="sr-only">{{ t('stackApi.stop') }}</span>
                                     </button>
                                   </div>
                                 </PermissionGate>
@@ -1445,8 +1512,8 @@ onUnmounted(() => {
                                     class="stack-action stack-action--restart"
                                     :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, row.svc, row.task) }"
                                     :disabled="busyStackAction === stackTaskKey(node.id, row.svc, row.task)"
-                                    :aria-label="t('stacks.restart')"
-                                    :title="t('stacks.restart')"
+                                    :aria-label="t('stackApi.restart')"
+                                    :title="t('stackApi.restart')"
                                     @click="runStackAction(node, row.svc, row.task, 'restart')"
                                   >
                                     <svg
@@ -1467,15 +1534,15 @@ onUnmounted(() => {
                                       <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
                                       <path d="M8 16H3v5" />
                                     </svg>
-                                    <span class="sr-only">{{ t('stacks.restart') }}</span>
+                                    <span class="sr-only">{{ t('stackApi.restart') }}</span>
                                   </button>
                                   <button
                                     type="button"
                                     class="stack-action stack-action--stop"
                                     :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, row.svc, row.task) }"
                                     :disabled="busyStackAction === stackTaskKey(node.id, row.svc, row.task)"
-                                    :aria-label="t('stacks.stop')"
-                                    :title="t('stacks.stop')"
+                                    :aria-label="t('stackApi.stop')"
+                                    :title="t('stackApi.stop')"
                                     @click="runStackAction(node, row.svc, row.task, 'stop')"
                                   >
                                     <svg
@@ -1493,7 +1560,7 @@ onUnmounted(() => {
                                     >
                                       <rect width="18" height="18" x="3" y="3" rx="2" />
                                     </svg>
-                                    <span class="sr-only">{{ t('stacks.stop') }}</span>
+                                    <span class="sr-only">{{ t('stackApi.stop') }}</span>
                                   </button>
                                 </div>
                               </PermissionGate>
@@ -1889,6 +1956,16 @@ onUnmounted(() => {
 }
 .stack-action svg {
   display: block;
+}
+.stack-action--force-delete {
+  color: var(--color-danger, #d4503e);
+  border-color: color-mix(in oklch, var(--color-danger, #d4503e) 45%, var(--color-border));
+  background: transparent;
+}
+.stack-action--force-delete:hover:not(:disabled) {
+  color: var(--color-danger, #d4503e);
+  border-color: var(--color-danger, #d4503e);
+  background: var(--color-red-soft, transparent);
 }
 .stack-action--restart:hover:not(:disabled) {
   color: var(--color-primary);

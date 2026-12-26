@@ -283,6 +283,29 @@ export async function stackApiStackAction(
   return http.post<StackApiStackActionResult>(`/api/servers/${id}/stack-api/stack-action`, input, options)
 }
 
+export interface StackApiForceDeleteInput {
+  stackName?: string
+  service?: string
+}
+
+export interface StackApiForceDeleteResult {
+  serverId: string
+  stackName?: string
+  service?: string
+  ok: boolean
+  deleted: number
+  error: string
+}
+
+/** Force-delete stopped Stack-API service entries from the local sqlite cache. */
+export async function forceDeleteStackApiService(
+  id: string,
+  input: StackApiForceDeleteInput,
+  options?: HttpOptions,
+): Promise<StackApiForceDeleteResult> {
+  return http.post<StackApiForceDeleteResult>(`/api/servers/${id}/stack-api/services/force-delete`, input, options)
+}
+
 /** Restart/Stop a task through Docker Engine API (no SSH). */
 export async function stackApiServiceAction(
   id: string,

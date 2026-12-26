@@ -951,6 +951,79 @@ func makeStackAPIServiceActionHandler(svc target.Service, cache *stackAPICache, 
 	}
 }
 
+type stackAPIForceDeleteRequest struct {
+	Service   string `json:"service,omitempty"`
+	StackName string `json:"stackName,omitempty"`
+}
+
+type stackAPIForceDeleteDTO struct {
+	ServerID  string `json:"serverId"`
+	Service   string `json:"service,omitempty"`
+	StackName string `json:"stackName,omitempty"`
+	OK        bool   `json:"ok"`
+	Deleted   int    `json:"deleted"`
+	Error     string `json:"error"`
+}
+
+// makeStackAPIForceDeleteServiceHandler removes stopped cached service entries
+// from the Stack-API sqlite cache without calling the Docker Engine API.
+func makeStackAPIForceDeleteServiceHandler(svc target.Service, cache *stackAPICache, aud audit.Recorder) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if svc == nil || cache == nil {
+			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
+			return
+		}
+		id := chi.URLParam(r, "id")
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+		var req stackAPIForceDeleteRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
+			return
+		}
+		if req.Service == "" && req.StackName == "" {
+			writeError(w, http.StatusBadRequest, "invalid_stack", "请指定 service 或 stackName")
+			return
+		}
+		if req.Service != "" && (len(req.Service) > 128 || !reStackActionName.MatchString(req.Service)) {
+			writeError(w, http.StatusBadRequest, "invalid_stack", "service 名称非法")
+			return
+		}
+		if req.StackName != "" && (len(req.StackName) > 128 || !reStackActionName.MatchString(req.StackName)) {
+			writeError(w, http.StatusBadRequest, "invalid_stack", "stack 名称非法")
+			return
+		}
+		srv, err := svc.Get(r.Context(), id)
+		if err != nil {
+			writeServerError(w, err)
+			return
+		}
+		out := stackAPIForceDeleteDTO{ServerID: id, Service: req.Service, StackName: req.StackName}
+		auditOp := func(ok bool) {
+			recordAudit(r.Context(), aud, audit.Entry{
+				Actor: auditActor, Action: "stack_service.force_delete", TargetType: audit.TargetServer,
+				TargetID: id, Detail: map[string]any{"service": req.Service, "stackName": req.StackName, "deleted": out.Deleted, "ok": ok},
+				IP: clientIP(r),
+			})
+		}
+		deleted, _, _, err := cache.removeStoppedServices(r.Context(), srv.ID, srv.Host, req.StackName, req.Service)
+		if err != nil {
+			if errors.Is(err, errStackAPIOnlyStoppedRemovable) {
+				out.OK = false
+				out.Error = "仅支持清理 stopped 状态的缓存条目"
+				auditOp(false)
+				writeJSON(w, http.StatusOK, out)
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "internal", "清理缓存失败")
+			return
+		}
+		out.OK = true
+		out.Deleted = deleted
+		auditOp(true)
+		writeJSON(w, http.StatusOK, out)
+	}
+}
+
 // ─── 测试 Docker Engine API 可用性(GET http://<host>:2375/version) ───────────────
 
 type stackAPIVersionDTO struct {

@@ -882,6 +882,7 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		ar.Get("/servers/{id}/stacks", makeServerStacksHandler(target.ForContainerAction(sv, "container.inspect")))
 		// Stack-API 页:经 Docker Engine API(非 SSH)获取服务/task 列表与动作。
 		ar.Get("/servers/{id}/stack-api/services", makeServerStackAPIServicesHandler(target.ForContainerAction(sv, "container.inspect"), stackCache))
+		ar.Post("/servers/{id}/stack-api/services/force-delete", makeStackAPIForceDeleteServiceHandler(target.ForContainerAction(sv, "container.operate"), stackCache, aud))
 		ar.Get("/servers/{id}/stack-api/nodes", makeServerStackAPINodesHandler(target.ForContainerAction(sv, "container.inspect"), stackCache))
 		ar.Post("/servers/{id}/stack-api/action", makeStackAPIServiceActionHandler(target.ForContainerAction(sv, "container.operate"), stackCache, stackServicesStore, aud))
 		ar.Post("/servers/{id}/stack-api/stack-action", makeStackAPIStackActionHandler(target.ForContainerAction(sv, "container.operate"), stackCache, stackServicesStore, aud))

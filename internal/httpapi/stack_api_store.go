@@ -7,6 +7,8 @@ import (
 	"errors"
 )
 
+var errStackAPIOnlyStoppedRemovable = errors.New("stack-api: only stopped cached services can be force deleted")
+
 // stackAPICache persists Stack-API first-tab service/task snapshots and each
 // registered server's swarm node inventory.
 type stackAPICache struct {
@@ -145,6 +147,48 @@ func (c *stackAPICache) replaceNodes(ctx context.Context, serverID, serverIP str
 		}
 	}
 	return tx.Commit()
+}
+
+// removeStoppedServices removes stopped cached service entries for a stack (or
+// one stopped service by name) and persists the updated cache payload.
+func (c *stackAPICache) removeStoppedServices(ctx context.Context, serverID, serverIP, stackName, serviceName string) (int, serverStackServicesDTO, bool, error) {
+	if c == nil || c.db == nil {
+		return 0, serverStackServicesDTO{}, false, nil
+	}
+	cached, ok, err := c.loadServices(ctx, serverID)
+	if err != nil || !ok {
+		return 0, cached, ok, err
+	}
+	kept := make([]dockerServiceDTO, 0, len(cached.Services))
+	deleted := 0
+	for _, svc := range cached.Services {
+		match := false
+		if serviceName != "" {
+			match = svc.Name == serviceName
+		} else if stackName != "" {
+			match = stackAPIMatchServiceDTO(svc, stackName)
+		}
+		if !match {
+			kept = append(kept, svc)
+			continue
+		}
+		if !svc.Stopped {
+			if serviceName != "" {
+				return 0, cached, true, errStackAPIOnlyStoppedRemovable
+			}
+			kept = append(kept, svc)
+			continue
+		}
+		deleted++
+	}
+	if deleted == 0 {
+		return 0, cached, true, nil
+	}
+	cached.Services = kept
+	if err := c.saveServices(ctx, serverID, serverIP, cached); err != nil {
+		return 0, cached, true, err
+	}
+	return deleted, cached, true, nil
 }
 
 func (c *stackAPICache) deleteServer(ctx context.Context, serverID string) error {
