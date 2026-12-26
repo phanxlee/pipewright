@@ -378,3 +378,32 @@ it('selects one start.sh and one stop.sh from deployment repo script picker', as
   await flushPromises()
   expect(modal.findAll('.selected-script-tag').map((el) => el.text())).toEqual(['a/stop.sh', 'b/start.sh'])
 })
+
+it('copies a Stack service into the add modal without instance node selection', async () => {
+  const w = view()
+  await flushPromises()
+  const row = w.get('.ss-table tbody tr')
+  await row.findAll('button').find((b) => b.text() === '复制服务')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  expect(modal.get('.modal-title').text()).toBe('复制Stack服务')
+  const nameInput = modal.findAll('input[type="text"]')[0]!
+  expect((nameInput.element as HTMLInputElement).value).toBe('comm-app副本')
+  expect((modal.get('textarea').element as HTMLTextAreaElement).value).toContain('<username>')
+  expect(modal.findAll('.selected-script-tag').map((el) => el.text())).toEqual(['deploy.sh'])
+  expect(modal.find('.target-node-chip').exists()).toBe(false)
+  expect(modal.text()).not.toContain('已设置为服务部署的实例节点')
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createStackService).toHaveBeenCalledWith(
+    expect.objectContaining({
+      name: 'comm-app副本',
+      serverId: 's2',
+      deployRepoId: 'repo-1',
+      deployScript: 'deploy.sh',
+      scriptPaths: ['deploy.sh'],
+      replicas: '1',
+    }),
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+})

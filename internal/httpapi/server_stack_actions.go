@@ -15,7 +15,7 @@ import (
 var stackShutdownPollInterval = 1 * time.Second
 
 var (
-	reStackActionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+	reStackActionName = regexp.MustCompile(`^[A-Za-z0-9\p{L}][A-Za-z0-9_.\-\p{L}\p{N}]*$`)
 	stackServiceOps   = map[string]bool{"restart": true, "stop": true}
 )
 

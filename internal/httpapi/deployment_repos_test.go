@@ -10,11 +10,12 @@ import (
 
 func TestDeploymentRepositoriesCRUDAndFiles(t *testing.T) {
 	repoURL := makeBareSourceRepo(t, map[string]string{
-		"templates/app.yaml": "services:\n  app:\n    image: nginx:1\n",
-		"scripts/deploy.sh":  "#!/bin/sh\necho deploy\n",
-		"scripts/start.sh":   "#!/bin/sh\necho start\n",
-		"scripts/stop.sh":    "#!/bin/sh\necho stop\n",
-		"README.md":          "# repo\n",
+		"templates/app.yaml":              "services:\n  app:\n    image: nginx:1\n",
+		"scripts/deploy.sh":               "#!/bin/sh\necho deploy\n",
+		"scripts/start.sh":                "#!/bin/sh\necho start\n",
+		"scripts/stop.sh":                 "#!/bin/sh\necho stop\n",
+		"deep/nested/config/template.yml": "services: {}\n",
+		"README.md":                       "# repo\n",
 	})
 	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
 	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
@@ -70,7 +71,7 @@ func TestDeploymentRepositoriesCRUDAndFiles(t *testing.T) {
 	for _, f := range files.Files {
 		paths[f.Path] = true
 	}
-	for _, want := range []string{"templates/app.yaml", "scripts/deploy.sh", "scripts/start.sh", "scripts/stop.sh"} {
+	for _, want := range []string{"templates/app.yaml", "deep/nested/config/template.yml", "scripts/deploy.sh", "scripts/start.sh", "scripts/stop.sh"} {
 		if !paths[want] {
 			t.Fatalf("file tree missing %q: %+v", want, files.Files)
 		}

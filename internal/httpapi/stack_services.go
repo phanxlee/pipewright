@@ -21,7 +21,7 @@ import (
 )
 
 var (
-	reStackServiceName        = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+	reStackServiceName        = regexp.MustCompile(`^[A-Za-z0-9_\p{L}][A-Za-z0-9_.\-\p{L}\p{N}]{0,127}$`)
 	reStackServiceScriptPath  = regexp.MustCompile(`^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$`)
 	stackServiceDeployModes   = map[string]bool{"deploy.sh": true, "start.sh/stop.sh": true}
 	stackServiceTemplateModes = map[string]bool{"input": true, "read": true}

@@ -199,7 +199,7 @@ const deployScriptOptions: Array<{ value: StackServiceDeployScript; label: strin
 ]
 
 const modalOpen = ref(false)
-const modalMode = ref<'add' | 'edit'>('add')
+const modalMode = ref<'add' | 'edit' | 'copy'>('add')
 const editingId = ref('')
 const formBanner = ref('')
 const saving = ref(false)
@@ -234,6 +234,10 @@ const templateHint = computed(() => {
 function fileBaseName(path: string): string {
   const parts = (path || '').split('/')
   return parts[parts.length - 1] || path
+}
+
+function normalizeRepoRelativePath(raw: string): string {
+  return (raw || '').replace(/\\/g, '/').replace(/^\.?\/+/, '')
 }
 
 function isSelectableScriptPath(path: string): boolean {
@@ -288,6 +292,34 @@ function openAddModal(): void {
   resetSwarmNodes()
   pickerOpen.value = false
   syncDefaultDeployRepo(true)
+  clearErrors()
+  formBanner.value = ''
+  modalOpen.value = true
+}
+
+function openCopyModal(item: StackServiceRecord): void {
+  modalMode.value = 'copy'
+  editingId.value = ''
+  const existingPaths = item.scriptPaths && item.scriptPaths.length
+    ? [...item.scriptPaths]
+    : item.scriptPackage && /^(deploy\.sh|start\.sh|stop\.sh)$/.test(fileBaseName(item.scriptPackage))
+      ? [item.scriptPackage]
+      : []
+  form.value = {
+    name: `${item.name}副本`,
+    template: item.template,
+    serverId: item.serverId,
+    deployScript: item.deployScript,
+    replicas: item.replicas || '1',
+    deployRepoId: item.deployRepoId || '',
+    templateMode: item.templateMode === 'read' ? 'read' : 'input',
+    templatePath: item.templatePath || '',
+    templateCommit: item.templateCommit || '',
+    scriptPaths: existingPaths.filter(isSelectableScriptPath),
+  }
+  resetSwarmNodes()
+  pickerOpen.value = false
+  syncDefaultDeployRepo(false)
   clearErrors()
   formBanner.value = ''
   modalOpen.value = true
@@ -360,7 +392,7 @@ function validateForm(): boolean {
   if (!name) {
     formErrors.value.name = t('stackServices.errNameRequired')
     ok = false
-  } else if (name === '.' || name === '..' || !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) {
+  } else if (name === '.' || name === '..' || !/^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:副本)*$/.test(name)) {
     formErrors.value.name = t('stackServices.errNameInvalid')
     ok = false
   }
@@ -404,7 +436,7 @@ async function handleSubmit(): Promise<void> {
     scriptPaths,
   }
   try {
-    if (modalMode.value === 'add') {
+    if (modalMode.value !== 'edit') {
       const created = await createStackService(input, requestOptions())
       if (identity !== generation) return
       services.value = [...services.value, created].sort((a, b) => a.name.localeCompare(b.name))
@@ -462,9 +494,14 @@ async function openFilePicker(mode: 'template' | 'script'): Promise<void> {
   try {
     const res = await listDeploymentRepositoryFiles(repoId, requestOptions())
     if (identity !== generation) return
-    pickerFiles.value = res.files ?? []
+    pickerFiles.value = (res.files ?? []).map((file) => {
+      const fullPath = normalizeRepoRelativePath(file.path || file.name || '')
+      return { ...file, path: fullPath, name: file.name || fileBaseName(fullPath) }
+    }).filter((file) => file.path !== '')
     pickerCommit.value = res.commit || ''
-    pickerSelected.value = pickerSelected.value.filter((p) => pickerFiles.value.some((f) => f.path === p))
+    pickerSelected.value = pickerSelected.value
+      .map(normalizeRepoRelativePath)
+      .filter((p) => pickerFiles.value.some((f) => f.path === p))
   } catch (err) {
     if (identity !== generation) return
     pickerError.value = errorDetail(err, t('stackServices.errReadRepository'))
@@ -643,7 +680,7 @@ function toggleNodeSelection(nodeId: string, event: Event): void {
 async function applyNodeLabels(action: 'add' | 'remove'): Promise<void> {
   if (!form.value.serverId || selectedNodeIds.value.length === 0 || labelBusy.value) return
   const stackName = form.value.name.trim()
-  if (!stackName || stackName === '.' || stackName === '..' || !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(stackName)) {
+  if (!stackName || stackName === '.' || stackName === '..' || !/^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:副本)*$/.test(stackName)) {
     toast.error(t('stackServices.labelActionFailed'), { detail: t('stackServices.errStackNameForLabel') })
     return
   }
@@ -810,6 +847,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
                 <button type="button" class="btn-ghost btn-action" data-action="push" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'push')">{{ t('stackServices.actionPush') }}</button>
                 <button type="button" class="btn-ghost btn-action" data-action="validate" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'validate')">{{ t('stackServices.actionValidate') }}</button>
                 <button type="button" class="btn-ghost btn-action btn-action--primary" data-action="deploy" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'deploy')">{{ t('stackServices.actionDeploy') }}</button>
+                <button type="button" class="btn-ghost" @click="openCopyModal(item)">{{ t('stackServices.copyButton') }}</button>
                 <button type="button" class="btn-ghost" @click="openEditModal(item)">{{ t('stackServices.editButton') }}</button>
                 <button type="button" class="btn-ghost btn-danger" @click="openDeleteModal(item)">{{ t('stackServices.deleteButton') }}</button>
               </td>
@@ -823,7 +861,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
       <div v-if="modalOpen" class="modal-backdrop">
         <div class="modal modal--wide" role="dialog" aria-modal="true" aria-labelledby="stack-service-modal-title">
           <h3 id="stack-service-modal-title" class="modal-title">
-            {{ modalMode === 'add' ? t('stackServices.add') : t('stackServices.edit') }}
+            {{ modalMode === 'edit' ? t('stackServices.edit') : modalMode === 'copy' ? t('stackServices.copyTitle') : t('stackServices.add') }}
           </h3>
           <div v-if="formBanner" class="banner banner--error" role="alert">{{ formBanner }}</div>
           <form class="ss-form" @submit.prevent="handleSubmit">

@@ -457,3 +457,18 @@ func TestStackServicesPushChecksHomeAndCreatesDirectory(t *testing.T) {
 		}
 	})
 }
+
+func TestStackServiceCopyNameAccepted(t *testing.T) {
+	withFakeStackAPIEngine(t, &fakeStackAPIEngine{}, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, &stackServiceDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	serverID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+	code, rec, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "comm-app副本", "template": "services: {}", "serverId": serverID,
+		"scriptPackage": "deploy.sh", "deployScript": "deploy.sh", "replicas": "1",
+		"scriptPaths": []string{"deploy.sh"},
+	})
+	if code != http.StatusCreated || rec.Name != "comm-app副本" {
+		t.Fatalf("copy suffix stack name should be accepted: status=%d out=%+v raw=%s", code, rec, raw)
+	}
+}

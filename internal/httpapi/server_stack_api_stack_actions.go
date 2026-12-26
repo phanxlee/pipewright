@@ -27,7 +27,7 @@ import (
 
 var (
 	reStackAPIAppUser      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`)
-	reStackAPIPathSegment  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.]*$`)
+	reStackAPIPathSegment  = regexp.MustCompile(`^[A-Za-z0-9_\p{L}][A-Za-z0-9_.\p{L}\p{N}]*$`)
 	stackAPIStackActionOps = map[string]bool{"start": true, "stop": true, "restart": true}
 )
 

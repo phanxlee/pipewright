@@ -20,6 +20,8 @@ export default {
   validateDone: 'Environment check passed',
   deployDone: 'Service deployed',
   actionFailed: 'Action failed',
+  copyButton: 'Copy Service',
+  copyTitle: 'Copy Stack Service',
   editButton: 'Edit',
   deleteButton: 'Delete',
   fieldName: 'Stack Name',

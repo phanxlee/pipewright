@@ -20,6 +20,8 @@ export default {
   validateDone: '环境校验通过',
   deployDone: '部署服务成功',
   actionFailed: '操作失败',
+  copyButton: '复制服务',
+  copyTitle: '复制Stack服务',
   editButton: '编辑',
   deleteButton: '删除',
   fieldName: 'Stack 名称',
