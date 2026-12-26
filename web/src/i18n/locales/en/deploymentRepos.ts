@@ -24,6 +24,7 @@ export default {
   fieldAppUser: 'App User',
   fieldAppUserHint: 'The app user this repository provides deployment files for',
   fieldBranch: 'Default Branch',
+  ignoreCertificateErrors: 'Ignore certificate errors',
   testConnection: 'Test Connection',
   testing: 'Testing…',
   testOk: 'Connection succeeded',

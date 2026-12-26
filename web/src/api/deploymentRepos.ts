@@ -8,6 +8,7 @@ export interface DeploymentRepository {
   credentialId: string
   credentialName: string
   appUser: string
+  insecureSkipTls?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -18,6 +19,7 @@ export interface DeploymentRepositoryInput {
   defaultBranch?: string
   credentialId: string
   appUser: string
+  insecureSkipTls?: boolean
 }
 
 export interface DeploymentRepositoryUpdateInput {
@@ -26,6 +28,7 @@ export interface DeploymentRepositoryUpdateInput {
   defaultBranch?: string
   credentialId?: string
   appUser?: string
+  insecureSkipTls?: boolean
 }
 
 export interface DeploymentRepositoryFile {

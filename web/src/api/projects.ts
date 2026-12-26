@@ -78,6 +78,8 @@ export interface TestCloneResult {
 export interface TestCloneInput {
   repoUrl: string
   credentialId: string
+  /** Skip TLS certificate verification for HTTPS Git repositories using self-signed certificates. */
+  insecureSkipTls?: boolean
 }
 
 export async function listProjects(options: HttpOptions = {}): Promise<Project[]> {

@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/huangchengsir/pipewright/internal/audit"
+	"github.com/huangchengsir/pipewright/internal/gitauth"
 	"github.com/huangchengsir/pipewright/internal/project"
 	"github.com/huangchengsir/pipewright/internal/vault"
 )
@@ -19,31 +20,39 @@ import (
 // 「部署仓库」:供 Stack服务选择部署文件来源(模板 compose.yaml 与部署脚本路径)。
 // 与 projects 表完全分离,只保存 git 凭据引用,明文始终走凭据保险库。
 type deploymentRepoRecord struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	RepoURL        string `json:"repoUrl"`
-	DefaultBranch  string `json:"defaultBranch"`
-	CredentialID   string `json:"credentialId"`
-	CredentialName string `json:"credentialName"`
-	AppUser        string `json:"appUser"`
-	CreatedAt      string `json:"createdAt"`
-	UpdatedAt      string `json:"updatedAt"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	RepoURL         string `json:"repoUrl"`
+	DefaultBranch   string `json:"defaultBranch"`
+	CredentialID    string `json:"credentialId"`
+	CredentialName  string `json:"credentialName"`
+	AppUser         string `json:"appUser"`
+	InsecureSkipTLS bool   `json:"insecureSkipTls"`
+	CreatedAt       string `json:"createdAt"`
+	UpdatedAt       string `json:"updatedAt"`
 }
 
 type deploymentRepoInput struct {
-	Name          string `json:"name"`
-	RepoURL       string `json:"repoUrl"`
-	DefaultBranch string `json:"defaultBranch"`
-	CredentialID  string `json:"credentialId"`
-	AppUser       string `json:"appUser"`
+	Name            string `json:"name"`
+	RepoURL         string `json:"repoUrl"`
+	DefaultBranch   string `json:"defaultBranch"`
+	CredentialID    string `json:"credentialId"`
+	AppUser         string `json:"appUser"`
+	InsecureSkipTLS bool   `json:"insecureSkipTls"`
+	// Aliases accepted for API ergonomics; normalized into InsecureSkipTLS.
+	SkipTLSVerify bool `json:"skipTlsVerify,omitempty"`
+	SkipTLS       bool `json:"skipTls,omitempty"`
 }
 
 type deploymentRepoUpdateInput struct {
-	Name          *string `json:"name"`
-	RepoURL       *string `json:"repoUrl"`
-	DefaultBranch *string `json:"defaultBranch"`
-	CredentialID  *string `json:"credentialId"`
-	AppUser       *string `json:"appUser"`
+	Name            *string `json:"name"`
+	RepoURL         *string `json:"repoUrl"`
+	DefaultBranch   *string `json:"defaultBranch"`
+	CredentialID    *string `json:"credentialId"`
+	AppUser         *string `json:"appUser"`
+	InsecureSkipTLS *bool   `json:"insecureSkipTls"`
+	SkipTLSVerify   *bool   `json:"skipTlsVerify"`
+	SkipTLS         *bool   `json:"skipTls"`
 }
 
 type deploymentRepoStore struct {
@@ -57,11 +66,13 @@ func newDeploymentRepoStore(db *sql.DB) *deploymentRepoStore {
 	return &deploymentRepoStore{db: db}
 }
 
-const deploymentRepoColumns = `d.id, d.name, d.repo_url, d.default_branch, d.credential_id, COALESCE(c.name, ''), d.app_user, d.created_at, d.updated_at`
+const deploymentRepoColumns = `d.id, d.name, d.repo_url, d.default_branch, d.credential_id, COALESCE(c.name, ''), d.app_user, d.insecure_skip_tls, d.created_at, d.updated_at`
 
 func scanDeploymentRepo(sc scanner) (deploymentRepoRecord, error) {
 	var rec deploymentRepoRecord
-	err := sc.Scan(&rec.ID, &rec.Name, &rec.RepoURL, &rec.DefaultBranch, &rec.CredentialID, &rec.CredentialName, &rec.AppUser, &rec.CreatedAt, &rec.UpdatedAt)
+	var insecureSkipTLS int64
+	err := sc.Scan(&rec.ID, &rec.Name, &rec.RepoURL, &rec.DefaultBranch, &rec.CredentialID, &rec.CredentialName, &rec.AppUser, &insecureSkipTLS, &rec.CreatedAt, &rec.UpdatedAt)
+	rec.InsecureSkipTLS = insecureSkipTLS != 0
 	return rec, err
 }
 
@@ -106,19 +117,24 @@ func (s *deploymentRepoStore) get(ctx context.Context, id string) (deploymentRep
 func (s *deploymentRepoStore) create(ctx context.Context, in deploymentRepoInput) (deploymentRepoRecord, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	rec := deploymentRepoRecord{
-		ID:            uuid.NewString(),
-		Name:          in.Name,
-		RepoURL:       in.RepoURL,
-		DefaultBranch: in.DefaultBranch,
-		CredentialID:  in.CredentialID,
-		AppUser:       in.AppUser,
-		CreatedAt:     now,
-		UpdatedAt:     now,
+		ID:              uuid.NewString(),
+		Name:            in.Name,
+		RepoURL:         in.RepoURL,
+		DefaultBranch:   in.DefaultBranch,
+		CredentialID:    in.CredentialID,
+		AppUser:         in.AppUser,
+		InsecureSkipTLS: in.InsecureSkipTLS,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	skipTLS := int64(0)
+	if rec.InsecureSkipTLS {
+		skipTLS = 1
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO deployment_repositories (id, name, repo_url, default_branch, credential_id, app_user, created_at, updated_at)
-		 VALUES (?,?,?,?,?,?,?,?)`,
-		rec.ID, rec.Name, rec.RepoURL, rec.DefaultBranch, rec.CredentialID, rec.AppUser, rec.CreatedAt, rec.UpdatedAt)
+		`INSERT INTO deployment_repositories (id, name, repo_url, default_branch, credential_id, app_user, insecure_skip_tls, created_at, updated_at)
+		 VALUES (?,?,?,?,?,?,?,?,?)`,
+		rec.ID, rec.Name, rec.RepoURL, rec.DefaultBranch, rec.CredentialID, rec.AppUser, skipTLS, rec.CreatedAt, rec.UpdatedAt)
 	if err != nil {
 		return rec, err
 	}
@@ -135,10 +151,15 @@ func (s *deploymentRepoStore) update(ctx context.Context, id string, in deployme
 	rec.DefaultBranch = in.DefaultBranch
 	rec.CredentialID = in.CredentialID
 	rec.AppUser = in.AppUser
+	rec.InsecureSkipTLS = in.InsecureSkipTLS
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	skipTLS := int64(0)
+	if rec.InsecureSkipTLS {
+		skipTLS = 1
+	}
 	_, err = s.db.ExecContext(ctx,
-		`UPDATE deployment_repositories SET name=?, repo_url=?, default_branch=?, credential_id=?, app_user=?, updated_at=? WHERE id=?`,
-		rec.Name, rec.RepoURL, rec.DefaultBranch, rec.CredentialID, rec.AppUser, rec.UpdatedAt, id)
+		`UPDATE deployment_repositories SET name=?, repo_url=?, default_branch=?, credential_id=?, app_user=?, insecure_skip_tls=?, updated_at=? WHERE id=?`,
+		rec.Name, rec.RepoURL, rec.DefaultBranch, rec.CredentialID, rec.AppUser, skipTLS, rec.UpdatedAt, id)
 	if err != nil {
 		return rec, err
 	}
@@ -175,6 +196,7 @@ func validateDeploymentRepoInput(in deploymentRepoInput) (deploymentRepoInput, s
 	in.DefaultBranch = strings.TrimSpace(in.DefaultBranch)
 	in.CredentialID = strings.TrimSpace(in.CredentialID)
 	in.AppUser = strings.TrimSpace(in.AppUser)
+	in.InsecureSkipTLS = in.InsecureSkipTLS || in.SkipTLSVerify || in.SkipTLS
 	if in.Name == "" || len(in.Name) > 255 {
 		return in, "仓库名称不能为空且不超过 255 个字符"
 	}
@@ -244,7 +266,8 @@ func makeCreateDeploymentRepoHandler(store *deploymentRepoStore, projects projec
 			writeError(w, http.StatusBadRequest, "invalid_deployment_repo", msg)
 			return
 		}
-		probeBranch, err := deploymentRepoProbe(r.Context(), store, projects, v, in.RepoURL, in.CredentialID)
+		probeCtx := gitauth.WithInsecureSkipTLS(r.Context(), in.InsecureSkipTLS)
+		probeBranch, err := deploymentRepoProbe(probeCtx, store, projects, v, in.RepoURL, in.CredentialID)
 		if err != nil {
 			writeProjectError(w, err)
 			return
@@ -290,6 +313,7 @@ func makeUpdateDeploymentRepoHandler(store *deploymentRepoStore, projects projec
 		in := deploymentRepoInput{
 			Name: current.Name, RepoURL: current.RepoURL, DefaultBranch: current.DefaultBranch,
 			CredentialID: current.CredentialID, AppUser: current.AppUser,
+			InsecureSkipTLS: current.InsecureSkipTLS,
 		}
 		if req.Name != nil {
 			in.Name = *req.Name
@@ -306,13 +330,21 @@ func makeUpdateDeploymentRepoHandler(store *deploymentRepoStore, projects projec
 		if req.AppUser != nil {
 			in.AppUser = *req.AppUser
 		}
+		if req.InsecureSkipTLS != nil {
+			in.InsecureSkipTLS = *req.InsecureSkipTLS
+		} else if req.SkipTLSVerify != nil {
+			in.InsecureSkipTLS = *req.SkipTLSVerify
+		} else if req.SkipTLS != nil {
+			in.InsecureSkipTLS = *req.SkipTLS
+		}
 		in, msg := validateDeploymentRepoInput(in)
 		if msg != "" {
 			writeError(w, http.StatusBadRequest, "invalid_deployment_repo", msg)
 			return
 		}
-		if in.RepoURL != current.RepoURL || in.CredentialID != current.CredentialID {
-			if probeBranch, err := deploymentRepoProbe(r.Context(), store, projects, v, in.RepoURL, in.CredentialID); err != nil {
+		if in.RepoURL != current.RepoURL || in.CredentialID != current.CredentialID || in.InsecureSkipTLS != current.InsecureSkipTLS {
+			probeCtx := gitauth.WithInsecureSkipTLS(r.Context(), in.InsecureSkipTLS)
+			if probeBranch, err := deploymentRepoProbe(probeCtx, store, projects, v, in.RepoURL, in.CredentialID); err != nil {
 				writeProjectError(w, err)
 				return
 			} else if in.DefaultBranch == "" {
@@ -464,7 +496,8 @@ func makeDeploymentRepoFilesHandler(d deploymentRepoReaderDeps) http.HandlerFunc
 			return
 		}
 		defer release()
-		files, commit, err := listDeploymentRepoFilesViaReader(r.Context(), d.reader, rec.RepoURL, username, token, ref)
+		ctx := gitauth.WithInsecureSkipTLS(r.Context(), rec.InsecureSkipTLS)
+		files, commit, err := listDeploymentRepoFilesViaReader(ctx, d.reader, rec.RepoURL, username, token, ref)
 		if err != nil {
 			if errors.Is(err, errSourceCloneFailed) {
 				writeError(w, http.StatusBadGateway, "repo_unreachable", "仓库克隆失败,请检查仓库地址与凭据")
@@ -489,7 +522,8 @@ func makeDeploymentRepoBlobHandler(d deploymentRepoReaderDeps) http.HandlerFunc 
 			writeError(w, http.StatusBadRequest, "invalid_path", "文件路径非法")
 			return
 		}
-		blob, err := d.reader.Blob(r.Context(), rec.RepoURL, username, token, ref, cleanPath)
+		ctx := gitauth.WithInsecureSkipTLS(r.Context(), rec.InsecureSkipTLS)
+		blob, err := d.reader.Blob(ctx, rec.RepoURL, username, token, ref, cleanPath)
 		if err != nil {
 			if errors.Is(err, errSourcePathNotFound) {
 				writeError(w, http.StatusNotFound, "path_not_found", "文件不存在")

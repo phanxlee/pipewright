@@ -65,7 +65,7 @@ func (p goGitProber) Probe(ctx context.Context, repoURL, username, token string)
 	cctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 
-	refs, err := rem.ListContext(cctx, &gogit.ListOptions{Auth: auth})
+	refs, err := rem.ListContext(cctx, &gogit.ListOptions{Auth: auth, InsecureSkipTLS: gitauth.InsecureSkipTLS(ctx)})
 	if err != nil {
 		return "", classifyProbeErr(err)
 	}

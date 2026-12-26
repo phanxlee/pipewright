@@ -24,6 +24,7 @@ export default {
   fieldAppUser: '应用用户',
   fieldAppUserHint: '该仓库用于为哪个应用用户提供部署文件',
   fieldBranch: '默认分支',
+  ignoreCertificateErrors: '忽略证书错误',
   testConnection: '测试连接',
   testing: '测试中…',
   testOk: '连接成功',

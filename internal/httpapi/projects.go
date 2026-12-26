@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/huangchengsir/pipewright/internal/audit"
+	"github.com/huangchengsir/pipewright/internal/gitauth"
 	"github.com/huangchengsir/pipewright/internal/project"
 	"github.com/huangchengsir/pipewright/internal/releaseguard"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
@@ -262,14 +263,19 @@ func makeTestCloneHandler(svc project.Service) http.HandlerFunc {
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 		var req struct {
-			RepoURL      string `json:"repoUrl"`
-			CredentialID string `json:"credentialId"`
+			RepoURL         string `json:"repoUrl"`
+			CredentialID    string `json:"credentialId"`
+			InsecureSkipTLS bool   `json:"insecureSkipTls"`
+			SkipTLSVerify   bool   `json:"skipTlsVerify"`
+			SkipTLS         bool   `json:"skipTls"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
 			return
 		}
-		res, err := svc.TestClone(r.Context(), req.RepoURL, req.CredentialID)
+		skipTLS := req.InsecureSkipTLS || req.SkipTLSVerify || req.SkipTLS
+		ctx := gitauth.WithInsecureSkipTLS(r.Context(), skipTLS)
+		res, err := svc.TestClone(ctx, req.RepoURL, req.CredentialID)
 		if err != nil {
 			writeProjectError(w, err)
 			return

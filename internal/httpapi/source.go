@@ -124,11 +124,12 @@ func (g goGitSourceReader) cloneSnapshot(ctx context.Context, repoURL, username,
 	defer cancel()
 
 	opts := &gogit.CloneOptions{
-		URL:          networkURL,
-		Auth:         auth,
-		Depth:        1,
-		SingleBranch: true,
-		Tags:         gogit.NoTags,
+		URL:             networkURL,
+		Auth:            auth,
+		Depth:           1,
+		SingleBranch:    true,
+		Tags:            gogit.NoTags,
+		InsecureSkipTLS: gitauth.InsecureSkipTLS(ctx),
 	}
 	if ref = strings.TrimSpace(ref); ref != "" {
 		// ref 作为分支名解析(默认分支由空 ref 走);非分支 ref(tag/sha)留待 go-git 解析失败降级。

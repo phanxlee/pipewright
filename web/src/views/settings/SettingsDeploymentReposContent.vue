@@ -113,6 +113,7 @@ const form = ref({
   credentialId: '',
   appUser: '',
   defaultBranch: '',
+  insecureSkipTls: false,
 })
 const formErrors = ref({ name: '', repoUrl: '', credentialId: '', appUser: '' })
 
@@ -123,7 +124,7 @@ function clearErrors(): void {
 function openAddModal(): void {
   modalMode.value = 'add'
   editingId.value = ''
-  form.value = { name: '', repoUrl: '', credentialId: '', appUser: '', defaultBranch: '' }
+  form.value = { name: '', repoUrl: '', credentialId: '', appUser: '', defaultBranch: '', insecureSkipTls: false }
   clearErrors()
   formBanner.value = ''
   testOk.value = false
@@ -140,6 +141,7 @@ function openEditModal(item: DeploymentRepository): void {
     credentialId: item.credentialId,
     appUser: item.appUser,
     defaultBranch: item.defaultBranch || '',
+    insecureSkipTls: item.insecureSkipTls === true,
   }
   clearErrors()
   formBanner.value = ''
@@ -183,7 +185,11 @@ async function handleTestClone(): Promise<void> {
   testError.value = ''
   try {
     const result = await testClone(
-      { repoUrl: form.value.repoUrl.trim(), credentialId: form.value.credentialId },
+      {
+        repoUrl: form.value.repoUrl.trim(),
+        credentialId: form.value.credentialId,
+        insecureSkipTls: form.value.insecureSkipTls,
+      },
       requestOptions(),
     )
     if (identity !== generation) return
@@ -209,6 +215,7 @@ async function handleSubmit(): Promise<void> {
     repoUrl: form.value.repoUrl.trim(),
     credentialId: form.value.credentialId,
     appUser: form.value.appUser.trim(),
+    insecureSkipTls: form.value.insecureSkipTls,
   }
   if (form.value.defaultBranch.trim()) input.defaultBranch = form.value.defaultBranch.trim()
   try {
@@ -378,6 +385,15 @@ async function confirmDelete(): Promise<void> {
               <button type="button" class="btn-ghost" :disabled="saving || testing || !form.repoUrl.trim() || !form.credentialId" @click="handleTestClone">
                 {{ testing ? t('deploymentRepos.testing') : t('deploymentRepos.testConnection') }}
               </button>
+              <label class="skip-tls-check">
+                <input
+                  v-model="form.insecureSkipTls"
+                  type="checkbox"
+                  :disabled="saving || testing"
+                  @change="testOk = false; testError = ''"
+                />
+                <span>{{ t('deploymentRepos.ignoreCertificateErrors') }}</span>
+              </label>
               <span v-if="testOk" class="test-ok">{{ t('deploymentRepos.testOk') }}</span>
               <span v-else-if="testError" class="field-error" role="alert">{{ testError }}</span>
             </div>
@@ -650,6 +666,19 @@ async function confirmDelete(): Promise<void> {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+.skip-tls-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-label);
+  color: var(--color-dim);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.skip-tls-check input {
+  accent-color: var(--color-primary);
+  cursor: pointer;
 }
 .test-ok {
   font-size: var(--text-micro);
