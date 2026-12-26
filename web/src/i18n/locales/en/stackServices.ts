@@ -126,6 +126,7 @@ export default {
   scaleAddedNodes: 'Add nodes',
   scaleConfirmExecute: 'Confirm',
   scaleDone: 'Scaling completed',
+  scaleDonePushFailed: 'Scaling completed, but pushing the updated compose.yaml failed',
   scaleFailed: 'Scaling failed',
   scaleUnsupportedMax: 'Dynamic scaling only supports services with max 1 instance per node',
   scaleEmptyPorts: '—',

@@ -126,6 +126,7 @@ export default {
   scaleAddedNodes: '增加节点',
   scaleConfirmExecute: '确认执行',
   scaleDone: '已完成扩缩容',
+  scaleDonePushFailed: '扩缩容已完成，但重新下发 compose.yaml 失败',
   scaleFailed: '扩缩容失败',
   scaleUnsupportedMax: '仅支持单节点最多 1 个实例的服务动态扩缩容',
   scaleEmptyPorts: '—',

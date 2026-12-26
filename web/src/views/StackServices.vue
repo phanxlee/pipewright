@@ -186,6 +186,7 @@ watch(
     scaleInfo.value = null
     scaleNodes.value = []
     scaleConfirm.value = null
+    scaleOriginalReplicas.value = null
     scaleMessage.value = ''
     scaleError.value = ''
     if (session.user && !session.isNetworkError) void load()
@@ -854,7 +855,32 @@ const scaleConfirm = ref<{
   removedNodes: string[]
 } | null>(null)
 const scaleBusy = ref(false)
+const scaleOriginalReplicas = ref<number | null>(null)
 let scaleRequestSeq = 0
+
+function replicasNumber(raw: string | undefined): number {
+  const trimmed = (raw ?? '').trim()
+  return /^\d+$/.test(trimmed) ? Number(trimmed) : 1
+}
+
+function stackServiceInputFromRecord(record: StackServiceRecord, replicas: string): StackServiceInput {
+  const scriptPaths = (record.scriptPaths ?? []).map((p) => p.trim()).filter(Boolean)
+  const templateMode: StackServiceTemplateMode = record.templateMode === 'read' ? 'read' : 'input'
+  return {
+    name: record.name,
+    template: record.template.replace(/\r\n?/g, '\n'),
+    serverId: record.serverId,
+    scriptPackage: record.scriptPackage ?? '',
+    deployScript: record.deployScript,
+    replicas,
+    deployRepoId: record.deployRepoId ?? '',
+    templateMode,
+    templatePath: templateMode === 'read' ? (record.templatePath ?? '') : '',
+    templateCommit: templateMode === 'read' ? (record.templateCommit ?? '') : '',
+    scriptPaths,
+    envScriptPaths: (record.envScriptPaths ?? []).map((p) => p.trim()).filter(Boolean),
+  }
+}
 
 function shortId(id: string | undefined): string {
   return id && id.length > 12 ? id.slice(0, 12) : (id ?? '')
@@ -940,6 +966,7 @@ function openScaleModal(item: StackServiceRecord): void {
   scaleConfirm.value = null
   scaleReplicas.value = ''
   scaleReplicasError.value = ''
+  scaleOriginalReplicas.value = replicasNumber(item.replicas)
   scaleLoading.value = true
   void loadScaleInfo(item)
 }
@@ -956,6 +983,7 @@ function closeScaleModal(force = false): void {
   scaleError.value = ''
   scaleConfirm.value = null
   scaleReplicasError.value = ''
+  scaleOriginalReplicas.value = null
 }
 
 function toggleScaleNode(node: ScaleNodeState): void {
@@ -1028,13 +1056,29 @@ async function confirmScaleExecute(): Promise<void> {
   const target = scaleTarget.value
   const plan = scaleConfirm.value
   const identity = generation
+  const originalReplicas = scaleOriginalReplicas.value ?? replicasNumber(target.replicas)
+  let phase: 'save' | 'scale' | 'push' = 'save'
   scaleBusy.value = true
+  scaleMessage.value = ''
   try {
+    let savedTarget = target
+    if (replicasNumber(target.replicas) !== plan.targetReplicas) {
+      const updated = await updateStackService(
+        target.id,
+        stackServiceInputFromRecord(target, String(plan.targetReplicas)),
+        requestOptions(),
+      )
+      if (identity !== generation) return
+      savedTarget = updated
+      services.value = services.value.map((item) => (item.id === updated.id ? updated : item))
+      scaleTarget.value = updated
+    }
+    phase = 'scale'
     const result = await scaleStackService(
-      target.serverId,
+      savedTarget.serverId,
       {
         serviceId: plan.serviceId,
-        stackName: target.name,
+        stackName: savedTarget.name,
         targetReplicas: plan.targetReplicas,
         addNodeIds: plan.addNodeIds,
         removeNodeIds: plan.removeNodeIds,
@@ -1042,17 +1086,39 @@ async function confirmScaleExecute(): Promise<void> {
       requestOptions(),
     )
     if (identity !== generation) return
-    if (result.ok) {
-      toast.success(t('stackServices.scaleDone'), { detail: target.name })
+    if (!result.ok) {
+      scaleConfirm.value = null
+      scaleMessage.value = result.error || t('stackServices.scaleFailed')
+      return
+    }
+    if (plan.targetReplicas !== originalReplicas) {
+      phase = 'push'
+      const pushResult = await stackServiceAction(savedTarget.id, 'push', requestOptions())
+      if (identity !== generation) return
+      if (!pushResult.ok) {
+        toast.error(t('stackServices.scaleDonePushFailed'), { detail: pushResult.error || savedTarget.name })
+        closeScaleModal(true)
+        return
+      }
+      toast.success(t('stackServices.scaleDone'), { detail: pushResult.output || savedTarget.name })
+    } else {
+      toast.success(t('stackServices.scaleDone'), { detail: savedTarget.name })
+    }
+    closeScaleModal(true)
+  } catch (err) {
+    if (identity !== generation) return
+    if (phase === 'push') {
+      toast.error(t('stackServices.scaleDonePushFailed'), {
+        detail: errorDetail(err, t('stackServices.errActionRetry')),
+      })
       closeScaleModal(true)
       return
     }
     scaleConfirm.value = null
-    scaleMessage.value = result.error || t('stackServices.scaleFailed')
-  } catch (err) {
-    if (identity !== generation) return
-    scaleConfirm.value = null
-    scaleMessage.value = errorDetail(err, t('stackServices.scaleFailed'))
+    scaleMessage.value = errorDetail(
+      err,
+      t(phase === 'save' ? 'stackServices.errSave' : 'stackServices.scaleFailed'),
+    )
   } finally {
     if (identity === generation) scaleBusy.value = false
   }

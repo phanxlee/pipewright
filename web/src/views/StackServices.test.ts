@@ -653,3 +653,84 @@ it('prompts before temporarily reducing service capacity and includes initial bl
     expect.any(Object),
   )
 })
+
+it('saves replicas before scaling and pushes compose.yaml after scaling when replicas change', async () => {
+  vi.mocked(api.updateStackService).mockResolvedValueOnce({ ...record('svc-1', 'comm-app'), replicas: '3' })
+  vi.mocked(api.stackServiceAction).mockResolvedValueOnce({ ok: true, output: 'pushed compose.yaml', error: '' })
+  const w = view()
+  await flushPromises()
+  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-scale-title"]')
+  await modal.get('#stack-service-scale-replicas').setValue('3')
+  await modal.get('.scale-node-btn[data-node-id="n1"]').trigger('click')
+  await modal.get('.scale-node-btn[data-node-id="n3"]').trigger('click')
+  await modal.get('[data-action="scale-execute"]').trigger('click')
+  await flushPromises()
+  expect(modal.get('.scale-confirm').text()).toContain('按设定进行服务部署节点的调整')
+  await modal.get('[data-action="scale-confirm"]').trigger('click')
+  await flushPromises()
+
+  expect(api.updateStackService).toHaveBeenCalledExactlyOnceWith(
+    'svc-1',
+    expect.objectContaining({
+      name: 'comm-app',
+      template: 'services:/n  app:/n    user: <username>\n',
+      serverId: 's2',
+      scriptPackage: 'deploy.sh',
+      deployScript: 'deploy.sh',
+      replicas: '3',
+      deployRepoId: 'repo-1',
+      templateMode: 'input',
+      scriptPaths: ['deploy.sh'],
+      envScriptPaths: [],
+    }),
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+  expect(api.scaleStackService).toHaveBeenCalledExactlyOnceWith(
+    's2',
+    {
+      serviceId: 'svc-1abcdefghijklmnop',
+      stackName: 'comm-app',
+      targetReplicas: 3,
+      addNodeIds: ['n3'],
+      removeNodeIds: ['n1'],
+    },
+    expect.any(Object),
+  )
+  expect(api.stackServiceAction).toHaveBeenCalledExactlyOnceWith('svc-1', 'push', expect.any(Object))
+  const saveOrder = vi.mocked(api.updateStackService).mock.invocationCallOrder[0]!
+  const scaleOrder = vi.mocked(api.scaleStackService).mock.invocationCallOrder[0]!
+  const pushOrder = vi.mocked(api.stackServiceAction).mock.invocationCallOrder[0]!
+  expect(saveOrder).toBeLessThan(scaleOrder)
+  expect(scaleOrder).toBeLessThan(pushOrder)
+  expect(new DOMWrapper(document.body).find('[aria-labelledby="stack-service-scale-title"]').exists()).toBe(false)
+})
+
+it('does not save replicas or push compose.yaml when configured replicas are unchanged', async () => {
+  vi.mocked(api.listStackServices).mockResolvedValueOnce([{ ...record('svc-1', 'comm-app'), replicas: '2' }])
+  const w = view()
+  await flushPromises()
+  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-scale-title"]')
+  await modal.get('.scale-node-btn[data-node-id="n1"]').trigger('click')
+  await modal.get('[data-action="scale-execute"]').trigger('click')
+  await flushPromises()
+  expect(modal.find('.scale-confirm').exists()).toBe(true)
+  await modal.get('[data-action="scale-confirm"]').trigger('click')
+  await flushPromises()
+  expect(api.updateStackService).not.toHaveBeenCalled()
+  expect(api.stackServiceAction).not.toHaveBeenCalled()
+  expect(api.scaleStackService).toHaveBeenCalledExactlyOnceWith(
+    's2',
+    {
+      serviceId: 'svc-1abcdefghijklmnop',
+      stackName: 'comm-app',
+      targetReplicas: 2,
+      addNodeIds: [],
+      removeNodeIds: ['n1'],
+    },
+    expect.any(Object),
+  )
+})
