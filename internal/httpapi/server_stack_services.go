@@ -29,10 +29,13 @@ type serviceTaskDTO struct {
 }
 
 type serverStackServicesDTO struct {
-	ServerID    string             `json:"serverId"`
-	Reachable   bool               `json:"reachable"`
-	Runtime     string             `json:"runtime"`
-	Error       string             `json:"error"`
-	Services    []dockerServiceDTO `json:"services"`
-	CollectedAt string             `json:"collectedAt"`
+	ServerID  string             `json:"serverId"`
+	Reachable bool               `json:"reachable"`
+	Runtime   string             `json:"runtime"`
+	Error     string             `json:"error"`
+	Services  []dockerServiceDTO `json:"services"`
+	// StoppedTaskNodes 保存任务被单实例 Stop 时的 task NAME -> NODE 关系,
+	// 供 Pending 行点击启动时恢复该节点的 stack=<stackName> 标签。
+	StoppedTaskNodes map[string]string `json:"stoppedTaskNodes,omitempty"`
+	CollectedAt      string            `json:"collectedAt"`
 }

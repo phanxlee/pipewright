@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"sync"
+	"time"
 )
 
 var errStackAPIOnlyStoppedRemovable = errors.New("stack-api: only stopped cached services can be force deleted")
@@ -13,6 +15,7 @@ var errStackAPIOnlyStoppedRemovable = errors.New("stack-api: only stopped cached
 // registered server's swarm node inventory.
 type stackAPICache struct {
 	db *sql.DB
+	mu sync.Mutex
 }
 
 func newStackAPICache(db *sql.DB) *stackAPICache {
@@ -23,6 +26,15 @@ func newStackAPICache(db *sql.DB) *stackAPICache {
 }
 
 func (c *stackAPICache) loadServices(ctx context.Context, serverID string) (serverStackServicesDTO, bool, error) {
+	if c == nil {
+		return serverStackServicesDTO{}, false, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.loadServicesLocked(ctx, serverID)
+}
+
+func (c *stackAPICache) loadServicesLocked(ctx context.Context, serverID string) (serverStackServicesDTO, bool, error) {
 	out := serverStackServicesDTO{}
 	if c == nil || c.db == nil {
 		return out, false, nil
@@ -46,6 +58,15 @@ func (c *stackAPICache) loadServices(ctx context.Context, serverID string) (serv
 }
 
 func (c *stackAPICache) saveServices(ctx context.Context, serverID, serverIP string, payload serverStackServicesDTO) error {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.saveServicesLocked(ctx, serverID, serverIP, payload)
+}
+
+func (c *stackAPICache) saveServicesLocked(ctx context.Context, serverID, serverIP string, payload serverStackServicesDTO) error {
 	if c == nil || c.db == nil {
 		return nil
 	}
@@ -75,6 +96,8 @@ func (c *stackAPICache) deleteServicesForServer(ctx context.Context, serverID st
 	if c == nil || c.db == nil {
 		return nil
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	_, err := c.db.ExecContext(ctx, `DELETE FROM stack_api_services WHERE server_id=?`, serverID)
 	return err
 }
@@ -84,6 +107,8 @@ func (c *stackAPICache) loadNodes(ctx context.Context, serverID string) ([]stack
 	if c == nil || c.db == nil {
 		return nodes, "", nil
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	rows, err := c.db.QueryContext(ctx,
 		`SELECT server_ip, node_id, node_ip, hostname, labels_json, status, availability, manager_status, engine_version, collected_at
 		 FROM stack_api_nodes WHERE server_id=? ORDER BY hostname, node_id`, serverID)
@@ -116,6 +141,8 @@ func (c *stackAPICache) replaceNodes(ctx context.Context, serverID, serverIP str
 	if c == nil || c.db == nil {
 		return nil
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -149,13 +176,64 @@ func (c *stackAPICache) replaceNodes(ctx context.Context, serverID, serverIP str
 	return tx.Commit()
 }
 
+// setStoppedTaskNode records task NAME -> stopped NODE relation in the server's
+// cached service payload; node="" removes the relation.
+func (c *stackAPICache) setStoppedTaskNode(ctx context.Context, serverID, serverIP, taskName, node string) error {
+	if c == nil || c.db == nil || taskName == "" {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	payload, ok, err := c.loadServicesLocked(ctx, serverID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		payload = serverStackServicesDTO{
+			ServerID:    serverID,
+			Services:    []dockerServiceDTO{},
+			CollectedAt: time.Now().UTC().Format(time.RFC3339),
+		}
+	}
+	if node == "" {
+		if payload.StoppedTaskNodes != nil {
+			delete(payload.StoppedTaskNodes, taskName)
+			if len(payload.StoppedTaskNodes) == 0 {
+				payload.StoppedTaskNodes = nil
+			}
+		}
+	} else {
+		if payload.StoppedTaskNodes == nil {
+			payload.StoppedTaskNodes = map[string]string{}
+		}
+		payload.StoppedTaskNodes[taskName] = node
+	}
+	return c.saveServicesLocked(ctx, serverID, serverIP, payload)
+}
+
+func (c *stackAPICache) lookupStoppedTaskNode(ctx context.Context, serverID, taskName string) (string, bool, error) {
+	if c == nil || c.db == nil || taskName == "" {
+		return "", false, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	payload, ok, err := c.loadServicesLocked(ctx, serverID)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	node := payload.StoppedTaskNodes[taskName]
+	return node, node != "", nil
+}
+
 // removeStoppedServices removes stopped cached service entries for a stack (or
 // one stopped service by name) and persists the updated cache payload.
 func (c *stackAPICache) removeStoppedServices(ctx context.Context, serverID, serverIP, stackName, serviceName string) (int, serverStackServicesDTO, bool, error) {
 	if c == nil || c.db == nil {
 		return 0, serverStackServicesDTO{}, false, nil
 	}
-	cached, ok, err := c.loadServices(ctx, serverID)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cached, ok, err := c.loadServicesLocked(ctx, serverID)
 	if err != nil || !ok {
 		return 0, cached, ok, err
 	}
@@ -185,7 +263,7 @@ func (c *stackAPICache) removeStoppedServices(ctx context.Context, serverID, ser
 		return 0, cached, true, nil
 	}
 	cached.Services = kept
-	if err := c.saveServices(ctx, serverID, serverIP, cached); err != nil {
+	if err := c.saveServicesLocked(ctx, serverID, serverIP, cached); err != nil {
 		return 0, cached, true, err
 	}
 	return deleted, cached, true, nil
@@ -195,6 +273,8 @@ func (c *stackAPICache) deleteServer(ctx context.Context, serverID string) error
 	if c == nil || c.db == nil {
 		return nil
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

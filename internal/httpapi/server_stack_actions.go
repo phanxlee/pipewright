@@ -16,15 +16,16 @@ var stackShutdownPollInterval = 1 * time.Second
 
 var (
 	reStackActionName = regexp.MustCompile(`^[A-Za-z0-9\p{L}][A-Za-z0-9_.\-\p{L}\p{N}]*$`)
-	stackServiceOps   = map[string]bool{"restart": true, "stop": true}
+	stackServiceOps   = map[string]bool{"restart": true, "stop": true, "start": true}
 )
 
 type stackServiceActionRequest struct {
-	Action    string `json:"action"`              // restart|stop
+	Action    string `json:"action"`              // restart|stop|start
 	Service   string `json:"service"`             // docker service ls 的 NAME = <stack name>_<service name>
-	StackName string `json:"stackName,omitempty"` // restart/stop 必填
+	StackName string `json:"stackName,omitempty"` // restart/stop/start 必填
 	TaskID    string `json:"taskId,omitempty"`    // restart 必填
-	Node      string `json:"node,omitempty"`      // restart/stop 必填
+	TaskName  string `json:"taskName,omitempty"`  // task NAME(docker service ps);stop 记录 NODE,start 恢复标签
+	Node      string `json:"node,omitempty"`      // restart/stop 必填;start 可选(缺省使用保存的停止 NODE)
 }
 
 type stackServiceActionDTO struct {
@@ -38,7 +39,7 @@ type stackServiceActionDTO struct {
 
 func validateStackServiceAction(req stackServiceActionRequest) (int, string) {
 	if !stackServiceOps[req.Action] {
-		return http.StatusBadRequest, "非法动作(restart/stop)"
+		return http.StatusBadRequest, "非法动作(restart/stop/start)"
 	}
 	if service := strings.TrimSpace(req.Service); service == "" || service != req.Service ||
 		len(service) > 128 || !reStackActionName.MatchString(service) {
@@ -51,8 +52,17 @@ func validateStackServiceAction(req stackServiceActionRequest) (int, string) {
 	if !strings.HasPrefix(req.Service, req.StackName+"_") {
 		return http.StatusBadRequest, "service 与 stack 不匹配"
 	}
-	if node := strings.TrimSpace(req.Node); node == "" || node != req.Node ||
-		len(node) > 255 || !reStackActionName.MatchString(node) {
+	if req.TaskName != "" {
+		if len(req.TaskName) > 255 || strings.TrimSpace(req.TaskName) != req.TaskName || strings.ContainsAny(req.TaskName, "\r\n\x00") {
+			return http.StatusBadRequest, "任务名称非法"
+		}
+	}
+	if req.Action != "start" || req.Node != "" {
+		node := strings.TrimSpace(req.Node)
+		if node == "" || node != req.Node || len(node) > 255 || !reStackActionName.MatchString(node) {
+			return http.StatusBadRequest, "节点名称非法"
+		}
+	} else if req.TaskName == "" {
 		return http.StatusBadRequest, "节点名称非法"
 	}
 	if req.Action == "restart" {

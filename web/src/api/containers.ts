@@ -199,10 +199,12 @@ export interface ServerStackServices {
   runtime: string
   error: string
   services: DockerStackService[]
+  /** Task NAME -> stopped NODE relationship persisted by task Stop, used to start Pending tasks. */
+  stoppedTaskNodes?: Record<string, string>
   collectedAt: string
 }
 
-export type StackServiceAction = 'restart' | 'stop'
+export type StackServiceAction = 'restart' | 'stop' | 'start'
 
 export interface StackServiceActionInput {
   action: StackServiceAction
@@ -212,7 +214,9 @@ export interface StackServiceActionInput {
   stackName?: string
   /** restart required: task ID from docker service ps. */
   taskId?: string
-  /** stop required: node name of the running task. */
+  /** task NAME from docker service ps; used to persist/clear stopped task node relation. */
+  taskName?: string
+  /** stop required: node name of the running task; start uses saved node or this value. */
   node?: string
 }
 
@@ -306,7 +310,7 @@ export async function forceDeleteStackApiService(
   return http.post<StackApiForceDeleteResult>(`/api/servers/${id}/stack-api/services/force-delete`, input, options)
 }
 
-/** Restart/Stop a task through Docker Engine API (no SSH). */
+/** Restart/Stop/Start a task through Docker Engine API (no SSH). */
 export async function stackApiServiceAction(
   id: string,
   input: StackServiceActionInput,

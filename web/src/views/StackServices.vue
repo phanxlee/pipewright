@@ -424,6 +424,9 @@ function validateForm(): boolean {
   if (!form.value.template.trim()) {
     formErrors.value.template = t('stackServices.errTemplateRequired')
     ok = false
+  } else if (!/\{\{-?\s*svc_replicas\s*-?\}\}/.test(form.value.template)) {
+    formErrors.value.template = t('stackServices.errTemplateReplicasPlaceholder')
+    ok = false
   }
   if (!form.value.serverId) {
     formErrors.value.serverId = t('stackServices.errServerRequired')
@@ -948,10 +951,20 @@ async function loadScaleInfo(item: StackServiceRecord): Promise<void> {
     scaleNodes.value = buildScaleNodes(info, item.name)
   } catch (err) {
     if (seq !== scaleRequestSeq || identity !== generation) return
+    scaleInfo.value = null
+    scaleNodes.value = []
     scaleError.value = errorDetail(err, t('stackServices.scaleLoadFailed'))
   } finally {
     if (seq === scaleRequestSeq && identity === generation) scaleLoading.value = false
   }
+}
+
+async function refreshScaleInfo(): Promise<void> {
+  if (!scaleTarget.value || scaleLoading.value || scaleBusy.value) return
+  scaleMessage.value = ''
+  scaleConfirm.value = null
+  scaleReplicasError.value = ''
+  await loadScaleInfo(scaleTarget.value)
 }
 
 function openScaleModal(item: StackServiceRecord): void {
@@ -1519,7 +1532,16 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
 
       <div v-if="scaleOpen && scaleTarget" class="modal-backdrop">
         <div class="modal modal--wide scale-modal" role="dialog" aria-modal="true" aria-labelledby="stack-service-scale-title">
-          <h3 id="stack-service-scale-title" class="modal-title">{{ t('stackServices.scaleTitle', { name: scaleTarget.name }) }}</h3>
+          <div class="scale-modal-head">
+            <h3 id="stack-service-scale-title" class="modal-title">{{ t('stackServices.scaleTitle', { name: scaleTarget.name }) }}</h3>
+            <button
+              type="button"
+              class="btn-ghost scale-refresh-btn"
+              data-action="scale-refresh"
+              :disabled="scaleLoading || scaleBusy"
+              @click="refreshScaleInfo"
+            >{{ t('stackServices.refresh') }}</button>
+          </div>
           <div v-if="scaleError" class="banner banner--error" role="alert">{{ scaleError }}</div>
           <div v-if="scaleLoading" class="field-hint">{{ t('stackServices.scaleLoading') }}</div>
           <template v-else-if="scaleInfo">
@@ -2288,6 +2310,15 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   gap: 8px;
   margin-top: 4px;
 }
+.scale-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.scale-refresh-btn {
+  flex: 0 0 auto;
+}
 .scale-stats-row {
   display: flex;
   align-items: center;
@@ -2362,12 +2393,12 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   cursor: not-allowed;
 }
 .scale-node-btn--green {
-  border-color: var(--color-success, #2e9e5b);
-  background: color-mix(in oklch, var(--color-success, #2e9e5b) 16%, var(--color-card));
+  border-color: var(--color-green-line, #2e9e5b);
+  background: var(--color-green-soft, #e8f7ee);
 }
 .scale-node-btn--red {
-  border-color: var(--color-danger, #d4503e);
-  background: color-mix(in oklch, var(--color-danger, #d4503e) 16%, var(--color-card));
+  border-color: var(--color-red-line, #d4503e);
+  background: var(--color-red-soft, #fdeceb);
 }
 .scale-node-btn--blue {
   border-color: var(--color-primary);

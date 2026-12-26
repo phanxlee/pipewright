@@ -399,6 +399,7 @@ it('shows Restart/Stop only on Running task rows in the expanded subtable and po
       service: 'env4-comm-app_app-comm-app',
       stackName: 'env4-comm-app',
       taskId: 't5sn3ufeakn6',
+      taskName: 'env4-comm-app_app-comm-app.1',
       node: '0-node-env4-022.foo.com',
     },
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -417,7 +418,7 @@ it('shows Restart/Stop only on Running task rows in the expanded subtable and po
   expect(stackApiServiceAction).toHaveBeenNthCalledWith(
     2,
     's1',
-    { action: 'stop', service: 'env4-comm-app_app-comm-app', stackName: 'env4-comm-app', node: '0-node-env4-022.foo.com' },
+    { action: 'stop', service: 'env4-comm-app_app-comm-app', stackName: 'env4-comm-app', taskName: 'env4-comm-app_app-comm-app.1', node: '0-node-env4-022.foo.com' },
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   )
 })
@@ -916,13 +917,13 @@ it('keeps subtable selection and bulk actions scoped to the expanded stack', asy
   expect(stackApiServiceAction).toHaveBeenNthCalledWith(
     1,
     's1',
-    { action: 'stop', service: 'zeta_app', stackName: 'zeta', node: 'node-a' },
+    { action: 'stop', service: 'zeta_app', stackName: 'zeta', taskName: 'zeta_app.1', node: 'node-a' },
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   )
   expect(stackApiServiceAction).toHaveBeenNthCalledWith(
     2,
     's1',
-    { action: 'stop', service: 'zeta_app', stackName: 'zeta', node: 'node-b' },
+    { action: 'stop', service: 'zeta_app', stackName: 'zeta', taskName: 'zeta_app.2', node: 'node-b' },
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   )
   for (const call of vi.mocked(stackApiServiceAction).mock.calls) {
@@ -1109,4 +1110,94 @@ it('shows image repo:tag without sha256 digest in services and deployments tabs'
   await flushPromises()
   await flushPromises()
   expect(w.get('.stack-table--sub .stack-table__image').text()).toBe(expectTag)
+})
+
+it('shows a start button for a Pending task and restores the saved stopped node relation', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  const pendingTask = {
+    id: 'p1', name: 'comm-app_app.1', image: 'img:1', node: '', nodeId: '',
+    desiredState: 'Running', currentState: 'Pending 10 seconds ago', error: '', ports: '',
+  }
+  vi.mocked(getServerStackApiServices).mockResolvedValue({
+    ...result('s1', [
+      {
+        id: 'svc-1', name: 'comm-app_app', stackName: 'comm-app', mode: 'replicated', replicas: '0/1',
+        image: 'img:1', ports: '', tasks: [pendingTask],
+      },
+    ]),
+    stoppedTaskNodes: { 'comm-app_app.1': 'node-a' },
+  })
+  vi.mocked(stackApiServiceAction).mockResolvedValue({
+    serverId: 's1', service: 'comm-app_app', action: 'start', ok: true, output: '', error: '',
+  })
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  await w.get('.stack-expand').trigger('click')
+  await flushPromises()
+  const sub = w.get('.stack-table--sub')
+  const startBtn = sub.get('.stack-action--start')
+  expect(startBtn.text()).toBe('启动')
+  expect(startBtn.attributes('aria-label')).toBe('启动')
+  expect(startBtn.attributes('data-action')).toBe('start')
+  expect(sub.find('.stack-action--stop').exists()).toBe(false)
+  expect(sub.find('.stack-action--restart').exists()).toBe(false)
+  await startBtn.trigger('click')
+  await flushPromises()
+  expect(stackApiServiceAction).toHaveBeenCalledWith(
+    's1',
+    {
+      action: 'start',
+      service: 'comm-app_app',
+      stackName: 'comm-app',
+      taskName: 'comm-app_app.1',
+      node: 'node-a',
+    },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+  expect(getServerStackApiServices).toHaveBeenLastCalledWith('s1', expect.any(Object), true)
+})
+
+it('shows a start button for a Pending task in the service deployments tab', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  const pendingTask = {
+    id: 'p1', name: 'comm-app_app.1', image: 'img:1', node: '', nodeId: '',
+    desiredState: 'Running', currentState: 'Pending 10 seconds ago', error: '', ports: '',
+  }
+  vi.mocked(getServerStackApiServices).mockResolvedValue({
+    ...result('s1', [
+      {
+        id: 'svc-1', name: 'comm-app_app', stackName: 'comm-app', mode: 'replicated', replicas: '0/1',
+        image: 'img:1', ports: '', tasks: [pendingTask],
+      },
+    ]),
+    stoppedTaskNodes: { 'comm-app_app.1': 'node-a' },
+  })
+  vi.mocked(stackApiServiceAction).mockResolvedValue({
+    serverId: 's1', service: 'comm-app_app', action: 'start', ok: true, output: '', error: '',
+  })
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  await w.findAll('.stack-tab')[2]!.trigger('click')
+  await flushPromises()
+  await flushPromises()
+  await w.get('.stack-table tbody tr .stack-expand').trigger('click')
+  await flushPromises()
+  const sub = w.get('.stack-table--sub')
+  const startBtn = sub.get('.stack-action--start')
+  expect(startBtn.text()).toBe('启动')
+  await startBtn.trigger('click')
+  await flushPromises()
+  expect(stackApiServiceAction).toHaveBeenCalledWith(
+    's1',
+    {
+      action: 'start',
+      service: 'comm-app_app',
+      stackName: 'comm-app',
+      taskName: 'comm-app_app.1',
+      node: 'node-a',
+    },
+    expect.any(Object),
+  )
 })

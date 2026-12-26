@@ -1352,3 +1352,100 @@ func TestStackAPIForceDeleteStoppedCache(t *testing.T) {
 		t.Fatalf("force-deleted entry still cached: %+v", after)
 	}
 }
+
+func TestStackAPIServiceStopPersistsTaskNodeAndPendingStartRestoresLabel(t *testing.T) {
+	fake := &fakeStackAPIEngine{
+		services: []swarm.Service{{
+			ID: "svc-1",
+			Spec: swarm.ServiceSpec{
+				Annotations:  swarm.Annotations{Name: "comm-app_app", Labels: map[string]string{"com.docker.stack.namespace": "comm-app"}},
+				Mode:         swarm.ServiceMode{Replicated: &swarm.ReplicatedService{Replicas: uint64Ptr(1)}},
+				TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+			},
+		}},
+		nodes: []swarm.Node{{
+			ID:   "node-1",
+			Meta: swarm.Meta{Version: swarm.Version{Index: 1}},
+			Spec: swarm.NodeSpec{
+				Annotations: swarm.Annotations{Labels: map[string]string{"stack": "comm-app"}},
+				Role:        swarm.NodeRoleWorker,
+			},
+			Description: swarm.NodeDescription{Hostname: "node-1"},
+		}},
+		tasks: []swarm.Task{{
+			ID: "task-1", ServiceID: "svc-1", Slot: 1, NodeID: "node-1",
+			DesiredState: swarm.TaskStateRunning,
+			Status:       swarm.TaskStatus{State: swarm.TaskStateRunning},
+			Spec:         swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+		}},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+
+	postAction := func(body string) stackServiceActionDTO {
+		t.Helper()
+		resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/action", csrf, body)
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("action status=%d: %s", resp.StatusCode, raw)
+		}
+		var out stackServiceActionDTO
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal action: %v: %s", err, raw)
+		}
+		return out
+	}
+	getServices := func(refresh bool) serverStackServicesDTO {
+		t.Helper()
+		url := srv.URL + "/api/servers/" + id + "/stack-api/services"
+		if refresh {
+			url += "?refresh=1"
+		}
+		resp, err := clientHTTP.Get(url)
+		if err != nil {
+			t.Fatalf("GET services: %v", err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("services status=%d: %s", resp.StatusCode, raw)
+		}
+		var out serverStackServicesDTO
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal services: %v: %s", err, raw)
+		}
+		return out
+	}
+
+	// Stop 单实例:移除节点 stack 标签,并保存 task NAME -> NODE 关系。
+	out := postAction(`{"action":"stop","service":"comm-app_app","stackName":"comm-app","taskName":"comm-app_app.1","node":"node-1"}`)
+	if !out.OK || out.Error != "" {
+		t.Fatalf("stop failed: %+v", out)
+	}
+	if got := fake.nodes[0].Spec.Labels["stack"]; got != "" {
+		t.Fatalf("stop should remove stack label, got %q", got)
+	}
+	// 刷新后仍保留 stoppedTaskNodes 关系(缓存刷新不能丢)。
+	fresh := getServices(true)
+	if fresh.StoppedTaskNodes["comm-app_app.1"] != "node-1" {
+		t.Fatalf("stopped task node relation not persisted: %+v", fresh.StoppedTaskNodes)
+	}
+
+	// Pending 行启动:仅提交 taskName 时后台从保存关系取 NODE 并恢复 stack 标签,随后清除关系。
+	out = postAction(`{"action":"start","service":"comm-app_app","stackName":"comm-app","taskName":"comm-app_app.1"}`)
+	if !out.OK || out.Error != "" {
+		t.Fatalf("start pending failed: %+v", out)
+	}
+	if got := fake.nodes[0].Spec.Labels["stack"]; got != "comm-app" {
+		t.Fatalf("start should restore stack label, got %q", got)
+	}
+	cached := getServices(false)
+	if len(cached.StoppedTaskNodes) != 0 {
+		t.Fatalf("start should clear stopped task node relation: %+v", cached.StoppedTaskNodes)
+	}
+}
+
+func uint64Ptr(v uint64) *uint64 { return &v }

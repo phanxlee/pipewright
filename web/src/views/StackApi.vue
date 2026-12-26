@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { Server } from '../api/servers'
-import type { DockerStackNode, DockerStackService, DockerStackTask, ServerStackServices, ServerStackApiNodes, StackServiceAction, StackApiStackAction } from '../api/containers'
+import type { DockerStackNode, DockerStackService, DockerStackTask, ServerStackServices, ServerStackApiNodes, StackServiceAction, StackServiceActionInput, StackApiStackAction } from '../api/containers'
 
 interface StacksSnapshot {
   identity: string
@@ -141,6 +141,22 @@ function canActOnTask(task: DockerStackTask): boolean {
   return task.desiredState === 'Running'
 }
 
+// CURRENT STATE 以 Pending 开头(如 "Pending 10 seconds ago")的行可点击启动按钮。
+function isPendingTask(task: DockerStackTask): boolean {
+  return (task.currentState || '').trimStart().startsWith('Pending')
+}
+
+// 单实例 Stop 时后台保存的 task NAME -> NODE 关系;Pending 行据此恢复节点标签。
+function stoppedTaskNode(nodeId: string, task: DockerStackTask): string {
+  const map = results.value[nodeId]?.stoppedTaskNodes
+  if (!map) return ''
+  return map[task.name] || map[normalizeTaskName(task.name)] || ''
+}
+
+function pendingStartNode(nodeId: string, task: DockerStackTask): string {
+  return stoppedTaskNode(nodeId, task) || task.node || ''
+}
+
 function stackTaskKey(nodeId: string, svc: DockerStackService, task: DockerStackTask): string {
   return `${stackRowKey(nodeId, svc)}::${task.id || task.name}`
 }
@@ -258,8 +274,8 @@ async function runStackAction(
   const identity = generation
   const input =
     action === 'restart'
-      ? { action, service: svc.name, stackName: svc.stackName, taskId: task.id, node: nodeName }
-      : { action, service: svc.name, stackName: svc.stackName, node: nodeName }
+      ? { action, service: svc.name, stackName: svc.stackName, taskId: task.id, taskName: task.name, node: nodeName }
+      : { action, service: svc.name, stackName: svc.stackName, taskName: task.name, node: nodeName }
   busyStackAction.value = key
   let succeeded = false
   try {
@@ -287,6 +303,45 @@ async function runStackAction(
     if (action === 'restart') startRestartPoll(node, svc, task)
     else void load(true)
   }
+}
+
+// Pending 实例启动:恢复该实例停止时保存的 NODE 的 stack=<stack name> 标签。
+async function runPendingStart(node: Server, svc: DockerStackService, task: DockerStackTask): Promise<void> {
+  const key = stackTaskKey(node.id, svc, task)
+  if (busyStackAction.value || !svc.stackName || !permissions.allowed(permissions.activeTeam, operateQuery(node))) return
+  const identity = generation
+  const nodeName = pendingStartNode(node.id, task)
+  const input: StackServiceActionInput = {
+    action: 'start',
+    service: svc.name,
+    stackName: svc.stackName,
+    taskName: task.name,
+  }
+  if (nodeName) input.node = nodeName
+  busyStackAction.value = key
+  let succeeded = false
+  try {
+    const result = await stackApiServiceAction(node.id, input, requestOptions())
+    if (identity !== generation) return
+    if (result.ok) {
+      succeeded = true
+      toast.success(t('stackApi.startDone'), { detail: svc.name })
+    } else {
+      toast.error(t('stacks.actionFailed'), { detail: result.error || svc.name })
+    }
+  } catch (err) {
+    if (identity !== generation) return
+    const detail =
+      err instanceof HttpError
+        ? err.status === 0
+          ? t('stacks.errConnect')
+          : (err.apiError?.message ?? t('stacks.actionFailed'))
+        : t('stacks.actionFailed')
+    toast.error(t('stacks.actionFailed'), { detail })
+  } finally {
+    if (busyStackAction.value === key) busyStackAction.value = ''
+  }
+  if (succeeded) void load(true)
 }
 
 function persistSnapshot(identity: string): void {
@@ -663,8 +718,8 @@ async function runBulkDeploymentAction(
         row,
         input:
           action === 'restart'
-            ? { action: 'restart' as const, service: row.svc.name, stackName, taskId: row.task.id, node: nodeName }
-            : { action: 'stop' as const, service: row.svc.name, stackName, node: nodeName },
+            ? { action: 'restart' as const, service: row.svc.name, stackName, taskId: row.task.id, taskName: row.task.name, node: nodeName }
+            : { action: 'stop' as const, service: row.svc.name, stackName, taskName: row.task.name, node: nodeName },
       }
     })
     .filter((item): item is NonNullable<typeof item> => item !== null)
@@ -1152,8 +1207,9 @@ onUnmounted(() => {
                             <td class="mono">{{ task.ports || t('stacks.emptyPorts') }}</td>
                             <td class="stack-table__actions">
                               <PermissionGate :query="operateQuery(node)">
-                                <div v-if="canActOnTask(task) && svc.stackName && task.node" class="stack-actions">
+                                <div v-if="(canActOnTask(task) && svc.stackName && task.node) || (isPendingTask(task) && svc.stackName)" class="stack-actions">
                                   <button
+                                    v-if="canActOnTask(task) && svc.stackName && task.node"
                                     type="button"
                                     class="stack-action stack-action--restart"
                                     :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, svc, task) }"
@@ -1183,6 +1239,7 @@ onUnmounted(() => {
                                     <span class="sr-only">{{ t('stackApi.restart') }}</span>
                                   </button>
                                   <button
+                                    v-if="canActOnTask(task) && svc.stackName && task.node"
                                     type="button"
                                     class="stack-action stack-action--stop"
                                     :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, svc, task) }"
@@ -1207,6 +1264,30 @@ onUnmounted(() => {
                                       <rect width="18" height="18" x="3" y="3" rx="2" />
                                     </svg>
                                     <span class="sr-only">{{ t('stackApi.stop') }}</span>
+                                  </button>
+                                  <button
+                                    v-if="isPendingTask(task) && svc.stackName"
+                                    type="button"
+                                    class="stack-action stack-action--start"
+                                    :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, svc, task) }"
+                                    :disabled="busyStackAction === stackTaskKey(node.id, svc, task)"
+                                    :aria-label="t('stackApi.start')"
+                                    :title="t('stackApi.start')"
+                                    data-action="start"
+                                    @click="runPendingStart(node, svc, task)"
+                                  >
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      width="16"
+                                      height="16"
+                                      viewBox="0 0 24 24"
+                                      fill="currentColor"
+                                      aria-hidden="true"
+                                      focusable="false"
+                                    >
+                                      <path d="M8 5v14l11-7z" />
+                                    </svg>
+                                    <span class="sr-only">{{ t('stackApi.start') }}</span>
                                   </button>
                                 </div>
                               </PermissionGate>
@@ -1513,8 +1594,9 @@ onUnmounted(() => {
                               </td>
                               <td class="stack-table__actions stack-table__actions--first">
                               <PermissionGate :query="operateQuery(node)">
-                                <div v-if="canActOnTask(row.task) && row.svc.stackName && actionNodeName(node.id, row.task)" class="stack-actions">
+                                <div v-if="(canActOnTask(row.task) && row.svc.stackName && actionNodeName(node.id, row.task)) || (isPendingTask(row.task) && row.svc.stackName)" class="stack-actions">
                                   <button
+                                    v-if="canActOnTask(row.task) && row.svc.stackName && actionNodeName(node.id, row.task)"
                                     type="button"
                                     class="stack-action stack-action--restart"
                                     :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, row.svc, row.task) }"
@@ -1544,6 +1626,7 @@ onUnmounted(() => {
                                     <span class="sr-only">{{ t('stackApi.restart') }}</span>
                                   </button>
                                   <button
+                                    v-if="canActOnTask(row.task) && row.svc.stackName && actionNodeName(node.id, row.task)"
                                     type="button"
                                     class="stack-action stack-action--stop"
                                     :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, row.svc, row.task) }"
@@ -1568,6 +1651,30 @@ onUnmounted(() => {
                                       <rect width="18" height="18" x="3" y="3" rx="2" />
                                     </svg>
                                     <span class="sr-only">{{ t('stackApi.stop') }}</span>
+                                  </button>
+                                  <button
+                                    v-if="isPendingTask(row.task) && row.svc.stackName"
+                                    type="button"
+                                    class="stack-action stack-action--start"
+                                    :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, row.svc, row.task) }"
+                                    :disabled="busyStackAction === stackTaskKey(node.id, row.svc, row.task)"
+                                    :aria-label="t('stackApi.start')"
+                                    :title="t('stackApi.start')"
+                                    data-action="start"
+                                    @click="runPendingStart(node, row.svc, row.task)"
+                                  >
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      width="16"
+                                      height="16"
+                                      viewBox="0 0 24 24"
+                                      fill="currentColor"
+                                      aria-hidden="true"
+                                      focusable="false"
+                                    >
+                                      <path d="M8 5v14l11-7z" />
+                                    </svg>
+                                    <span class="sr-only">{{ t('stackApi.start') }}</span>
                                   </button>
                                 </div>
                               </PermissionGate>
@@ -1978,6 +2085,11 @@ onUnmounted(() => {
   color: var(--color-primary);
   border-color: var(--color-primary);
   background: var(--color-primary-soft);
+}
+.stack-action--start:hover:not(:disabled) {
+  color: var(--color-green, var(--color-success, #16a34a));
+  border-color: var(--color-green, var(--color-success, #16a34a));
+  background: var(--color-green-soft, transparent);
 }
 .stack-action--stop:hover:not(:disabled) {
   color: var(--color-danger, #d4503e);

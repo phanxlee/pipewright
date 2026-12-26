@@ -649,6 +649,16 @@ func saveStackAPIServicesFresh(ctx context.Context, cache *stackAPICache, server
 	previous := []dockerServiceDTO{}
 	if ok {
 		previous = prev.Services
+		if len(prev.StoppedTaskNodes) > 0 {
+			if fresh.StoppedTaskNodes == nil {
+				fresh.StoppedTaskNodes = map[string]string{}
+			}
+			for taskName, nodeName := range prev.StoppedTaskNodes {
+				if _, exists := fresh.StoppedTaskNodes[taskName]; !exists {
+					fresh.StoppedTaskNodes[taskName] = nodeName
+				}
+			}
+		}
 	}
 	fresh.Services = mergeStackAPIServiceCaches(fresh.Services, previous)
 	_ = cache.saveServices(ctx, serverID, serverIP, *fresh)
@@ -791,6 +801,9 @@ func makeStackAPIServiceActionHandler(svc target.Service, cache *stackAPICache, 
 			if req.Node != "" {
 				detail["node"] = req.Node
 			}
+			if req.TaskName != "" {
+				detail["taskName"] = req.TaskName
+			}
 			recordAudit(r.Context(), aud, audit.Entry{
 				Actor:      auditActor,
 				Action:     audit.ActionStackOp,
@@ -819,6 +832,41 @@ func makeStackAPIServiceActionHandler(svc target.Service, cache *stackAPICache, 
 			return
 		}
 		defer func() { _ = cli.Close() }()
+
+		if req.Action == "start" {
+			// 启动 Pending 实例:恢复该 NODE 的 stack=<stack name> 标签。
+			// 优先使用请求中的节点(前端来自已保存关系);缺省时从 sqlite 缓存关系读取。
+			nodeName := req.Node
+			if nodeName == "" && cache != nil && req.TaskName != "" {
+				mapped, found, lookupErr := cache.lookupStoppedTaskNode(cctx, srv.ID, req.TaskName)
+				if lookupErr != nil {
+					fail("读取停止实例节点关系失败")
+					return
+				}
+				if found {
+					nodeName = mapped
+				}
+			}
+			if nodeName == "" {
+				fail("未找到该实例停止时的节点记录")
+				return
+			}
+			stackValue := req.StackName
+			if err := stackAPISetNodeLabel(cctx, cli, nodeName, "stack", &stackValue); err != nil {
+				fail(stackAPIErrorText(err))
+				return
+			}
+			if cache != nil && req.TaskName != "" {
+				if err := cache.setStoppedTaskNode(cctx, srv.ID, srv.Host, req.TaskName, ""); err != nil {
+					fail("清除停止实例节点关系失败")
+					return
+				}
+			}
+			out.OK = true
+			auditOp(true)
+			writeJSON(w, http.StatusOK, out)
+			return
+		}
 
 		if req.Action == "restart" {
 			// 1) 移除节点约束 label(key=stack)。
@@ -860,6 +908,9 @@ func makeStackAPIServiceActionHandler(svc target.Service, cache *stackAPICache, 
 				fail(stackAPIErrorText(err))
 				return
 			}
+			if cache != nil && req.TaskName != "" {
+				_ = cache.setStoppedTaskNode(cctx, srv.ID, srv.Host, req.TaskName, "")
+			}
 			out.OK = true
 			auditOp(true)
 			writeJSON(w, http.StatusOK, out)
@@ -871,6 +922,12 @@ func makeStackAPIServiceActionHandler(svc target.Service, cache *stackAPICache, 
 		if err := stackAPISetNodeLabel(cctx, cli, req.Node, "stack", nil); err != nil {
 			fail(stackAPIErrorText(err))
 			return
+		}
+		if cache != nil && req.TaskName != "" {
+			if err := cache.setStoppedTaskNode(cctx, srv.ID, srv.Host, req.TaskName, req.Node); err != nil {
+				fail("保存停止实例节点关系失败")
+				return
+			}
 		}
 		out.OK = true
 		auditOp(true)

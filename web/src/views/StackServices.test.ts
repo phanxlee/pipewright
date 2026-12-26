@@ -40,7 +40,7 @@ const stackServer = (id: string, name: string, host: string, type: Server['type'
 const record = (id: string, name: string): api.StackServiceRecord => ({
   id,
   name,
-  template: 'services:/n  app:/n    user: <username>\n',
+  template: 'services:/n  app:/n    user: <username>\n    replicas: {{ svc_replicas }}\n',
   serverId: 's2',
   scriptPackage: 'deploy.sh',
   deployScript: 'deploy.sh',
@@ -104,7 +104,7 @@ beforeEach(() => {
   ])
   vi.mocked(deployApi.listDeploymentRepositoryFiles).mockReset()
   vi.mocked(deployApi.listDeploymentRepositoryFiles).mockResolvedValue({ ref: 'main', commit: 'abc123456', files: [] })
-  vi.mocked(deployApi.readDeploymentRepositoryFile).mockResolvedValue({ ref: 'main', path: 'compose.yaml', size: 1, binary: false, truncated: false, content: 'services: {}', commit: 'abc123456' })
+  vi.mocked(deployApi.readDeploymentRepositoryFile).mockResolvedValue({ ref: 'main', path: 'compose.yaml', size: 1, binary: false, truncated: false, content: 'services:/n  app:/n    replicas: {{ svc_replicas }}\n', commit: 'abc123456' })
   vi.mocked(api.createStackService).mockResolvedValue(record('svc-new', 'new-app'))
   vi.mocked(api.updateStackService).mockResolvedValue(record('svc-1', 'comm-app'))
   vi.mocked(api.deleteStackService).mockResolvedValue(undefined)
@@ -183,7 +183,7 @@ it('creates a Stack service with sorted stack server options and a 20-row templa
   const textInputs = modal.findAll('input[type="text"]')
   expect(textInputs).toHaveLength(2)
   await textInputs[0]!.setValue('new-app')
-  await textarea.setValue('services:/n  app:/n    user: <username>\n')
+  await textarea.setValue('services:/n  app:/n    user: <username>\n    replicas: {{ svc_replicas }}\n')
   expect(modal.findAll('input[type="radio"]')).toHaveLength(4)
   expect(modal.findAll('.deploy-option').map((el) => el.text())).toEqual(expect.arrayContaining(['deploy.sh', 'start.sh/stop.sh', '输入模板', '读取模板']))
   vi.mocked(deployApi.listDeploymentRepositoryFiles).mockResolvedValueOnce({
@@ -202,7 +202,7 @@ it('creates a Stack service with sorted stack server options and a 20-row templa
   expect(api.createStackService).toHaveBeenCalledWith(
     expect.objectContaining({
       name: 'new-app',
-      template: 'services:/n  app:/n    user: <username>\n',
+      template: 'services:/n  app:/n    user: <username>\n    replicas: {{ svc_replicas }}\n',
       serverId: 's2',
       deployRepoId: 'repo-1',
       deployScript: 'deploy.sh',
@@ -473,7 +473,7 @@ it('allows optional scripts and selects environment scripts with full relative p
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
   expect(modal.findAll('input[type="text"]')).toHaveLength(2)
   await modal.findAll('input[type="text"]')[0]!.setValue('optional-scripts')
-  await modal.get('textarea').setValue('services: {}')
+  await modal.get('textarea').setValue('services:/n  app:/n    replicas: {{ svc_replicas }}\n')
   // Without any script package, submit is allowed.
   await modal.get('form').trigger('submit')
   await flushPromises()
@@ -494,7 +494,7 @@ it('allows optional scripts and selects environment scripts with full relative p
   await flushPromises()
   const modal2 = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
   await modal2.findAll('input[type="text"]')[0]!.setValue('env-only')
-  await modal2.get('textarea').setValue('services: {}')
+  await modal2.get('textarea').setValue('services:/n  app:/n    replicas: {{ svc_replicas }}\n')
   const envRow = modal2.findAll('.ss-script-row')
   expect(envRow.find((el) => el.text().includes('脚本包'))).toBeTruthy()
   expect(modal2.findAll('button').some((b) => b.text() === '指定启停脚本')).toBe(true)
@@ -516,12 +516,12 @@ it('saves and pushes in one action from the form', async () => {
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
   await modal.findAll('input[type="text"]')[0]!.setValue('save-push')
-  await modal.get('textarea').setValue('services: {}')
+  await modal.get('textarea').setValue('services:/n  app:/n    replicas: {{ svc_replicas }}\n')
   vi.mocked(api.stackServiceAction).mockResolvedValueOnce({ ok: true, output: 'pushed', error: '' })
   await modal.findAll('button').find((b) => b.text() === '保存并下发')!.trigger('click')
   await flushPromises()
   expect(api.createStackService).toHaveBeenCalledWith(
-    expect.objectContaining({ name: 'save-push', template: 'services: {}' }),
+    expect.objectContaining({ name: 'save-push', template: 'services:/n  app:/n    replicas: {{ svc_replicas }}\n' }),
     expect.any(Object),
   )
   expect(api.stackServiceAction).toHaveBeenCalledWith('svc-new', 'push', expect.any(Object))
@@ -675,7 +675,7 @@ it('saves replicas before scaling and pushes compose.yaml after scaling when rep
     'svc-1',
     expect.objectContaining({
       name: 'comm-app',
-      template: 'services:/n  app:/n    user: <username>\n',
+      template: 'services:/n  app:/n    user: <username>\n    replicas: {{ svc_replicas }}\n',
       serverId: 's2',
       scriptPackage: 'deploy.sh',
       deployScript: 'deploy.sh',
@@ -770,4 +770,62 @@ it('pushes compose.yaml after scaling when runtime replicas change even if confi
     expect.any(Object),
   )
   expect(api.stackServiceAction).toHaveBeenCalledExactlyOnceWith('svc-1', 'push', expect.any(Object))
+})
+
+it('requires the {{ svc_replicas }} placeholder when creating a Stack service', async () => {
+  const w = view()
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '新增Stack服务')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  await modal.findAll('input[type="text"]')[0]!.setValue('no-placeholder')
+  await modal.get('textarea').setValue('services:/n  app:/n    replicas: 1\n')
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createStackService).not.toHaveBeenCalled()
+  expect(modal.text()).toContain('模板中未包含 {{ svc_replicas }}，副本数配置将无法生效')
+
+  await modal.get('textarea').setValue('services:/n  app:/n    replicas: {{ svc_replicas }}\n')
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createStackService).toHaveBeenCalledOnce()
+})
+
+it('requires the {{ svc_replicas }} placeholder when editing a Stack service', async () => {
+  vi.mocked(api.listStackServices).mockResolvedValueOnce([
+    { ...record('svc-1', 'comm-app'), template: 'services:/n  app:/n    replicas: 1\n' },
+  ])
+  const w = view()
+  await flushPromises()
+  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '编辑')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.updateStackService).not.toHaveBeenCalled()
+  expect(modal.text()).toContain('模板中未包含 {{ svc_replicas }}，副本数配置将无法生效')
+})
+
+it('refreshes dynamic scaling service and node information from the dialog header', async () => {
+  const w = view()
+  await flushPromises()
+  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-scale-title"]')
+  const refreshButton = modal.get('.scale-modal-head [data-action="scale-refresh"]')
+  expect(refreshButton.text()).toBe('刷新')
+  expect(modal.get('.scale-modal-head').text()).toContain('动态扩缩容 comm-app')
+
+  const updated = scaleInfoFixture()
+  updated.currentReplicas = 3
+  updated.running = 3
+  updated.desired = 3
+  updated.service.replicas = '3/3 (max 1 per node)'
+  vi.mocked(api.getStackServiceScaleInfo).mockResolvedValueOnce(updated)
+  await refreshButton.trigger('click')
+  await flushPromises()
+  expect(api.getStackServiceScaleInfo).toHaveBeenCalledTimes(2)
+  expect((modal.get('#stack-service-scale-replicas').element as HTMLInputElement).value).toBe('3')
+  expect(modal.get('.scale-stats').text()).toBe('运行中 3 个 / 期望部署 3 个 / 单节点最多 1 个')
+  expect(modal.findAll('.scale-node-btn')).toHaveLength(5)
 })
