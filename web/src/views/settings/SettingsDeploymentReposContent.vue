@@ -183,23 +183,30 @@ async function handleTestClone(): Promise<void> {
   testing.value = true
   testOk.value = false
   testError.value = ''
+  const payload = {
+    repoUrl: form.value.repoUrl.trim(),
+    credentialId: form.value.credentialId,
+    insecureSkipTls: form.value.insecureSkipTls,
+  }
+  console.log('[test-connection] start', payload)
   try {
-    const result = await testClone(
-      {
-        repoUrl: form.value.repoUrl.trim(),
-        credentialId: form.value.credentialId,
-        insecureSkipTls: form.value.insecureSkipTls,
-      },
-      requestOptions(),
-    )
+    const result = await testClone(payload, requestOptions())
+    console.log('[test-connection] success', { ...payload, defaultBranch: result.defaultBranch })
     if (identity !== generation) return
     testOk.value = true
     if (!form.value.defaultBranch.trim() && result.defaultBranch) {
       form.value.defaultBranch = result.defaultBranch
     }
   } catch (err) {
+    const errorDetailText = errorDetail(err, t('deploymentRepos.testFailed'))
+    console.log('[test-connection] failed', {
+      ...payload,
+      status: err instanceof HttpError ? err.status : undefined,
+      code: err instanceof HttpError ? err.apiError?.code : undefined,
+      error: errorDetailText,
+    }, err)
     if (identity !== generation) return
-    testError.value = errorDetail(err, t('deploymentRepos.testFailed'))
+    testError.value = errorDetailText
   } finally {
     if (identity === generation) testing.value = false
   }

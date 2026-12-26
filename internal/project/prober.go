@@ -3,6 +3,8 @@ package project
 import (
 	"context"
 	"errors"
+	"log"
+	"net/url"
 	"strings"
 	"time"
 
@@ -67,6 +69,7 @@ func (p goGitProber) Probe(ctx context.Context, repoURL, username, token string)
 
 	refs, err := rem.ListContext(cctx, &gogit.ListOptions{Auth: auth, InsecureSkipTLS: gitauth.InsecureSkipTLS(ctx)})
 	if err != nil {
+		logProbeFailure(repoURL, token, gitauth.InsecureSkipTLS(ctx), err)
 		return "", classifyProbeErr(err)
 	}
 
@@ -84,6 +87,29 @@ func resolveProbeRepoURL(repoURL string) (string, error) {
 		return "", ErrUnsupportedRepoProtocol
 	}
 	return "", ErrRepoPolicyBlocked
+}
+
+func safeProbeURLForLog(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}
+
+func logProbeFailure(repoURL, token string, insecureSkipTLS bool, err error) {
+	detail := err.Error()
+	if token != "" {
+		detail = strings.ReplaceAll(detail, token, "***")
+	}
+	safeURL := safeProbeURLForLog(repoURL)
+	if safeURL != "" {
+		detail = strings.ReplaceAll(detail, repoURL, safeURL)
+	}
+	log.Printf("[git-probe] failed repo=%s insecureSkipTls=%t error=%s", safeURL, insecureSkipTLS, detail)
 }
 
 // classifyProbeErr 把 go-git/transport 错误映射为干净领域错误(不携带底层文本)。

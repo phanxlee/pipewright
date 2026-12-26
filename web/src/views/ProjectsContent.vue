@@ -413,12 +413,12 @@ async function handleTestClone(): Promise<void> {
   testState.value = 'testing'
   testError.value = ''
   testDetectedBranch.value = ''
+  const payload = { repoUrl, credentialId }
+  console.log('[test-connection] start', payload)
 
   try {
-    const result = await scope.run(()=>testClone({
-      repoUrl: createForm.value.repoUrl.trim(),
-      credentialId: createForm.value.credentialId,
-    },scope.requestOptions))
+    const result = await scope.run(()=>testClone(payload,scope.requestOptions))
+    console.log('[test-connection] success', { ...payload, defaultBranch: result.defaultBranch })
     if(!can("project.create","",true)||!can("credential.use",credentialId)||credentialId!==createForm.value.credentialId||repoUrl!==createForm.value.repoUrl.trim())return
     testState.value = 'ok'
     testDetectedBranch.value = result.defaultBranch
@@ -427,6 +427,12 @@ async function handleTestClone(): Promise<void> {
       createForm.value.defaultBranch = result.defaultBranch
     }
   } catch (err) {
+    console.log('[test-connection] failed', {
+      ...payload,
+      status: err instanceof HttpError ? err.status : undefined,
+      code: err instanceof HttpError ? err.apiError?.code : undefined,
+      error: err instanceof HttpError ? err.apiError?.message : String(err),
+    }, err)
     if(!scope.active())return
     testState.value = 'error'
     if (err instanceof HttpError) {
