@@ -239,6 +239,56 @@ func (g goGitSourceReader) Blob(ctx context.Context, repoURL, username, token, r
 	return out, nil
 }
 
+// ListFiles lists all files recursively from one shallow clone (bounded), used by
+// 部署仓库 template/script pickers. It also returns the resolved commit hash.
+func (g goGitSourceReader) ListFiles(ctx context.Context, repoURL, username, token, ref string) ([]deploymentRepoFileDTO, string, error) {
+	fs, sha, err := g.cloneSnapshot(ctx, repoURL, username, token, ref)
+	if err != nil {
+		return nil, "", err
+	}
+	files := make([]deploymentRepoFileDTO, 0)
+	var walk func(dir string, depth int) error
+	walk = func(dir string, depth int) error {
+		if depth > 16 || len(files) >= 5000 {
+			return nil
+		}
+		readDir := dir
+		if readDir == "" {
+			readDir = "."
+		}
+		infos, err := fs.ReadDir(readDir)
+		if err != nil {
+			return err
+		}
+		for _, fi := range infos {
+			name := fi.Name()
+			if dir == "" && name == ".git" {
+				continue
+			}
+			child := name
+			if dir != "" {
+				child = dir + "/" + name
+			}
+			if fi.IsDir() {
+				if err := walk(child, depth+1); err != nil {
+					return err
+				}
+				continue
+			}
+			files = append(files, deploymentRepoFileDTO{Path: child, Name: name, Size: fi.Size()})
+			if len(files) >= 5000 {
+				return nil
+			}
+		}
+		return nil
+	}
+	if err := walk("", 0); err != nil {
+		return nil, "", err
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files, sha, nil
+}
+
 // validSourceURL 对仓库地址做 SSRF 收口(生产路径),复用 2-5 同款策略:
 // 仅 http/https;拒云元数据/链路本地/回环;私网放行(自托管内网 Git 友好)。
 func validSourceURL(repoURL string) bool {

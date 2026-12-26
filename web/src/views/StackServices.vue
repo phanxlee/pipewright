@@ -16,7 +16,15 @@ import {
   type StackServiceDeployScript,
   type StackServiceInput,
   type StackServiceRecord,
+  type StackServiceTemplateMode,
 } from '../api/stackServices'
+import {
+  listDeploymentRepositories,
+  listDeploymentRepositoryFiles,
+  readDeploymentRepositoryFile,
+  type DeploymentRepository,
+  type DeploymentRepositoryFile,
+} from '../api/deploymentRepos'
 import { useToast } from '../composables/useToast'
 import AppSelect from '../components/ui/AppSelect.vue'
 import { getServerStackApiNodes } from '../api/containers'
@@ -87,6 +95,7 @@ function compareStackHostnames(a: string, b: string): number {
 
 const services = ref<StackServiceRecord[]>([])
 const servers = ref<Server[]>([])
+const deployRepos = ref<DeploymentRepository[]>([])
 const loadState = ref<'loading' | 'idle' | 'error'>('loading')
 const loadError = ref('')
 
@@ -137,10 +146,15 @@ async function load(): Promise<void> {
   loadState.value = 'loading'
   loadError.value = ''
   try {
-    const [items, srvs] = await Promise.all([listStackServices(opts), listServers(opts)])
+    const [items, srvs, repos] = await Promise.all([
+      listStackServices(opts),
+      listServers(opts),
+      listDeploymentRepositories(opts).catch(() => [] as DeploymentRepository[]),
+    ])
     if (current !== requestSequence || identity !== generation) return
     services.value = items
     servers.value = srvs
+    deployRepos.value = repos
     loadState.value = 'idle'
   } catch (err) {
     if (current !== requestSequence || identity !== generation) return
@@ -158,6 +172,7 @@ watch(
     requestSequence++
     services.value = []
     servers.value = []
+    deployRepos.value = []
     modalOpen.value = false
     deleteOpen.value = false
     if (session.user && !session.isNetworkError) void load()
@@ -192,23 +207,67 @@ const form = ref({
   name: '',
   template: '',
   serverId: '',
-  scriptPackage: '',
   deployScript: 'deploy.sh' as StackServiceDeployScript,
   replicas: '1',
+  deployRepoId: '',
+  templateMode: 'input' as StackServiceTemplateMode,
+  templatePath: '',
+  templateCommit: '',
+  scriptPaths: [] as string[],
 })
-const formErrors = ref({ name: '', template: '', serverId: '', scriptPackage: '', replicas: '' })
+const formErrors = ref({ name: '', template: '', serverId: '', scriptPaths: '', replicas: '' })
+const deployRepoOptions = computed(() =>
+  deployRepos.value.map((repo) => ({
+    value: repo.id,
+    label: `${repo.name} (${repo.appUser})`,
+  })),
+)
 const templateHint = computed(() => {
   const selected = servers.value.find((s) => s.id === form.value.serverId)
   const node = selected ? serverLabel(selected.id) : '<docker swarm node>'
   const username = selected?.appUser || '<username>'
   const rawName = form.value.name.trim()
-  const stackPath = rawName ? rawName.replace(/-/g, '/') : '<stack name>'
+  const stackPath = rawName ? rawName.replace(/-/g, '/') : '<stack path>'
   return `模板实例化成 ${node} 节点的 /home/${username}/stack/${stackPath}/compose.yaml`
 })
 
+function fileBaseName(path: string): string {
+  const parts = (path || '').split('/')
+  return parts[parts.length - 1] || path
+}
+
+function isSelectableScriptPath(path: string): boolean {
+  return form.value.deployScript === 'deploy.sh'
+    ? fileBaseName(path) === 'deploy.sh'
+    : ['start.sh', 'stop.sh'].includes(fileBaseName(path))
+}
+
+function syncDefaultDeployRepo(force = false): void {
+  const srv = servers.value.find((s) => s.id === form.value.serverId)
+  const match = srv ? deployRepos.value.find((repo) => repo.appUser === srv.appUser) : undefined
+  if (!match) return
+  if (force || !form.value.deployRepoId || !deployRepos.value.some((repo) => repo.id === form.value.deployRepoId)) {
+    form.value.deployRepoId = match.id
+  }
+}
+
+function onServerChanged(): void {
+  resetSwarmNodes()
+  const srv = servers.value.find((s) => s.id === form.value.serverId)
+  const match = srv ? deployRepos.value.find((repo) => repo.appUser === srv.appUser) : undefined
+  if (match) form.value.deployRepoId = match.id
+  else if (form.value.deployRepoId && !deployRepos.value.some((repo) => repo.id === form.value.deployRepoId)) form.value.deployRepoId = ''
+}
+
+function onDeployRepoChanged(): void {
+  form.value.templatePath = ''
+  form.value.templateCommit = ''
+  form.value.scriptPaths = []
+  formErrors.value.scriptPaths = ''
+}
 
 function clearErrors(): void {
-  formErrors.value = { name: '', template: '', serverId: '', scriptPackage: '', replicas: '' }
+  formErrors.value = { name: '', template: '', serverId: '', scriptPaths: '', replicas: '' }
 }
 
 function openAddModal(): void {
@@ -218,11 +277,17 @@ function openAddModal(): void {
     name: '',
     template: '',
     serverId: stackServers.value[0]?.id ?? '',
-    scriptPackage: '',
     deployScript: 'deploy.sh',
     replicas: '1',
+    deployRepoId: '',
+    templateMode: 'input',
+    templatePath: '',
+    templateCommit: '',
+    scriptPaths: [],
   }
   resetSwarmNodes()
+  pickerOpen.value = false
+  syncDefaultDeployRepo(true)
   clearErrors()
   formBanner.value = ''
   modalOpen.value = true
@@ -231,15 +296,26 @@ function openAddModal(): void {
 function openEditModal(item: StackServiceRecord): void {
   modalMode.value = 'edit'
   editingId.value = item.id
+  const existingPaths = item.scriptPaths && item.scriptPaths.length
+    ? [...item.scriptPaths]
+    : item.scriptPackage && /^(deploy\.sh|start\.sh|stop\.sh)$/.test(fileBaseName(item.scriptPackage))
+      ? [item.scriptPackage]
+      : []
   form.value = {
     name: item.name,
     template: item.template,
     serverId: item.serverId,
-    scriptPackage: item.scriptPackage,
     deployScript: item.deployScript,
     replicas: item.replicas || '1',
+    deployRepoId: item.deployRepoId || '',
+    templateMode: item.templateMode === 'read' ? 'read' : 'input',
+    templatePath: item.templatePath || '',
+    templateCommit: item.templateCommit || '',
+    scriptPaths: existingPaths.filter(isSelectableScriptPath),
   }
   resetSwarmNodes()
+  pickerOpen.value = false
+  syncDefaultDeployRepo(false)
   clearErrors()
   formBanner.value = ''
   modalOpen.value = true
@@ -248,6 +324,33 @@ function openEditModal(item: StackServiceRecord): void {
 function closeModal(): void {
   if (saving.value) return
   modalOpen.value = false
+  pickerOpen.value = false
+  nodeDialogOpen.value = false
+}
+
+function onDeployScriptChanged(): void {
+  form.value.scriptPaths = []
+  formErrors.value.scriptPaths = ''
+}
+
+function validateScriptSelection(paths: string[]): string {
+  if (paths.length === 0) return t('stackServices.errScriptPathsRequired')
+  if (form.value.deployScript === 'deploy.sh') {
+    if (paths.length !== 1 || fileBaseName(paths[0]!) !== 'deploy.sh') {
+      return t('stackServices.errDeployScriptSingle')
+    }
+    return ''
+  }
+  let starts = 0
+  let stops = 0
+  for (const p of paths) {
+    const base = fileBaseName(p)
+    if (base === 'start.sh') starts++
+    else if (base === 'stop.sh') stops++
+    else return t('stackServices.errDeployScriptPair')
+  }
+  if (starts !== 1 || stops !== 1) return t('stackServices.errDeployScriptPair')
+  return ''
 }
 
 function validateForm(): boolean {
@@ -273,12 +376,9 @@ function validateForm(): boolean {
     formErrors.value.replicas = t('stackServices.errReplicasInvalid')
     ok = false
   }
-  const scriptPackage = form.value.scriptPackage.trim()
-  if (!scriptPackage) {
-    formErrors.value.scriptPackage = t('stackServices.errScriptPackageRequired')
-    ok = false
-  } else if (scriptPackage === '.' || scriptPackage === '..' || /[\\/\r\n]/.test(scriptPackage) || scriptPackage.includes('\u0000')) {
-    formErrors.value.scriptPackage = t('stackServices.errScriptPackageInvalid')
+  const scriptError = validateScriptSelection(form.value.scriptPaths)
+  if (scriptError) {
+    formErrors.value.scriptPaths = scriptError
     ok = false
   }
   return ok
@@ -289,13 +389,19 @@ async function handleSubmit(): Promise<void> {
   saving.value = true
   formBanner.value = ''
   const identity = generation
+  const scriptPaths = form.value.scriptPaths.map((p) => p.trim()).filter(Boolean)
   const input: StackServiceInput = {
     name: form.value.name.trim(),
     template: form.value.template.replace(/\r\n?/g, '\n'),
     serverId: form.value.serverId,
-    scriptPackage: form.value.scriptPackage.trim(),
+    scriptPackage: scriptPaths[0] ?? '',
     deployScript: form.value.deployScript,
     replicas: form.value.replicas.trim(),
+    deployRepoId: form.value.deployRepoId,
+    templateMode: form.value.templateMode,
+    templatePath: form.value.templateMode === 'read' ? form.value.templatePath : '',
+    templateCommit: form.value.templateMode === 'read' ? form.value.templateCommit : '',
+    scriptPaths,
   }
   try {
     if (modalMode.value === 'add') {
@@ -318,6 +424,120 @@ async function handleSubmit(): Promise<void> {
   }
 }
 
+// ─── deployment repository file picker (template / scripts) ─────────────────
+
+const pickerOpen = ref(false)
+const pickerMode = ref<'template' | 'script'>('template')
+const pickerLoading = ref(false)
+const pickerBusy = ref(false)
+const pickerError = ref('')
+const pickerFiles = ref<DeploymentRepositoryFile[]>([])
+const pickerSelected = ref<string[]>([])
+const pickerCommit = ref('')
+const pickerFilteredFiles = computed(() => {
+  const list = pickerFiles.value.slice().sort((a, b) => a.path.localeCompare(b.path))
+  const nameOf = (file: DeploymentRepositoryFile) => file.name || fileBaseName(file.path)
+  if (pickerMode.value === 'template') return list.filter((file) => /\.(yaml|yml)$/i.test(nameOf(file)))
+  if (form.value.deployScript === 'deploy.sh') return list.filter((file) => nameOf(file) === 'deploy.sh')
+  return list.filter((file) => nameOf(file) === 'start.sh' || nameOf(file) === 'stop.sh')
+})
+
+async function openFilePicker(mode: 'template' | 'script'): Promise<void> {
+  const repoId = form.value.deployRepoId
+  if (!repoId) {
+    toast.error(t('stackServices.errDeployRepoRequired'))
+    return
+  }
+  pickerMode.value = mode
+  pickerOpen.value = true
+  pickerLoading.value = true
+  pickerBusy.value = false
+  pickerError.value = ''
+  pickerFiles.value = []
+  pickerCommit.value = ''
+  pickerSelected.value = mode === 'template'
+    ? (form.value.templatePath ? [form.value.templatePath] : [])
+    : [...form.value.scriptPaths]
+  const identity = generation
+  try {
+    const res = await listDeploymentRepositoryFiles(repoId, requestOptions())
+    if (identity !== generation) return
+    pickerFiles.value = res.files ?? []
+    pickerCommit.value = res.commit || ''
+    pickerSelected.value = pickerSelected.value.filter((p) => pickerFiles.value.some((f) => f.path === p))
+  } catch (err) {
+    if (identity !== generation) return
+    pickerError.value = errorDetail(err, t('stackServices.errReadRepository'))
+  } finally {
+    if (identity === generation) pickerLoading.value = false
+  }
+}
+
+function closeFilePicker(): void {
+  if (pickerBusy.value) return
+  pickerOpen.value = false
+}
+
+function togglePickerFile(path: string): void {
+  if (pickerMode.value === 'template') return
+  if (form.value.deployScript === 'deploy.sh') {
+    pickerSelected.value = pickerSelected.value.includes(path) ? [] : [path]
+    return
+  }
+  if (pickerSelected.value.includes(path)) {
+    pickerSelected.value = pickerSelected.value.filter((item) => item !== path)
+    return
+  }
+  const base = fileBaseName(path)
+  const rest = pickerSelected.value.filter((item) => fileBaseName(item) !== base)
+  pickerSelected.value = [...rest, path]
+}
+
+async function selectTemplateFile(path: string): Promise<void> {
+  if (pickerBusy.value) return
+  const repoId = form.value.deployRepoId
+  if (!repoId) return
+  const identity = generation
+  pickerBusy.value = true
+  pickerError.value = ''
+  try {
+    const blob = await readDeploymentRepositoryFile(repoId, path, requestOptions())
+    if (identity !== generation) return
+    if (blob.binary) {
+      pickerError.value = t('stackServices.errTemplateBinary')
+      return
+    }
+    form.value.template = blob.content
+    form.value.templateMode = 'read'
+    form.value.templatePath = path
+    form.value.templateCommit = blob.commit || pickerCommit.value
+    pickerOpen.value = false
+  } catch (err) {
+    if (identity !== generation) return
+    pickerError.value = errorDetail(err, t('stackServices.errReadTemplate'))
+  } finally {
+    if (identity === generation) pickerBusy.value = false
+  }
+}
+
+function confirmScriptPicker(): void {
+  const err = validateScriptSelection(pickerSelected.value)
+  if (err) {
+    pickerError.value = err
+    return
+  }
+  form.value.scriptPaths = [...pickerSelected.value]
+  formErrors.value.scriptPaths = ''
+  pickerOpen.value = false
+}
+
+function onTemplateModeChange(): void {
+  if (form.value.templateMode === 'input') {
+    form.value.templatePath = ''
+    form.value.templateCommit = ''
+  }
+}
+
 // ─── Swarm nodes: fetch / select / set deployment target labels ─────────────
 
 const swarmNodes = ref<DockerStackNode[]>([])
@@ -325,7 +545,8 @@ const allSwarmNodes = ref<DockerStackNode[]>([])
 const selectedNodeIds = ref<string[]>([])
 const nodesFetched = ref(false)
 const loadingSwarmNodes = ref(false)
-const nodePickerOpen = ref(false)
+const nodeDialogOpen = ref(false)
+const nodeFetchError = ref('')
 const nodeQuery = ref('')
 const labelBusy = ref(false)
 
@@ -362,8 +583,19 @@ function resetSwarmNodes(): void {
   allSwarmNodes.value = []
   selectedNodeIds.value = []
   nodesFetched.value = false
-  nodePickerOpen.value = false
+  nodeDialogOpen.value = false
+  nodeFetchError.value = ''
   nodeQuery.value = ''
+}
+
+function openSwarmNodeDialog(): void {
+  if (!form.value.serverId) {
+    toast.error(t('stackServices.fetchNodesFailed'), { detail: t('stackServices.errServerRequiredForNodes') })
+    return
+  }
+  nodeDialogOpen.value = true
+  nodeFetchError.value = ''
+  void fetchSwarmNodes()
 }
 
 async function fetchSwarmNodes(): Promise<void> {
@@ -373,6 +605,7 @@ async function fetchSwarmNodes(): Promise<void> {
   }
   const identity = generation
   loadingSwarmNodes.value = true
+  nodeFetchError.value = ''
   try {
     const result = await getServerStackApiNodes(form.value.serverId, requestOptions(), true)
     if (identity !== generation) return
@@ -390,10 +623,10 @@ async function fetchSwarmNodes(): Promise<void> {
     selectedNodeIds.value = []
     nodesFetched.value = true
     nodeQuery.value = ''
-    nodePickerOpen.value = swarmNodes.value.length > 0
   } catch (err) {
     if (identity !== generation) return
-    toast.error(t('stackServices.fetchNodesFailed'), { detail: errorDetail(err, t('stackServices.errActionRetry')) })
+    nodeFetchError.value = errorDetail(err, t('stackServices.errActionRetry'))
+    toast.error(t('stackServices.fetchNodesFailed'), { detail: nodeFetchError.value })
   } finally {
     if (identity === generation) loadingSwarmNodes.value = false
   }
@@ -571,7 +804,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
             <tr v-for="item in services" :key="item.id">
               <td class="mono ss-name">{{ item.name }}</td>
               <td>{{ serverLabel(item.serverId) }}</td>
-              <td class="mono">{{ item.scriptPackage }}</td>
+              <td class="mono">{{ item.scriptPaths?.length ? item.scriptPaths.join(', ') : item.scriptPackage }}</td>
               <td class="mono">{{ item.deployScript }}</td>
               <td class="ss-actions">
                 <button type="button" class="btn-ghost btn-action" data-action="push" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'push')">{{ t('stackServices.actionPush') }}</button>
@@ -594,45 +827,59 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
           </h3>
           <div v-if="formBanner" class="banner banner--error" role="alert">{{ formBanner }}</div>
           <form class="ss-form" @submit.prevent="handleSubmit">
-            <label class="field">
-              <span class="field-label">{{ t('stackServices.fieldName') }}</span>
-              <input v-model="form.name" class="field-input" type="text" autocomplete="off" />
+            <div class="ss-row ss-row--top">
+              <label class="ss-inline-field ss-name-field">
+                <span class="field-label">{{ t('stackServices.fieldName') }}</span>
+                <input v-model="form.name" class="field-input" type="text" autocomplete="off" />
+              </label>
+              <div class="ss-replicas-block">
+                <span class="replicas-text">
+                  <span class="field-label">{{ t('stackServices.fieldReplicas') }}</span>
+                  <span class="field-hint replicas-hint">{{ t('stackServices.fieldReplicasHint') }} <code v-pre>{{ svc_replicas }}</code></span>
+                </span>
+                <input v-model="form.replicas" class="field-input input-replicas" type="text" maxlength="4" inputmode="numeric" autocomplete="off" />
+              </div>
+            </div>
+            <div v-if="formErrors.name || formErrors.replicas" class="ss-row-errors">
               <span v-if="formErrors.name" class="field-error">{{ formErrors.name }}</span>
-            </label>
+              <span v-if="formErrors.replicas" class="field-error replicas-error">{{ formErrors.replicas }}</span>
+            </div>
 
-            <label class="field">
-              <span class="field-label">{{ t('stackServices.fieldTemplate') }}</span>
-              <p class="field-hint template-hint">{{ templateHint }}</p>
-              <textarea
-                v-model="form.template"
-                class="field-input ss-template"
-                rows="20"
-                :placeholder="t('stackServices.templatePlaceholder')"
-                spellcheck="false"
-              />
-              <span v-if="formErrors.template" class="field-error">{{ formErrors.template }}</span>
-            </label>
-
-            <div class="field">
-              <span class="field-label">{{ t('stackServices.fieldServer') }}</span>
-              <div class="target-row">
+            <div class="ss-row ss-row--inline">
+              <span class="field-label ss-inline-label">{{ t('stackServices.fieldServer') }}</span>
+              <div class="ss-row-controls target-row">
                 <AppSelect
                   v-model="form.serverId"
                   :options="serverOptions"
                   :placeholder="t('stackServices.selectServer')"
                   min-width="0"
                   portal
-                  @change="resetSwarmNodes"
+                  @change="onServerChanged"
                 />
-                <button type="button" class="btn-ghost fetch-nodes-btn" :disabled="loadingSwarmNodes || !form.serverId" @click="fetchSwarmNodes">
+                <button type="button" class="btn-ghost fetch-nodes-btn" :disabled="loadingSwarmNodes || !form.serverId" @click="openSwarmNodeDialog">
                   {{ loadingSwarmNodes ? t('stackServices.fetchingSwarmNodes') : t('stackServices.fetchSwarmNodes') }}
                 </button>
               </div>
-              <span v-if="stackServers.length === 0" class="field-hint">{{ t('stackServices.noStackServers') }}</span>
-              <span v-if="formErrors.serverId" class="field-error">{{ formErrors.serverId }}</span>
             </div>
+            <span v-if="stackServers.length === 0" class="field-hint">{{ t('stackServices.noStackServers') }}</span>
+            <span v-if="formErrors.serverId" class="field-error">{{ formErrors.serverId }}</span>
 
-            <div v-if="nodesFetched" class="field target-nodes-field">
+            <div class="ss-row ss-row--inline">
+              <span class="field-label ss-inline-label">{{ t('stackServices.fieldDeployRepo') }}</span>
+              <div class="ss-row-controls">
+                <AppSelect
+                  v-model="form.deployRepoId"
+                  :options="deployRepoOptions"
+                  :placeholder="t('stackServices.selectDeployRepo')"
+                  min-width="0"
+                  portal
+                  @change="onDeployRepoChanged"
+                />
+              </div>
+            </div>
+            <span v-if="deployRepos.length === 0" class="field-hint">{{ t('stackServices.noDeployRepos') }}</span>
+
+            <div v-if="nodesFetched || deploymentTargetNodes.length" class="field target-nodes-field">
               <span class="field-label">{{ t('stackServices.targetNodesTitle') }}</span>
               <div v-if="deploymentTargetNodes.length" class="target-node-list">
                 <button
@@ -648,52 +895,43 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
               </div>
               <span v-else class="field-hint">{{ t('stackServices.targetNodesEmpty') }}</span>
             </div>
-            <template v-if="nodesFetched">
-              <div class="field">
-                <span class="field-label">{{ t('stackServices.fieldNodeLabels') }}</span>
-                <div class="node-select">
-                  <button type="button" class="node-select-trigger" :aria-expanded="nodePickerOpen" @click="nodePickerOpen = !nodePickerOpen">
-                    <span>{{ selectedNodeIds.length ? t('stackServices.selectedNodes', { n: selectedNodeIds.length }) : t('stackServices.selectNodes') }}</span>
-                    <span aria-hidden="true">▾</span>
-                  </button>
-                  <div v-if="nodePickerOpen" class="node-select-menu" role="listbox" aria-multiselectable="true">
-                    <input
-                      v-model="nodeQuery"
-                      type="search"
-                      class="node-search-input"
-                      :placeholder="t('stackServices.nodeSearchPlaceholder')"
-                      :aria-label="t('stackServices.nodeSearchPlaceholder')"
-                      autocomplete="off"
-                    />
-                    <label v-for="item in filteredSwarmNodes" :key="item.nodeId" class="node-option">
-                      <input type="checkbox" :checked="selectedNodeIds.includes(item.nodeId)" @change="toggleNodeSelection(item.nodeId, $event)" />
-                      <span class="mono">{{ item.hostname || item.nodeId }}</span>
-                      <span class="mono node-ip">{{ item.nodeIp }}</span>
-                      <span v-if="item.labels?.stack" class="node-label-tag">stack={{ item.labels.stack }}</span>
-                    </label>
-                    <p v-if="swarmNodes.length === 0" class="field-hint">{{ t('stackServices.noWorkerNodes') }}</p>
-                    <p v-else-if="filteredSwarmNodes.length === 0" class="field-hint">{{ t('stackServices.noMatchingNodes') }}</p>
-                  </div>
-                </div>
-              </div>
-              <div class="node-result-box">
-                <span v-if="selectedSwarmNodes.length === 0" class="field-hint">{{ t('stackServices.noNodesSelected') }}</span>
-                <span v-for="item in selectedSwarmNodes" :key="item.nodeId" class="selected-node-tag mono">{{ item.hostname }} ({{ item.nodeIp }})</span>
-              </div>
-              <div class="node-label-actions">
-                <button type="button" class="btn-ghost btn-action--primary" :disabled="!canApplyNodeLabels" @click="applyNodeLabels('add')">{{ t('stackServices.setDeployTarget') }}</button>
-                <button type="button" class="btn-ghost" :disabled="!canApplyNodeLabels" @click="applyNodeLabels('remove')">{{ t('stackServices.cancelDeployTarget') }}</button>
-              </div>
-            </template>
-
-            <label class="field">
-              <span class="field-label">{{ t('stackServices.fieldScriptPackage') }}</span>
-              <input v-model="form.scriptPackage" class="field-input" type="text" autocomplete="off" />
-              <span v-if="formErrors.scriptPackage" class="field-error">{{ formErrors.scriptPackage }}</span>
-            </label>
 
             <div class="field">
-              <span class="field-label">{{ t('stackServices.fieldDeployScript') }}</span>
+              <div class="template-mode-row">
+                <span class="field-label">{{ t('stackServices.fieldTemplate') }}</span>
+                <div class="template-mode-radios" role="radiogroup" :aria-label="t('stackServices.fieldTemplate')">
+                  <label class="deploy-option" :class="{ 'deploy-option--active': form.templateMode === 'input' }">
+                    <input v-model="form.templateMode" type="radio" name="templateMode" value="input" @change="onTemplateModeChange" />
+                    <span>{{ t('stackServices.templateModeInput') }}</span>
+                  </label>
+                  <label class="deploy-option" :class="{ 'deploy-option--active': form.templateMode === 'read' }">
+                    <input v-model="form.templateMode" type="radio" name="templateMode" value="read" @change="onTemplateModeChange" />
+                    <span>{{ t('stackServices.templateModeRead') }}</span>
+                  </label>
+                  <button
+                    type="button"
+                    class="btn-ghost read-template-btn"
+                    :disabled="form.templateMode !== 'read' || !form.deployRepoId"
+                    @click="openFilePicker('template')"
+                  >{{ t('stackServices.readTemplate') }}</button>
+                </div>
+              </div>
+              <p class="field-hint template-hint">
+                <span>{{ templateHint }}</span>
+                <span v-if="form.templateMode === 'read' && form.templateCommit" class="template-commit mono"> {{ t('stackServices.templateCommit', { sha: form.templateCommit }) }}</span>
+              </p>
+              <textarea
+                v-model="form.template"
+                class="field-input ss-template"
+                rows="20"
+                :placeholder="t('stackServices.templatePlaceholder')"
+                spellcheck="false"
+              />
+              <span v-if="formErrors.template" class="field-error">{{ formErrors.template }}</span>
+            </div>
+
+            <div class="ss-row ss-row--inline">
+              <span class="field-label ss-inline-label">{{ t('stackServices.fieldDeployScript') }}</span>
               <div class="deploy-options">
                 <label
                   v-for="opt in deployScriptOptions"
@@ -701,20 +939,28 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
                   class="deploy-option"
                   :class="{ 'deploy-option--active': form.deployScript === opt.value }"
                 >
-                  <input v-model="form.deployScript" type="radio" name="deployScript" :value="opt.value" />
+                  <input v-model="form.deployScript" type="radio" name="deployScript" :value="opt.value" @change="onDeployScriptChanged" />
                   <span class="mono">{{ opt.label }}</span>
                 </label>
               </div>
             </div>
 
-            <label class="field field--replicas">
-              <span class="replicas-text">
-                <span class="field-label">{{ t('stackServices.fieldReplicas') }}</span>
-                <span class="field-hint replicas-hint">{{ t('stackServices.fieldReplicasHint') }} <code v-pre>{{ svc_replicas }}</code></span>
-              </span>
-              <input v-model="form.replicas" class="field-input input-replicas" type="text" maxlength="4" inputmode="numeric" autocomplete="off" />
-              <span v-if="formErrors.replicas" class="field-error replicas-error">{{ formErrors.replicas }}</span>
-            </label>
+            <div class="field ss-script-field">
+              <span class="field-label">{{ t('stackServices.fieldScriptPackage') }}</span>
+              <div class="script-picker-row">
+                <button
+                  type="button"
+                  class="btn-ghost specify-script-btn"
+                  :disabled="!form.deployRepoId"
+                  @click="openFilePicker('script')"
+                >{{ t('stackServices.specifyScript') }}</button>
+                <div v-if="form.scriptPaths.length" class="selected-script-list">
+                  <span v-for="p in form.scriptPaths" :key="p" class="selected-script-tag mono">{{ p }}</span>
+                </div>
+                <span v-else class="field-hint">{{ t('stackServices.noScriptSelected') }}</span>
+              </div>
+              <span v-if="formErrors.scriptPaths" class="field-error">{{ formErrors.scriptPaths }}</span>
+            </div>
 
             <div class="modal-actions">
               <button type="button" class="btn-ghost" :disabled="saving" @click="closeModal">{{ t('stackServices.cancel') }}</button>
@@ -723,6 +969,90 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
               </button>
             </div>
           </form>
+        </div>
+      </div>
+
+      <div v-if="pickerOpen" class="modal-backdrop modal-backdrop--nested">
+        <div class="modal picker-modal" role="dialog" aria-modal="true" aria-labelledby="stack-service-picker-title">
+          <h3 id="stack-service-picker-title" class="modal-title">
+            {{ pickerMode === 'template' ? t('stackServices.templateFilePickerTitle') : t('stackServices.scriptFilePickerTitle') }}
+          </h3>
+          <div v-if="pickerError" class="banner banner--error" role="alert">{{ pickerError }}</div>
+          <div v-if="pickerLoading" class="field-hint">{{ t('stackServices.loadingRepositoryFiles') }}</div>
+          <div v-else-if="pickerFilteredFiles.length === 0" class="field-hint">
+            {{ pickerMode === 'template' ? t('stackServices.noTemplateFiles') : t('stackServices.noScriptFiles') }}
+          </div>
+          <div v-else class="picker-list">
+            <template v-if="pickerMode === 'template'">
+              <button
+                v-for="file in pickerFilteredFiles"
+                :key="file.path"
+                type="button"
+                class="picker-file picker-file--button"
+                :disabled="pickerBusy"
+                @click="selectTemplateFile(file.path)"
+              >
+                <span class="mono">{{ file.path }}</span>
+              </button>
+            </template>
+            <template v-else>
+              <label v-for="file in pickerFilteredFiles" :key="file.path" class="picker-file">
+                <input
+                  :type="form.deployScript === 'deploy.sh' ? 'radio' : 'checkbox'"
+                  name="stack-service-script-picker"
+                  :checked="pickerSelected.includes(file.path)"
+                  @change="togglePickerFile(file.path)"
+                />
+                <span class="mono">{{ file.path }}</span>
+              </label>
+            </template>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn-ghost" :disabled="pickerBusy" @click="closeFilePicker">{{ t('stackServices.cancel') }}</button>
+            <button v-if="pickerMode === 'script'" type="button" class="btn-primary" :disabled="pickerBusy" @click="confirmScriptPicker">{{ t('stackServices.confirm') }}</button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="nodeDialogOpen" class="modal-backdrop modal-backdrop--nested">
+        <div class="modal node-dialog" role="dialog" aria-modal="true" aria-labelledby="stack-service-node-dialog-title">
+          <div class="node-dialog-head">
+            <h3 id="stack-service-node-dialog-title" class="modal-title">{{ t('stackServices.nodeDialogTitle') }}</h3>
+            <button type="button" class="btn-ghost" :aria-label="t('stackServices.close')" @click="nodeDialogOpen = false">{{ t('stackServices.close') }}</button>
+          </div>
+          <div v-if="nodeFetchError" class="banner banner--error" role="alert">{{ nodeFetchError }}</div>
+          <div class="field">
+            <span class="field-label">{{ t('stackServices.fieldNodeLabels') }}</span>
+            <div v-if="loadingSwarmNodes" class="field-hint">{{ t('stackServices.fetchingSwarmNodes') }}</div>
+            <div v-else class="node-select node-select--dialog">
+              <div class="node-select-menu node-select-menu--dialog" role="listbox" aria-multiselectable="true">
+                <input
+                  v-model="nodeQuery"
+                  type="search"
+                  class="node-search-input"
+                  :placeholder="t('stackServices.nodeSearchPlaceholder')"
+                  :aria-label="t('stackServices.nodeSearchPlaceholder')"
+                  autocomplete="off"
+                />
+                <label v-for="item in filteredSwarmNodes" :key="item.nodeId" class="node-option">
+                  <input type="checkbox" :checked="selectedNodeIds.includes(item.nodeId)" @change="toggleNodeSelection(item.nodeId, $event)" />
+                  <span class="mono">{{ item.hostname || item.nodeId }}</span>
+                  <span class="mono node-ip">{{ item.nodeIp }}</span>
+                  <span v-if="item.labels?.stack" class="node-label-tag">stack={{ item.labels.stack }}</span>
+                </label>
+                <p v-if="swarmNodes.length === 0" class="field-hint">{{ t('stackServices.noWorkerNodes') }}</p>
+                <p v-else-if="filteredSwarmNodes.length === 0" class="field-hint">{{ t('stackServices.noMatchingNodes') }}</p>
+              </div>
+            </div>
+          </div>
+          <div class="node-result-box">
+            <span v-if="selectedSwarmNodes.length === 0" class="field-hint">{{ t('stackServices.noNodesSelected') }}</span>
+            <span v-for="item in selectedSwarmNodes" :key="item.nodeId" class="selected-node-tag mono">{{ item.hostname }} ({{ item.nodeIp }})</span>
+          </div>
+          <div class="node-label-actions">
+            <button type="button" class="btn-ghost btn-action--primary" :disabled="!canApplyNodeLabels" @click="applyNodeLabels('add')">{{ t('stackServices.setDeployTarget') }}</button>
+            <button type="button" class="btn-ghost" :disabled="!canApplyNodeLabels" @click="applyNodeLabels('remove')">{{ t('stackServices.cancelDeployTarget') }}</button>
+          </div>
         </div>
       </div>
 
@@ -1044,6 +1374,188 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   background: var(--color-inset);
   border: 1px solid var(--color-border);
   border-radius: 4px;
+}
+
+.ss-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.ss-row--top {
+  align-items: center;
+  gap: 12px;
+}
+.ss-name-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.ss-name-field .field-label,
+.ss-inline-label,
+.ss-replicas-block .field-label {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.ss-name-field .field-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ss-replicas-block {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+.ss-replicas-block .replicas-text {
+  align-items: flex-end;
+  text-align: right;
+  grid-column: auto;
+  grid-row: auto;
+}
+.ss-replicas-block .replicas-hint {
+  white-space: nowrap;
+}
+.ss-replicas-block .input-replicas {
+  width: 6ch;
+  max-width: 6ch;
+  min-width: 6ch;
+  height: auto;
+  min-height: 34px;
+  align-self: stretch;
+  grid-column: auto;
+  grid-row: auto;
+}
+.ss-row-errors {
+  display: flex;
+  gap: 12px;
+  margin-top: -8px;
+}
+.ss-row--inline {
+  gap: 10px;
+}
+.ss-row-controls {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+}
+.ss-row-controls :deep(.app-select) {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+}
+.template-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.template-mode-radios {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.read-template-btn {
+  min-height: 30px;
+}
+.template-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
+.template-hint > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.template-commit {
+  flex: 0 0 auto;
+  color: var(--color-primary);
+  white-space: nowrap;
+}
+.script-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.selected-script-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.selected-script-tag {
+  padding: 3px 8px;
+  font-size: var(--text-micro);
+  color: var(--color-text);
+  background: var(--color-inset);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+}
+.modal-backdrop--nested {
+  z-index: 110;
+}
+.node-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.picker-modal {
+  max-width: min(640px, 92vw);
+}
+.picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-card);
+}
+.picker-file {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  font-size: var(--text-label);
+  color: var(--color-text);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+.picker-file:hover {
+  background: var(--color-card-2);
+}
+.picker-file--button {
+  font: inherit;
+}
+.picker-file input {
+  accent-color: var(--color-primary);
+}
+.node-dialog {
+  max-width: min(720px, 94vw);
+}
+.node-select-menu--dialog {
+  margin-top: 0;
+  max-height: 360px;
 }
 .field--replicas {
   display: grid;

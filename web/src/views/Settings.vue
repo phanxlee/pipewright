@@ -17,6 +17,10 @@ const allGroups = computed(() => [
     sections: [
       { path: "/settings/kubernetes", label: "Kubernetes" },
       {
+        path: "/settings/deployment-repos",
+        label: t("settingsHub.navDeploymentRepos"),
+      },
+      {
         path: "/settings/dns-providers",
         label: t("settingsHub.navDnsProviders"),
       },

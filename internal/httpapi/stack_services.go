@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -13,37 +15,56 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/huangchengsir/pipewright/internal/audit"
+	"github.com/huangchengsir/pipewright/internal/store"
 	"github.com/huangchengsir/pipewright/internal/target"
 	"github.com/moby/moby/client"
 )
 
 var (
-	reStackServiceName      = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
-	stackServiceDeployModes = map[string]bool{"deploy.sh": true, "start.sh/stop.sh": true}
-	stackServiceActionOps   = map[string]bool{"push": true, "validate": true, "deploy": true}
-	reStackServiceJinjaVar  = regexp.MustCompile(`\{\{-?\s*svc_replicas\s*-?\}\}`)
+	reStackServiceName        = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+	reStackServiceScriptPath  = regexp.MustCompile(`^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$`)
+	stackServiceDeployModes   = map[string]bool{"deploy.sh": true, "start.sh/stop.sh": true}
+	stackServiceTemplateModes = map[string]bool{"input": true, "read": true}
+	stackServiceActionOps     = map[string]bool{"push": true, "validate": true, "deploy": true}
+	reStackServiceJinjaVar    = regexp.MustCompile(`\{\{-?\s*svc_replicas\s*-?\}\}`)
 )
 
 type stackServiceRecord struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Template      string `json:"template"`
-	ServerID      string `json:"serverId"`
-	ScriptPackage string `json:"scriptPackage"`
-	DeployScript  string `json:"deployScript"`
-	Replicas      string `json:"replicas"`
-	CreatedAt     string `json:"createdAt"`
-	UpdatedAt     string `json:"updatedAt"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Template       string   `json:"template"`
+	ServerID       string   `json:"serverId"`
+	ScriptPackage  string   `json:"scriptPackage"`
+	DeployScript   string   `json:"deployScript"`
+	Replicas       string   `json:"replicas"`
+	DeployRepoID   string   `json:"deployRepoId"`
+	TemplateMode   string   `json:"templateMode"`
+	TemplatePath   string   `json:"templatePath"`
+	TemplateCommit string   `json:"templateCommit"`
+	ScriptPaths    []string `json:"scriptPaths"`
+	CreatedAt      string   `json:"createdAt"`
+	UpdatedAt      string   `json:"updatedAt"`
 }
 
 type stackServiceInput struct {
-	Name          string `json:"name"`
-	Template      string `json:"template"`
-	ServerID      string `json:"serverId"`
-	ScriptPackage string `json:"scriptPackage"`
-	DeployScript  string `json:"deployScript"`
-	Replicas      string `json:"replicas"`
+	Name           string   `json:"name"`
+	Template       string   `json:"template"`
+	ServerID       string   `json:"serverId"`
+	ScriptPackage  string   `json:"scriptPackage"`
+	DeployScript   string   `json:"deployScript"`
+	Replicas       string   `json:"replicas"`
+	DeployRepoID   string   `json:"deployRepoId"`
+	TemplateMode   string   `json:"templateMode"`
+	TemplatePath   string   `json:"templatePath"`
+	TemplateCommit string   `json:"templateCommit"`
+	ScriptPaths    []string `json:"scriptPaths"`
 }
+
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+func isForeignKeyErr(err error) bool { return store.IsForeignKeyErr(err) }
 
 type stackServiceStore struct {
 	db *sql.DB
@@ -56,9 +77,40 @@ func newStackServiceStore(db *sql.DB) *stackServiceStore {
 	return &stackServiceStore{db: db}
 }
 
+const stackServiceSelectColumns = `id, name, template, server_id, script_package, deploy_script, replicas,
+	deploy_repo_id, template_mode, template_path, template_commit, script_paths, created_at, updated_at`
+
+func scanStackService(sc scanner) (stackServiceRecord, error) {
+	var rec stackServiceRecord
+	var scriptPathsRaw string
+	err := sc.Scan(&rec.ID, &rec.Name, &rec.Template, &rec.ServerID, &rec.ScriptPackage, &rec.DeployScript, &rec.Replicas,
+		&rec.DeployRepoID, &rec.TemplateMode, &rec.TemplatePath, &rec.TemplateCommit, &scriptPathsRaw, &rec.CreatedAt, &rec.UpdatedAt)
+	if err != nil {
+		return rec, err
+	}
+	if strings.TrimSpace(scriptPathsRaw) != "" {
+		_ = json.Unmarshal([]byte(scriptPathsRaw), &rec.ScriptPaths)
+	}
+	if rec.ScriptPaths == nil {
+		rec.ScriptPaths = []string{}
+	}
+	return rec, nil
+}
+
+func marshalStackServiceScriptPaths(paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(paths)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
 func (s *stackServiceStore) list(ctx context.Context) ([]stackServiceRecord, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, name, template, server_id, script_package, deploy_script, replicas, created_at, updated_at
+		`SELECT `+stackServiceSelectColumns+`
 		 FROM stack_services ORDER BY name, id`)
 	if err != nil {
 		return nil, err
@@ -66,8 +118,8 @@ func (s *stackServiceStore) list(ctx context.Context) ([]stackServiceRecord, err
 	defer func() { _ = rows.Close() }()
 	out := []stackServiceRecord{}
 	for rows.Next() {
-		var rec stackServiceRecord
-		if err := rows.Scan(&rec.ID, &rec.Name, &rec.Template, &rec.ServerID, &rec.ScriptPackage, &rec.DeployScript, &rec.Replicas, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+		rec, err := scanStackService(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, rec)
@@ -76,11 +128,10 @@ func (s *stackServiceStore) list(ctx context.Context) ([]stackServiceRecord, err
 }
 
 func (s *stackServiceStore) get(ctx context.Context, id string) (stackServiceRecord, error) {
-	var rec stackServiceRecord
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, template, server_id, script_package, deploy_script, replicas, created_at, updated_at
-		 FROM stack_services WHERE id=?`, id).
-		Scan(&rec.ID, &rec.Name, &rec.Template, &rec.ServerID, &rec.ScriptPackage, &rec.DeployScript, &rec.Replicas, &rec.CreatedAt, &rec.UpdatedAt)
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+stackServiceSelectColumns+`
+		 FROM stack_services WHERE id=?`, id)
+	rec, err := scanStackService(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rec, sql.ErrNoRows
 	}
@@ -93,11 +144,10 @@ func (s *stackServiceStore) findByServerStack(ctx context.Context, serverID, sta
 	if s == nil {
 		return stackServiceRecord{}, false, nil
 	}
-	var rec stackServiceRecord
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, template, server_id, script_package, deploy_script, replicas, created_at, updated_at
-		 FROM stack_services WHERE server_id=? AND name=? ORDER BY updated_at DESC, id DESC LIMIT 1`, serverID, stackName).
-		Scan(&rec.ID, &rec.Name, &rec.Template, &rec.ServerID, &rec.ScriptPackage, &rec.DeployScript, &rec.Replicas, &rec.CreatedAt, &rec.UpdatedAt)
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+stackServiceSelectColumns+`
+		 FROM stack_services WHERE server_id=? AND name=? ORDER BY updated_at DESC, id DESC LIMIT 1`, serverID, stackName)
+	rec, err := scanStackService(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return stackServiceRecord{}, false, nil
 	}
@@ -107,23 +157,46 @@ func (s *stackServiceStore) findByServerStack(ctx context.Context, serverID, sta
 	return rec, true, nil
 }
 
+func (s *stackServiceStore) deploymentRepoExists(ctx context.Context, id string) (bool, error) {
+	if s == nil || strings.TrimSpace(id) == "" {
+		return true, nil
+	}
+	var one int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM deployment_repositories WHERE id=?`, id).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s *stackServiceStore) create(ctx context.Context, in stackServiceInput) (stackServiceRecord, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	rec := stackServiceRecord{
-		ID:            uuid.NewString(),
-		Name:          in.Name,
-		Template:      in.Template,
-		ServerID:      in.ServerID,
-		ScriptPackage: in.ScriptPackage,
-		DeployScript:  in.DeployScript,
-		Replicas:      in.Replicas,
-		CreatedAt:     now,
-		UpdatedAt:     now,
+		ID:             uuid.NewString(),
+		Name:           in.Name,
+		Template:       in.Template,
+		ServerID:       in.ServerID,
+		ScriptPackage:  in.ScriptPackage,
+		DeployScript:   in.DeployScript,
+		Replicas:       in.Replicas,
+		DeployRepoID:   in.DeployRepoID,
+		TemplateMode:   in.TemplateMode,
+		TemplatePath:   in.TemplatePath,
+		TemplateCommit: in.TemplateCommit,
+		ScriptPaths:    append([]string(nil), in.ScriptPaths...),
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if rec.ScriptPaths == nil {
+		rec.ScriptPaths = []string{}
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO stack_services (id, name, template, server_id, script_package, deploy_script, replicas, created_at, updated_at)
-		 VALUES (?,?,?,?,?,?,?,?,?)`,
-		rec.ID, rec.Name, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas, rec.CreatedAt, rec.UpdatedAt)
+		`INSERT INTO stack_services (id, name, template, server_id, script_package, deploy_script, replicas,
+		 deploy_repo_id, template_mode, template_path, template_commit, script_paths, created_at, updated_at)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		rec.ID, rec.Name, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas,
+		rec.DeployRepoID, rec.TemplateMode, rec.TemplatePath, rec.TemplateCommit,
+		marshalStackServiceScriptPaths(rec.ScriptPaths), rec.CreatedAt, rec.UpdatedAt)
 	if err != nil {
 		return rec, err
 	}
@@ -141,14 +214,25 @@ func (s *stackServiceStore) update(ctx context.Context, id string, in stackServi
 	rec.ScriptPackage = in.ScriptPackage
 	rec.DeployScript = in.DeployScript
 	rec.Replicas = in.Replicas
+	rec.DeployRepoID = in.DeployRepoID
+	rec.TemplateMode = in.TemplateMode
+	rec.TemplatePath = in.TemplatePath
+	rec.TemplateCommit = in.TemplateCommit
+	rec.ScriptPaths = append([]string(nil), in.ScriptPaths...)
+	if rec.ScriptPaths == nil {
+		rec.ScriptPaths = []string{}
+	}
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	_, err = s.db.ExecContext(ctx,
-		`UPDATE stack_services SET name=?, template=?, server_id=?, script_package=?, deploy_script=?, replicas=?, updated_at=? WHERE id=?`,
-		rec.Name, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas, rec.UpdatedAt, id)
+		`UPDATE stack_services SET name=?, template=?, server_id=?, script_package=?, deploy_script=?, replicas=?,
+		 deploy_repo_id=?, template_mode=?, template_path=?, template_commit=?, script_paths=?, updated_at=? WHERE id=?`,
+		rec.Name, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas,
+		rec.DeployRepoID, rec.TemplateMode, rec.TemplatePath, rec.TemplateCommit,
+		marshalStackServiceScriptPaths(rec.ScriptPaths), rec.UpdatedAt, id)
 	if err != nil {
 		return rec, err
 	}
-	return rec, nil
+	return s.get(ctx, id)
 }
 
 func (s *stackServiceStore) delete(ctx context.Context, id string) error {
@@ -163,14 +247,40 @@ func (s *stackServiceStore) delete(ctx context.Context, id string) error {
 	return nil
 }
 
+func normalizeStackServiceScriptPaths(raw []string) ([]string, string) {
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, item := range raw {
+		p := strings.TrimSpace(item)
+		if p == "" {
+			continue
+		}
+		if len(p) > 255 || p == "." || p == ".." || strings.Contains(p, "..") || !reStackServiceScriptPath.MatchString(p) {
+			return nil, "脚本路径非法"
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out, ""
+}
+
 func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string) {
 	in.Name = strings.TrimSpace(in.Name)
 	in.ServerID = strings.TrimSpace(in.ServerID)
 	in.ScriptPackage = strings.TrimSpace(in.ScriptPackage)
 	in.DeployScript = strings.TrimSpace(in.DeployScript)
 	in.Replicas = strings.TrimSpace(in.Replicas)
+	in.DeployRepoID = strings.TrimSpace(in.DeployRepoID)
+	in.TemplateMode = strings.TrimSpace(in.TemplateMode)
+	in.TemplatePath = strings.TrimSpace(in.TemplatePath)
+	in.TemplateCommit = strings.TrimSpace(in.TemplateCommit)
 	if in.Replicas == "" {
 		in.Replicas = "1"
+	}
+	if in.TemplateMode == "" {
+		in.TemplateMode = "input"
 	}
 	// 模板统一以 LF 换行保存(去除 CRLF/CR),避免 Windows 编辑产生 \r\n。
 	in.Template = strings.ReplaceAll(strings.ReplaceAll(in.Template, "\r\n", "\n"), "\r", "\n")
@@ -186,11 +296,61 @@ func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string)
 	if in.ServerID == "" || len(in.ServerID) > 128 {
 		return in, "请选择目标服务器"
 	}
-	if in.ScriptPackage == "" || len(in.ScriptPackage) > 255 || strings.ContainsAny(in.ScriptPackage, "/\\\r\n\x00") || in.ScriptPackage == "." || in.ScriptPackage == ".." {
-		return in, "脚本包文件名非法"
+	if len(in.DeployRepoID) > 64 {
+		return in, "部署仓库 ID 非法"
+	}
+	if !stackServiceTemplateModes[in.TemplateMode] {
+		return in, "模板来源只能选择输入模板或读取模板"
+	}
+	if in.TemplateMode == "input" {
+		in.TemplatePath = ""
+		in.TemplateCommit = ""
+	} else {
+		if len(in.TemplatePath) > 512 || (in.TemplatePath != "" && !reStackServiceScriptPath.MatchString(in.TemplatePath)) {
+			return in, "模板文件路径非法"
+		}
+		if len(in.TemplateCommit) > 64 {
+			return in, "模板 commit hash 非法"
+		}
 	}
 	if !stackServiceDeployModes[in.DeployScript] {
 		return in, "部署脚本只能选择 deploy.sh 或 start.sh/stop.sh"
+	}
+	paths, pathMsg := normalizeStackServiceScriptPaths(in.ScriptPaths)
+	if pathMsg != "" {
+		return in, pathMsg
+	}
+	in.ScriptPaths = paths
+	if len(paths) == 0 {
+		// 兼容历史调用:未选择仓库脚本路径时仍校验旧 scriptPackage 字段。
+		if in.ScriptPackage == "" || len(in.ScriptPackage) > 255 || strings.ContainsAny(in.ScriptPackage, "/\\\r\n\x00") || in.ScriptPackage == "." || in.ScriptPackage == ".." {
+			return in, "脚本包文件名非法"
+		}
+	} else {
+		switch in.DeployScript {
+		case "deploy.sh":
+			if len(paths) != 1 || path.Base(paths[0]) != "deploy.sh" {
+				return in, "部署脚本为 deploy.sh 时必须且只能选择一个 deploy.sh"
+			}
+		case "start.sh/stop.sh":
+			startCount, stopCount := 0, 0
+			for _, p := range paths {
+				switch path.Base(p) {
+				case "start.sh":
+					startCount++
+				case "stop.sh":
+					stopCount++
+				default:
+					return in, "部署脚本为 start.sh/stop.sh 时只能选择 start.sh 和 stop.sh"
+				}
+			}
+			if startCount != 1 || stopCount != 1 {
+				return in, "部署脚本为 start.sh/stop.sh 时必须且只能选择一个 start.sh 和一个 stop.sh"
+			}
+		}
+		if in.ScriptPackage == "" {
+			in.ScriptPackage = paths[0]
+		}
 	}
 	if in.Replicas != "" {
 		if len(in.Replicas) > 4 || !regexp.MustCompile(`^\d+$`).MatchString(in.Replicas) {
@@ -198,6 +358,20 @@ func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string)
 		}
 	}
 	return in, ""
+}
+
+func validateStackServiceDeploymentRepo(ctx context.Context, store *stackServiceStore, deployRepoID string) (int, string) {
+	if strings.TrimSpace(deployRepoID) == "" {
+		return 0, ""
+	}
+	ok, err := store.deploymentRepoExists(ctx, deployRepoID)
+	if err != nil {
+		return http.StatusInternalServerError, "读取部署仓库失败"
+	}
+	if !ok {
+		return http.StatusBadRequest, "部署仓库不存在,请重新选择部署文件来源"
+	}
+	return 0, ""
 }
 
 func stackServiceWriteError(w http.ResponseWriter, err error) {
@@ -235,10 +409,19 @@ func makeCreateStackServiceHandler(store *stackServiceStore, svc target.Service,
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
 			return
 		}
-		in := stackServiceInput{Name: req.Name, Template: req.Template, ServerID: req.ServerID, ScriptPackage: req.ScriptPackage, DeployScript: req.DeployScript, Replicas: req.Replicas}
+		in := stackServiceInput{
+			Name: req.Name, Template: req.Template, ServerID: req.ServerID, ScriptPackage: req.ScriptPackage,
+			DeployScript: req.DeployScript, Replicas: req.Replicas, DeployRepoID: req.DeployRepoID,
+			TemplateMode: req.TemplateMode, TemplatePath: req.TemplatePath, TemplateCommit: req.TemplateCommit,
+			ScriptPaths: req.ScriptPaths,
+		}
 		in, msg := validateStackServiceInput(in)
 		if msg != "" {
 			writeError(w, http.StatusBadRequest, "invalid_stack_service", msg)
+			return
+		}
+		if status, msg := validateStackServiceDeploymentRepo(r.Context(), store, in.DeployRepoID); status != 0 {
+			writeError(w, status, "invalid_stack_service", msg)
 			return
 		}
 		if status, msg := validateStackServiceTarget(r.Context(), svc, in.ServerID); status != 0 {
@@ -271,10 +454,19 @@ func makeUpdateStackServiceHandler(store *stackServiceStore, svc target.Service,
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
 			return
 		}
-		in := stackServiceInput{Name: req.Name, Template: req.Template, ServerID: req.ServerID, ScriptPackage: req.ScriptPackage, DeployScript: req.DeployScript, Replicas: req.Replicas}
+		in := stackServiceInput{
+			Name: req.Name, Template: req.Template, ServerID: req.ServerID, ScriptPackage: req.ScriptPackage,
+			DeployScript: req.DeployScript, Replicas: req.Replicas, DeployRepoID: req.DeployRepoID,
+			TemplateMode: req.TemplateMode, TemplatePath: req.TemplatePath, TemplateCommit: req.TemplateCommit,
+			ScriptPaths: req.ScriptPaths,
+		}
 		in, msg := validateStackServiceInput(in)
 		if msg != "" {
 			writeError(w, http.StatusBadRequest, "invalid_stack_service", msg)
+			return
+		}
+		if status, msg := validateStackServiceDeploymentRepo(r.Context(), store, in.DeployRepoID); status != 0 {
+			writeError(w, status, "invalid_stack_service", msg)
 			return
 		}
 		if status, msg := validateStackServiceTarget(r.Context(), svc, in.ServerID); status != 0 {
@@ -359,33 +551,43 @@ func stackServicePaths(srv *target.Server, rec stackServiceRecord) (string, stri
 	return dir, dir + "/compose.yaml", nil
 }
 
+func stackServiceScriptRelPath(rec stackServiceRecord, basename string) string {
+	for _, p := range rec.ScriptPaths {
+		if path.Base(p) == basename {
+			return p
+		}
+	}
+	return basename
+}
+
 func stackServiceStartCommand(rec stackServiceRecord, dir string) (string, error) {
 	switch rec.DeployScript {
 	case "deploy.sh":
-		return dir + "/deploy.sh start", nil
+		return dir + "/" + stackServiceScriptRelPath(rec, "deploy.sh") + " start", nil
 	case "start.sh/stop.sh":
-		return dir + "/start.sh", nil
+		return dir + "/" + stackServiceScriptRelPath(rec, "start.sh"), nil
 	default:
 		return "", errors.New("部署脚本配置非法")
 	}
 }
 
 // stackServiceScriptCommand 生成 Stack-API 动作在 Stack 部署目录中执行的脚本命令。
-func stackServiceScriptCommand(deployScript, op string) (string, error) {
-	switch deployScript {
+func stackServiceScriptCommand(rec stackServiceRecord, op string) (string, error) {
+	switch rec.DeployScript {
 	case "deploy.sh":
+		script := stackServiceScriptRelPath(rec, "deploy.sh")
 		switch op {
 		case "start":
-			return "bash deploy.sh start", nil
+			return "bash " + script + " start", nil
 		case "stop":
-			return "bash deploy.sh stop", nil
+			return "bash " + script + " stop", nil
 		}
 	case "start.sh/stop.sh":
 		switch op {
 		case "start":
-			return "bash start.sh", nil
+			return "bash " + stackServiceScriptRelPath(rec, "start.sh"), nil
 		case "stop":
-			return "bash stop.sh", nil
+			return "bash " + stackServiceScriptRelPath(rec, "stop.sh"), nil
 		}
 	}
 	return "", errors.New("部署脚本配置非法")
@@ -473,6 +675,48 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 
 		switch req.Action {
 		case "push":
+			homeDir := "/home/" + srv.AppUser
+			homeRes, err := actSvc.Exec(cctx, srv.ID, []string{"test", "-d", homeDir})
+			if err != nil {
+				execFailure(err)
+				return
+			}
+			if homeRes == nil || homeRes.ExitCode != 0 {
+				serverName := srv.Name
+				if strings.TrimSpace(serverName) == "" {
+					serverName = srv.Host
+				}
+				fail(fmt.Sprintf("目标服务器 %s ， 应用用户 %s 的主目录 %s 不存在", serverName, srv.AppUser, homeDir))
+				return
+			}
+			dirRes, err := actSvc.Exec(cctx, srv.ID, []string{"test", "-d", dir})
+			if err != nil {
+				execFailure(err)
+				return
+			}
+			if dirRes == nil || dirRes.ExitCode != 0 {
+				mkdirCmd := "mkdir -p " + dir + " && chown " + srv.AppUser + ":" + srv.AppUser + " " + dir
+				mkdirRes, err := actSvc.Exec(cctx, srv.ID, []string{"sh", "-c", mkdirCmd})
+				if err != nil {
+					execFailure(err)
+					return
+				}
+				if mkdirRes == nil || mkdirRes.ExitCode != 0 {
+					detail := ""
+					if mkdirRes != nil {
+						detail = strings.TrimSpace(mkdirRes.Stderr)
+						if detail == "" {
+							detail = strings.TrimSpace(mkdirRes.Stdout)
+						}
+					}
+					if detail != "" {
+						fail("创建部署目录失败:" + detail)
+					} else {
+						fail("创建部署目录失败: " + dir)
+					}
+					return
+				}
+			}
 			// 兼容历史记录:旧数据 replicas 为空时按默认副本数 1 渲染,避免输出为空。
 			replicas := rec.Replicas
 			if strings.TrimSpace(replicas) == "" {

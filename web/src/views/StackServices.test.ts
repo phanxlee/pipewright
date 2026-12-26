@@ -6,6 +6,7 @@ import StackServices from './StackServices.vue'
 import zhStackServices from '../i18n/locales/zh-CN/stackServices'
 import { listServers, type Server } from '../api/servers'
 import * as api from '../api/stackServices'
+import * as deployApi from '../api/deploymentRepos'
 import { getServerStackApiNodes } from '../api/containers'
 import { useSessionStore } from '../stores/session'
 import { usePermissionStore } from '../stores/permissions'
@@ -19,6 +20,11 @@ vi.mock('../api/stackServices', () => ({
   deleteStackService: vi.fn(),
   stackServiceAction: vi.fn(),
   updateStackNodeLabels: vi.fn(),
+}))
+vi.mock('../api/deploymentRepos', () => ({
+  listDeploymentRepositories: vi.fn(),
+  listDeploymentRepositoryFiles: vi.fn(),
+  readDeploymentRepositoryFile: vi.fn(),
 }))
 vi.mock('../composables/useToast', () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() }),
@@ -34,9 +40,14 @@ const record = (id: string, name: string): api.StackServiceRecord => ({
   name,
   template: 'services:/n  app:/n    user: <username>\n',
   serverId: 's2',
-  scriptPackage: 'bundle.tar.gz',
+  scriptPackage: 'deploy.sh',
   deployScript: 'deploy.sh',
   replicas: '1',
+  deployRepoId: 'repo-1',
+  templateMode: 'input',
+  templatePath: '',
+  templateCommit: '',
+  scriptPaths: ['deploy.sh'],
   createdAt: '2026-01-01T00:00:00Z',
   updatedAt: '2026-01-01T00:00:00Z',
 })
@@ -54,6 +65,11 @@ beforeEach(() => {
     stackServer('s1', 'node-1', '192.0.2.1', 'container'),
   ])
   vi.mocked(api.listStackServices).mockResolvedValue([record('svc-1', 'comm-app')])
+  vi.mocked(deployApi.listDeploymentRepositories).mockResolvedValue([
+    { id: 'repo-1', name: 'deploy-repo', repoUrl: 'https://example.com/repo.git', defaultBranch: 'main', credentialId: 'cred', credentialName: 'Git', appUser: 'commuser', createdAt: '', updatedAt: '' },
+  ])
+  vi.mocked(deployApi.listDeploymentRepositoryFiles).mockResolvedValue({ ref: 'main', commit: 'abc123456', files: [] })
+  vi.mocked(deployApi.readDeploymentRepositoryFile).mockResolvedValue({ ref: 'main', path: 'compose.yaml', size: 1, binary: false, truncated: false, content: 'services: {}', commit: 'abc123456' })
   vi.mocked(api.createStackService).mockResolvedValue(record('svc-new', 'new-app'))
   vi.mocked(api.updateStackService).mockResolvedValue(record('svc-1', 'comm-app'))
   vi.mocked(api.deleteStackService).mockResolvedValue(undefined)
@@ -92,7 +108,7 @@ it('lists Stack services without showing template and runs row actions', async (
   const row = table.get('tbody tr')
   expect(row.text()).toContain('comm-app')
   expect(row.text()).toContain('node-2 (192.0.2.2)')
-  expect(row.text()).toContain('bundle.tar.gz')
+  expect(row.text()).toContain('deploy.sh')
   expect(row.text()).toContain('deploy.sh')
   expect(row.text()).not.toContain('<username>')
   const buttonTexts = row.findAll('button').map((b) => b.text())
@@ -118,23 +134,35 @@ it('creates a Stack service with sorted stack server options and a 20-row templa
   const textarea = modal.get('textarea')
   expect(textarea.attributes('rows')).toBe('20')
   const textInputs = modal.findAll('input[type="text"]')
-  expect(textInputs).toHaveLength(3)
+  expect(textInputs).toHaveLength(2)
   await textInputs[0]!.setValue('new-app')
   await textarea.setValue('services:/n  app:/n    user: <username>\n')
-  await textInputs[1]!.setValue('scripts.tar.gz')
-  expect(modal.findAll('input[type="radio"]')).toHaveLength(2)
-  expect(modal.findAll('.deploy-option').map((el) => el.text())).toEqual(['deploy.sh', 'start.sh/stop.sh'])
+  expect(modal.findAll('input[type="radio"]')).toHaveLength(4)
+  expect(modal.findAll('.deploy-option').map((el) => el.text())).toEqual(expect.arrayContaining(['deploy.sh', 'start.sh/stop.sh', '输入模板', '读取模板']))
+  vi.mocked(deployApi.listDeploymentRepositoryFiles).mockResolvedValueOnce({
+    ref: 'main',
+    commit: 'abc123456',
+    files: [{ path: 'ops/deploy.sh', name: 'deploy.sh', size: 10 }],
+  })
+  await modal.findAll('button').find((b) => b.text() === '指定脚本')!.trigger('click')
+  await flushPromises()
+  const picker = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-picker-title"]')
+  await picker.get('.picker-file input').setValue(true)
+  await picker.findAll('button').find((b) => b.text() === '确定')!.trigger('click')
+  await flushPromises()
   await modal.get('form').trigger('submit')
   await flushPromises()
   expect(api.createStackService).toHaveBeenCalledWith(
-    {
+    expect.objectContaining({
       name: 'new-app',
       template: 'services:/n  app:/n    user: <username>\n',
       serverId: 's2',
-      scriptPackage: 'scripts.tar.gz',
+      deployRepoId: 'repo-1',
       deployScript: 'deploy.sh',
       replicas: '1',
-    },
+      templateMode: 'input',
+      scriptPaths: ['ops/deploy.sh'],
+    }),
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   )
 })
@@ -151,7 +179,7 @@ it('edits and deletes an existing Stack service', async () => {
   await flushPromises()
   expect(api.updateStackService).toHaveBeenCalledWith(
     'svc-1',
-    expect.objectContaining({ name: 'comm-app', serverId: 's2', scriptPackage: 'bundle.tar.gz', deployScript: 'deploy.sh' }),
+    expect.objectContaining({ name: 'comm-app', serverId: 's2', scriptPaths: ['deploy.sh'], deployScript: 'deploy.sh', deployRepoId: 'repo-1' }),
     expect.any(Object),
   )
 
@@ -194,38 +222,40 @@ it('shows labeled target nodes and skips redundant add/remove label API calls', 
   await flushPromises()
   expect(getServerStackApiNodes).toHaveBeenCalledWith('s2', expect.objectContaining({ signal: expect.any(AbortSignal) }), true)
   expect(modal.get('.target-row .fetch-nodes-btn').text()).toBe('获取Docker Swarm节点')
-  expect(modal.find('.node-select').exists()).toBe(true)
+  const dialog = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-node-dialog-title"]')
+  expect(dialog.find('.node-select').exists()).toBe(true)
+  expect(dialog.text()).toContain('选择服务部署的实例节点')
 
   // 已带 stack=<stack name> 标签的节点显示为静态按钮,按 hostname 排序。
-  const targetTitle = modal.findAll('.field-label').find((el) => el.text() === '已设为部署目标的服务器')
+  const targetTitle = modal.findAll('.field-label').find((el) => el.text() === '已设置为服务部署的实例节点')
   expect(targetTitle).toBeTruthy()
   expect(modal.findAll('.target-node-chip')).toHaveLength(1)
   expect(modal.get('.target-node-chip').text()).toContain('node-dev2')
   expect(modal.get('.target-node-chip').text()).toContain('10.0.0.2')
   expect(modal.text()).not.toContain('node-manager')
 
-  expect(modal.findAll('.field-label').some((el) => el.text() === '设置服务部署的节点')).toBe(true)
-  let options = modal.findAll('.node-option')
+  expect(dialog.findAll('.field-label').some((el) => el.text() === '设置服务部署的实例节点')).toBe(true)
+  let options = dialog.findAll('.node-option')
   expect(options).toHaveLength(2)
   expect(options[0]!.text()).toContain('node-dev2')
   expect(options[1]!.text()).toContain('node-dev10')
 
-  // 下拉框支持按 hostname 和 IP 输入筛选。
-  const search = modal.get('.node-search-input')
+  // 带输入过滤的多选框支持按 hostname 和 IP 筛选。
+  const search = dialog.get('.node-search-input')
   await search.setValue('dev10')
-  expect(modal.findAll('.node-option')).toHaveLength(1)
-  expect(modal.get('.node-option').text()).toContain('node-dev10')
+  expect(dialog.findAll('.node-option')).toHaveLength(1)
+  expect(dialog.get('.node-option').text()).toContain('node-dev10')
   await search.setValue('10.0.0.2')
-  expect(modal.findAll('.node-option')).toHaveLength(1)
-  expect(modal.get('.node-option').text()).toContain('node-dev2')
+  expect(dialog.findAll('.node-option')).toHaveLength(1)
+  expect(dialog.get('.node-option').text()).toContain('node-dev2')
   await search.setValue('no-such-node')
-  expect(modal.findAll('.node-option')).toHaveLength(0)
-  expect(modal.text()).toContain('没有匹配的节点')
+  expect(dialog.findAll('.node-option')).toHaveLength(0)
+  expect(dialog.text()).toContain('没有匹配的节点')
   await search.setValue('')
-  options = modal.findAll('.node-option')
+  options = dialog.findAll('.node-option')
   expect(options).toHaveLength(2)
-  const setBtn = modal.findAll('button').find((b) => b.text() === '设为服务部署目标')!
-  const cancelBtn = modal.findAll('button').find((b) => b.text() === '取消服务部署目标')!
+  const setBtn = dialog.findAll('button').find((b) => b.text() === '设为服务部署的实例节点')!
+  const cancelBtn = dialog.findAll('button').find((b) => b.text() === '取消作为服务部署的实例节点')!
 
   // 只选择无标签的 n10 点击取消:不调用 label-rm API。
   await options[1]!.get('input[type="checkbox"]').setValue(true)
@@ -268,11 +298,83 @@ it('shows labeled target nodes and skips redundant add/remove label API calls', 
     expect.any(Object),
   )
   expect(modal.findAll('.target-node-chip')).toHaveLength(0)
-  expect(modal.text()).toContain('暂无已设为部署目标的服务器')
+  expect(modal.text()).toContain('暂无已设置为服务部署的实例节点')
 
   // 所有节点都已无 stack 标签:再次取消不调用 API。
   vi.mocked(api.updateStackNodeLabels).mockClear()
   await cancelBtn.trigger('click')
   await flushPromises()
   expect(api.updateStackNodeLabels).not.toHaveBeenCalled()
+})
+
+it('reads a yaml template from deployment repo and shows commit on template hint line', async () => {
+  vi.mocked(deployApi.listDeploymentRepositoryFiles).mockResolvedValueOnce({
+    ref: 'main',
+    commit: 'deadbeef12345678',
+    files: [
+      { path: 'templates/app.yaml', name: 'app.yaml', size: 20 },
+      { path: 'templates/other.yml', name: 'other.yml', size: 10 },
+      { path: 'README.md', name: 'README.md', size: 5 },
+    ],
+  })
+  vi.mocked(deployApi.readDeploymentRepositoryFile).mockResolvedValueOnce({
+    ref: 'main',
+    path: 'templates/app.yaml',
+    size: 20,
+    binary: false,
+    truncated: false,
+    content: 'services:/n  app:/n    image: nginx:1.25\n',
+    commit: 'deadbeef12345678',
+  })
+  const w = view()
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '新增Stack服务')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  await modal.findAll('input[type="text"]')[0]!.setValue('comm-app')
+  const readMode = modal.findAll('.deploy-option').find((el) => el.text() === '读取模板')!
+  await readMode.get('input').setValue(true)
+  const readBtn = modal.findAll('button').find((b) => b.text() === '读取')!
+  expect(readBtn.attributes('disabled')).toBeUndefined()
+  await readBtn.trigger('click')
+  await flushPromises()
+  const picker = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-picker-title"]')
+  expect(picker.findAll('.picker-file').map((el) => el.text())).toEqual(['templates/app.yaml', 'templates/other.yml'])
+  await picker.findAll('.picker-file')[0]!.trigger('click')
+  await flushPromises()
+  expect(deployApi.readDeploymentRepositoryFile).toHaveBeenCalledWith('repo-1', 'templates/app.yaml', expect.any(Object))
+  expect((modal.get('textarea').element as HTMLTextAreaElement).value).toContain('nginx:1.25')
+  expect(modal.get('.template-hint').text()).toContain('/home/commuser/stack/comm/app/compose.yaml')
+  expect(modal.get('.template-hint').text()).toContain('deadbeef12345678')
+})
+
+it('selects one start.sh and one stop.sh from deployment repo script picker', async () => {
+  vi.mocked(deployApi.listDeploymentRepositoryFiles).mockResolvedValueOnce({
+    ref: 'main',
+    commit: 'c1',
+    files: [
+      { path: 'a/start.sh', name: 'start.sh', size: 1 },
+      { path: 'b/start.sh', name: 'start.sh', size: 1 },
+      { path: 'a/stop.sh', name: 'stop.sh', size: 1 },
+      { path: 'deploy.sh', name: 'deploy.sh', size: 1 },
+    ],
+  })
+  const w = view()
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '新增Stack服务')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  const startStop = modal.findAll('.deploy-option').find((el) => el.text() === 'start.sh/stop.sh')!
+  await startStop.get('input').setValue(true)
+  await modal.findAll('button').find((b) => b.text() === '指定脚本')!.trigger('click')
+  await flushPromises()
+  const picker = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-picker-title"]')
+  expect(picker.findAll('.picker-file').map((el) => el.text())).toEqual(['a/start.sh', 'a/stop.sh', 'b/start.sh'])
+  const inputs = picker.findAll('.picker-file input')
+  await inputs[0]!.setValue(true)
+  await inputs[1]!.setValue(true)
+  await inputs[2]!.setValue(true)
+  await picker.findAll('button').find((b) => b.text() === '确定')!.trigger('click')
+  await flushPromises()
+  expect(modal.findAll('.selected-script-tag').map((el) => el.text())).toEqual(['a/stop.sh', 'b/start.sh'])
 })

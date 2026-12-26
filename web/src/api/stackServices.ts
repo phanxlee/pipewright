@@ -1,6 +1,7 @@
 import { http, type HttpOptions } from './http'
 
 export type StackServiceDeployScript = 'deploy.sh' | 'start.sh/stop.sh'
+export type StackServiceTemplateMode = 'input' | 'read'
 
 export interface StackServiceRecord {
   id: string
@@ -10,6 +11,11 @@ export interface StackServiceRecord {
   scriptPackage: string
   deployScript: StackServiceDeployScript
   replicas: string
+  deployRepoId?: string
+  templateMode?: StackServiceTemplateMode
+  templatePath?: string
+  templateCommit?: string
+  scriptPaths?: string[]
   createdAt: string
   updatedAt: string
 }
@@ -21,6 +27,11 @@ export interface StackServiceInput {
   scriptPackage: string
   deployScript: StackServiceDeployScript
   replicas: string
+  deployRepoId?: string
+  templateMode?: StackServiceTemplateMode
+  templatePath?: string
+  templateCommit?: string
+  scriptPaths?: string[]
 }
 
 export type StackServiceActionKind = 'push' | 'validate' | 'deploy'

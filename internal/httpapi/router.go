@@ -146,6 +146,7 @@ type options struct {
 	previewEnvs            PreviewService
 	stackAPICacheDB        *sql.DB
 	stackServicesDB        *sql.DB
+	deploymentReposDB      *sql.DB
 }
 
 func WithSelfUpdate(s *selfupdate.Service) Option { return func(o *options) { o.selfUpdate = s } }
@@ -373,6 +374,11 @@ func WithStackServices(db *sql.DB) Option {
 	return func(o *options) { o.stackServicesDB = db }
 }
 
+// WithDeploymentRepos 注入「部署仓库」表存储(sqlite)。
+func WithDeploymentRepos(db *sql.DB) Option {
+	return func(o *options) { o.deploymentReposDB = db }
+}
+
 // WithDeploy 注入部署执行服务(Story 4.2;internal/deploy,FR-10),挂载
 // POST /api/runs/{id}/deploy 路由(认证 + CSRF;本期同步执行返回最终 targets)。
 // 经 target.Exec 把产物按 type 部署到目标机(命令 array 化,AC-SEC-02);输出/message 绝无明文密钥。
@@ -463,6 +469,7 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 	}
 	stackCache := newStackAPICache(o.stackAPICacheDB)
 	stackServicesStore := newStackServiceStore(o.stackServicesDB)
+	deploymentReposStore := newDeploymentRepoStore(o.deploymentReposDB)
 
 	// 更新检查器:进程级单例,内含 TTL 缓存(跨请求复用,避免反复点击打爆 GitHub 限流)。
 	updateChecker := version.NewCheckerWithSources(o.releaseSources, o.releaseSourceSettings)
@@ -888,6 +895,14 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		ar.Put("/stack-services/{id}", makeUpdateStackServiceHandler(stackServicesStore, sv, aud))
 		ar.Delete("/stack-services/{id}", makeDeleteStackServiceHandler(stackServicesStore, aud))
 		ar.Post("/stack-services/{id}/action", makeStackServiceDefActionHandler(stackServicesStore, sv, aud))
+		// 「部署仓库」:独立于 projects 表,供 Stack服务读取模板与脚本文件树。
+		ar.Get("/deployment-repositories", makeListDeploymentReposHandler(deploymentReposStore))
+		ar.Post("/deployment-repositories", makeCreateDeploymentRepoHandler(deploymentReposStore, p, v, aud))
+		ar.Put("/deployment-repositories/{id}", makeUpdateDeploymentRepoHandler(deploymentReposStore, p, v, aud))
+		ar.Delete("/deployment-repositories/{id}", makeDeleteDeploymentRepoHandler(deploymentReposStore, aud))
+		drDeps := deploymentRepoReaderDeps{store: deploymentReposStore, vault: v, reader: o.sourceReader}
+		ar.Get("/deployment-repositories/{id}/files", makeDeploymentRepoFilesHandler(drDeps))
+		ar.Get("/deployment-repositories/{id}/blob", makeDeploymentRepoBlobHandler(drDeps))
 		ar.Get("/servers/{id}/stacks/{name}", makeServerStackDetailHandler(target.ForContainerAction(sv, "container.inspect")))
 		ar.Post("/servers/{id}/stacks/deploy", makeStackDeployHandler(target.ForContainerAction(sv, "container.operate"), aud))
 		ar.Post("/servers/{id}/stacks/action", makeStackActionHandler(target.ForContainerAction(sv, "container.operate"), aud))

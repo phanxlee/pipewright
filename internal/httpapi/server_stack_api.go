@@ -834,7 +834,7 @@ func makeStackAPIServiceActionHandler(svc target.Service, cache *stackAPICache, 
 				return
 			}
 			runScript := func(op string) (string, bool) {
-				command, err := stackServiceScriptCommand(rec.DeployScript, op)
+				command, err := stackServiceScriptCommand(rec, op)
 				if err != nil {
 					fail(err.Error())
 					return "", false

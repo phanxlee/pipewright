@@ -8,8 +8,8 @@ import Settings from "./Settings.vue";
 import { i18n, setLocale, SUPPORTED_LOCALES } from "../i18n";
 
 const paths = [
-  "servers",
   "kubernetes",
+  "deployment-repos",
   "dns-providers",
   "ai",
   "oauth",
@@ -81,13 +81,13 @@ describe("Settings navigation", () => {
     expect(
       (w.get(".settings-nav-select").element as HTMLSelectElement).value,
     ).toBe("/settings/vault");
-    await router.push("/settings/servers");
+    await router.push("/settings/database");
     await flushPromises();
     expect(
       (w.get(".settings-nav-select").element as HTMLSelectElement).value,
-    ).toBe("/settings/servers");
+    ).toBe("/settings/database");
     expect(w.get(".settings-content [data-page]").attributes("data-page")).toBe(
-      "servers",
+      "database",
     );
   });
 
@@ -136,9 +136,7 @@ describe("Settings navigation", () => {
       expect(w.text()).not.toContain("settingsHub.");
       expect(w.text()).not.toContain("databaseMigration.");
       expect(w.find('a[href="/settings/database"]').text()).toBe(i18n.global.t("databaseMigration.title"));
-      expect(w.get(".settings-nav a").text()).toBe(
-        i18n.global.t("settingsHub.navServers"),
-      );
+      expect(w.get(".settings-nav a").text()).toBe("Kubernetes");
     }
   });
   it("resets the content pane only after a successful section change",async()=>{

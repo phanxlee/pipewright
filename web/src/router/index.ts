@@ -39,6 +39,7 @@ const SettingsDnsProviders = () => import('../views/settings/SettingsDnsProvider
 const SettingsAccess = () => import('../views/settings/SettingsAccess.vue')
 const SettingsAccount = () => import('../views/settings/SettingsAccount.vue')
 const SettingsKubernetes = () => import('../views/settings/SettingsKubernetes.vue')
+const SettingsDeploymentRepos = () => import('../views/settings/SettingsDeploymentRepos.vue')
 const SettingsMCP = () => import('../views/settings/SettingsMCP.vue')
 const MCPConfigReview = () => import('../views/MCPConfigReview.vue')
 const MCPConfigMaintenance = () => import('../views/MCPConfigMaintenance.vue')
@@ -162,6 +163,7 @@ const router = createRouter({
             { path: 'notifications', name: 'settings-notifications', component: SettingsNotifications, meta: { title: '通知设置' } },
             { path: 'vault', name: 'settings-vault', component: SettingsVault, meta: { title: '凭据保险库' } },
             // R3 / E3.1: DNS 提供商(DNS-01 通配符 + 一键分配子域名)
+            { path: 'deployment-repos', name: 'settings-deployment-repos', component: SettingsDeploymentRepos, meta: { title: '部署仓库' } },
             { path: 'dns-providers', name: 'settings-dns-providers', component: SettingsDnsProviders, meta: { title: 'DNS 提供商' } },
             { path: 'account', name: 'settings-account', component: SettingsAccount, meta: { title: '账户设置' } },
             { path: 'access', name: 'settings-access', component: SettingsAccess },
