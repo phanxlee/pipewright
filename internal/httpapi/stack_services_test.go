@@ -546,3 +546,50 @@ func TestStackServicePushUploadsStartStopAndEnvScripts(t *testing.T) {
 		t.Fatalf("push should use one SSH stdin connection: %#v", dialer.calls)
 	}
 }
+
+func TestStackServiceUpdateReplicasThenPushRendersUpdatedReplicas(t *testing.T) {
+	dialer := &stackServiceDialer{}
+	srv, clientHTTP, csrf := setupServerAPI(t, dialer)
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	stackServerID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+	code, rec, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name":          "comm-app",
+		"template":      "services:/n  app:/n    replicas: {{ svc_replicas }}\n",
+		"serverId":      stackServerID,
+		"scriptPackage": "deploy.sh",
+		"deployScript":  "deploy.sh",
+		"replicas":      "1",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create status=%d: %s", code, raw)
+	}
+	updateBody, _ := json.Marshal(map[string]any{
+		"name":          rec.Name,
+		"template":      rec.Template,
+		"serverId":      rec.ServerID,
+		"scriptPackage": rec.ScriptPackage,
+		"deployScript":  rec.DeployScript,
+		"replicas":      "2",
+	})
+	resp := doJSON(t, clientHTTP, http.MethodPut, srv.URL+"/api/stack-services/"+rec.ID, csrf, string(updateBody))
+	updateRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update status=%d: %s", resp.StatusCode, updateRaw)
+	}
+	var updated stackServiceRecord
+	if err := json.Unmarshal(updateRaw, &updated); err != nil || updated.Replicas != "2" {
+		t.Fatalf("update replicas not persisted: %v %s", err, updateRaw)
+	}
+	resp = doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/"+rec.ID+"/action", csrf, `{"action":"push"}`)
+	pushRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var out stackServiceDefActionDTO
+	_ = json.Unmarshal(pushRaw, &out)
+	if !out.OK || out.Error != "" {
+		t.Fatalf("push after update failed: %+v %s", out, pushRaw)
+	}
+	if !strings.Contains(dialer.uploadBody, "replicas: 2") || strings.Contains(dialer.uploadBody, "replicas: 1") {
+		t.Fatalf("push compose content did not render updated replicas: %q", dialer.uploadBody)
+	}
+}

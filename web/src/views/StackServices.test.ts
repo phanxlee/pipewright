@@ -734,3 +734,40 @@ it('does not save replicas or push compose.yaml when configured replicas are unc
     expect.any(Object),
   )
 })
+
+it('pushes compose.yaml after scaling when runtime replicas change even if configured replicas already match', async () => {
+  vi.mocked(api.listStackServices).mockResolvedValueOnce([{ ...record('svc-1', 'comm-app'), replicas: '2' }])
+  const info = scaleInfoFixture()
+  info.currentReplicas = 1
+  info.running = 1
+  info.desired = 1
+  info.service.replicas = '1/1 (max 1 per node)'
+  vi.mocked(api.getStackServiceScaleInfo).mockResolvedValueOnce(info)
+  vi.mocked(api.stackServiceAction).mockResolvedValueOnce({ ok: true, output: 'pushed compose.yaml', error: '' })
+  const w = view()
+  await flushPromises()
+  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-scale-title"]')
+  expect((modal.get('#stack-service-scale-replicas').element as HTMLInputElement).value).toBe('1')
+  await modal.get('#stack-service-scale-replicas').setValue('2')
+  await modal.get('.scale-node-btn[data-node-id="n1"]').trigger('click')
+  await modal.get('[data-action="scale-execute"]').trigger('click')
+  await flushPromises()
+  expect(modal.find('.scale-confirm').exists()).toBe(true)
+  await modal.get('[data-action="scale-confirm"]').trigger('click')
+  await flushPromises()
+  expect(api.updateStackService).not.toHaveBeenCalled()
+  expect(api.scaleStackService).toHaveBeenCalledExactlyOnceWith(
+    's2',
+    {
+      serviceId: 'svc-1abcdefghijklmnop',
+      stackName: 'comm-app',
+      targetReplicas: 2,
+      addNodeIds: [],
+      removeNodeIds: ['n1'],
+    },
+    expect.any(Object),
+  )
+  expect(api.stackServiceAction).toHaveBeenCalledExactlyOnceWith('svc-1', 'push', expect.any(Object))
+})

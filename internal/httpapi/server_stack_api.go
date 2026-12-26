@@ -806,88 +806,13 @@ func makeStackAPIServiceActionHandler(svc target.Service, cache *stackAPICache, 
 			auditOp(false)
 			writeJSON(w, http.StatusOK, out)
 		}
-		execFailure := func(err error) {
-			if errors.Is(err, target.ErrNotFound) {
-				writeServerError(w, err)
-				return
-			}
-			if errors.Is(err, target.ErrCredentialNotFound) || errors.Is(err, target.ErrVaultUnconfigured) {
-				auditOp(false)
-				writeServerError(w, err)
-				return
-			}
-			fail(humanServiceError(err))
-		}
-
 		cctx, cancel := context.WithTimeout(r.Context(), stackAPIActionTimeout)
 		defer cancel()
 
-		// 若该服务器下配置了同名「Stack服务」定义,Stop/Restart 使用其部署脚本:
-		// deploy.sh -> bash deploy.sh stop / start;start.sh/stop.sh -> bash stop.sh / start.sh。
-		rec, hasConfig, lookupErr := lookupStackServiceForServerStack(r.Context(), store, id, req.StackName)
-		if lookupErr != nil {
-			writeError(w, http.StatusInternalServerError, "internal", "读取 Stack服务配置失败")
-			return
-		}
-		if hasConfig {
-			dir, _, pathErr := stackServicePaths(srv, rec)
-			if pathErr != nil {
-				fail(pathErr.Error())
-				return
-			}
-			runScript := func(op string) (string, bool) {
-				command, err := stackServiceScriptCommand(rec, op)
-				if err != nil {
-					fail(err.Error())
-					return "", false
-				}
-				ok, stdout, errText, err := runStackServiceScriptOp(cctx, svc, srv, dir, command)
-				if err != nil {
-					execFailure(err)
-					return "", false
-				}
-				if !ok {
-					fail(errText)
-					return "", false
-				}
-				return stdout, true
-			}
-			outputs := []string{}
-			switch req.Action {
-			case "restart":
-				prepareStoppedStackCache(cctx, srv, cache, req.StackName)
-				stopOut, ok := runScript("stop")
-				if !ok {
-					return
-				}
-				if stopOut != "" {
-					outputs = append(outputs, stopOut)
-				}
-				startOut, ok := runScript("start")
-				if !ok {
-					return
-				}
-				if startOut != "" {
-					outputs = append(outputs, startOut)
-				}
-			case "stop":
-				prepareStoppedStackCache(cctx, srv, cache, req.StackName)
-				stopOut, ok := runScript("stop")
-				if !ok {
-					return
-				}
-				if stopOut != "" {
-					outputs = append(outputs, stopOut)
-				}
-			}
-			refreshStackAPIServicesCache(cctx, srv, cache)
-			out.OK = true
-			out.Output = truncateLog(strings.Join(outputs, "\n"), 4096)
-			auditOp(true)
-			writeJSON(w, http.StatusOK, out)
-			return
-		}
-
+		// 单个 task/实例的 Restart/Stop 始终通过 Docker Engine API 移除/恢复该节点上的
+		// stack 约束 label 实现,只影响该实例;不能执行 Stack服务的 deploy.sh stop/start,
+		// 否则会把整个 Stack 的所有 service 一起停止并标记为 Stopped。
+		// Stack 级 Start/Stop/Restart(服务部署 TAB)才使用配置的部署脚本。
 		cli, err := stackAPIClientFactory(stackAPIHostPort(srv.Host))
 		if err != nil {
 			fail(stackAPIErrorText(err))

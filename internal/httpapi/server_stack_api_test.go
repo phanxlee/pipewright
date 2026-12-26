@@ -1200,7 +1200,7 @@ func TestStackAPIStackActionUsesConfiguredDeployScript(t *testing.T) {
 	}
 }
 
-func TestStackAPIServiceActionUsesConfiguredDeployScript(t *testing.T) {
+func TestStackAPITaskActionDoesNotStopWholeConfiguredStack(t *testing.T) {
 	var calls [][]string
 	dialer := cmdDialer{fn: func(cmd []string) (*target.ExecResult, error) {
 		calls = append(calls, append([]string(nil), cmd...))
@@ -1214,11 +1214,24 @@ func TestStackAPIServiceActionUsesConfiguredDeployScript(t *testing.T) {
 				TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
 			},
 		}},
+		nodes: []swarm.Node{{
+			ID:   "node-1",
+			Meta: swarm.Meta{Version: swarm.Version{Index: 1}},
+			Spec: swarm.NodeSpec{
+				Annotations: swarm.Annotations{Labels: map[string]string{"stack": "comm-app", "keep": "yes"}},
+			},
+			Description: swarm.NodeDescription{Hostname: "node-1"},
+		}},
 		tasks: []swarm.Task{{
 			ID: "task-1", ServiceID: "svc-1", Slot: 1, NodeID: "node-1",
 			DesiredState: swarm.TaskStateRunning,
 			Status:       swarm.TaskStatus{State: swarm.TaskStateRunning},
 			Spec:         swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+		}},
+		taskInspectSeq: []swarm.Task{{
+			ID: "task-1", ServiceID: "svc-1", Slot: 1, NodeID: "node-1",
+			DesiredState: swarm.TaskStateShutdown,
+			Status:       swarm.TaskStatus{State: swarm.TaskStateShutdown},
 		}},
 	}
 	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
@@ -1251,40 +1264,32 @@ func TestStackAPIServiceActionUsesConfiguredDeployScript(t *testing.T) {
 		}
 		return out
 	}
-	checkCall := func(call []string, want string) {
-		t.Helper()
-		if len(call) != 3 || call[0] != "sh" || call[1] != "-c" {
-			t.Fatalf("call = %#v, want sh -c", call)
-		}
-		for _, part := range []string{
-			"cd /home/commuser/stack/comm/app || exit 1",
-			want,
-			"| sudo -n -i -u commuser -- sh -s",
-		} {
-			if !strings.Contains(call[2], part) {
-				t.Fatalf("command missing %q: %s", part, call[2])
-			}
-		}
-	}
 
+	// 停止单个实例仅移除该节点的 stack label,不执行 deploy.sh stop,也不把整个 Stack 标记 stopped。
 	post(`{"action":"stop","service":"comm-app_app","stackName":"comm-app","node":"node-1"}`)
-	if len(calls) != 1 {
-		t.Fatalf("stop calls = %#v, want 1", calls)
+	if len(calls) != 0 {
+		t.Fatalf("task stop must not run deploy scripts via SSH: calls=%#v", calls)
 	}
-	checkCall(calls[0], "bash deploy.sh stop")
-	if len(fake.nodeUpdateCalls) != 0 || len(fake.removedServices) != 0 {
-		t.Fatalf("stop with deploy.sh must only run script: updates=%d removed=%v", len(fake.nodeUpdateCalls), fake.removedServices)
+	if len(fake.nodeUpdateCalls) != 1 {
+		t.Fatalf("task stop NodeUpdate calls = %d, want 1", len(fake.nodeUpdateCalls))
+	}
+	if got := fake.nodes[0].Spec.Labels["stack"]; got != "" {
+		t.Fatalf("task stop should remove stack label, got %q", got)
+	}
+	if fake.nodes[0].Spec.Labels["keep"] != "yes" {
+		t.Fatalf("task stop lost unrelated label: %+v", fake.nodes[0].Spec.Labels)
 	}
 
+	// 重启单个实例:移除 label -> 等待 task Shutdown -> 恢复 label;不执行 deploy.sh。
 	post(`{"action":"restart","service":"comm-app_app","stackName":"comm-app","taskId":"task-1","node":"node-1"}`)
-	if len(calls) != 3 {
-		t.Fatalf("restart calls = %#v, want stop+start after stop", calls)
+	if len(calls) != 0 {
+		t.Fatalf("task restart must not run deploy scripts via SSH: calls=%#v", calls)
 	}
-	checkCall(calls[1], "bash deploy.sh stop")
-	checkCall(calls[2], "bash deploy.sh start")
-	if len(fake.nodeUpdateCalls) != 0 || len(fake.removedServices) != 0 || fake.taskInspectCall != 0 {
-		t.Fatalf("restart with deploy.sh must only run scripts: updates=%d removed=%v inspect=%d",
-			len(fake.nodeUpdateCalls), fake.removedServices, fake.taskInspectCall)
+	if fake.taskInspectCall != 1 || len(fake.nodeUpdateCalls) != 3 {
+		t.Fatalf("task restart inspect=%d nodeUpdates=%d, want 1 and 3", fake.taskInspectCall, len(fake.nodeUpdateCalls))
+	}
+	if got := fake.nodes[0].Spec.Labels["stack"]; got != "comm-app" {
+		t.Fatalf("task restart should restore stack label, got %q", got)
 	}
 }
 

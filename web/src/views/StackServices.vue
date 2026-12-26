@@ -186,7 +186,6 @@ watch(
     scaleInfo.value = null
     scaleNodes.value = []
     scaleConfirm.value = null
-    scaleOriginalReplicas.value = null
     scaleMessage.value = ''
     scaleError.value = ''
     if (session.user && !session.isNetworkError) void load()
@@ -855,7 +854,6 @@ const scaleConfirm = ref<{
   removedNodes: string[]
 } | null>(null)
 const scaleBusy = ref(false)
-const scaleOriginalReplicas = ref<number | null>(null)
 let scaleRequestSeq = 0
 
 function replicasNumber(raw: string | undefined): number {
@@ -966,7 +964,6 @@ function openScaleModal(item: StackServiceRecord): void {
   scaleConfirm.value = null
   scaleReplicas.value = ''
   scaleReplicasError.value = ''
-  scaleOriginalReplicas.value = replicasNumber(item.replicas)
   scaleLoading.value = true
   void loadScaleInfo(item)
 }
@@ -983,7 +980,6 @@ function closeScaleModal(force = false): void {
   scaleError.value = ''
   scaleConfirm.value = null
   scaleReplicasError.value = ''
-  scaleOriginalReplicas.value = null
 }
 
 function toggleScaleNode(node: ScaleNodeState): void {
@@ -1056,7 +1052,8 @@ async function confirmScaleExecute(): Promise<void> {
   const target = scaleTarget.value
   const plan = scaleConfirm.value
   const identity = generation
-  const originalReplicas = scaleOriginalReplicas.value ?? replicasNumber(target.replicas)
+  const initialCurrentReplicas = scaleInfo.value.currentReplicas
+  let savedConfig = false
   let phase: 'save' | 'scale' | 'push' = 'save'
   scaleBusy.value = true
   scaleMessage.value = ''
@@ -1070,6 +1067,7 @@ async function confirmScaleExecute(): Promise<void> {
       )
       if (identity !== generation) return
       savedTarget = updated
+      savedConfig = true
       services.value = services.value.map((item) => (item.id === updated.id ? updated : item))
       scaleTarget.value = updated
     }
@@ -1091,7 +1089,7 @@ async function confirmScaleExecute(): Promise<void> {
       scaleMessage.value = result.error || t('stackServices.scaleFailed')
       return
     }
-    if (plan.targetReplicas !== originalReplicas) {
+    if (savedConfig || plan.targetReplicas !== initialCurrentReplicas) {
       phase = 'push'
       const pushResult = await stackServiceAction(savedTarget.id, 'push', requestOptions())
       if (identity !== generation) return
