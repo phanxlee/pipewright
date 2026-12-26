@@ -545,6 +545,9 @@ it('opens dynamic scaling dialog, toggles node colors and validates rules before
   expect(modal.get('.modal-title').text()).toContain('动态扩缩容')
   expect((modal.get('#stack-service-scale-replicas').element as HTMLInputElement).value).toBe('2')
   expect(modal.get('.scale-stats').text()).toBe('运行中 2 个 / 期望部署 2 个 / 单节点最多 1 个')
+  expect(modal.get('.scale-top-row').find('.scale-stats').exists()).toBe(true)
+  expect(modal.get('.scale-top-row').find('.scale-replicas-row .scale-replicas-input').exists()).toBe(true)
+  expect(modal.get('.scale-top-row').text()).toContain('设定的副本数')
   expect(modal.findAll('.scale-service-table thead th').map((th) => th.text())).toEqual([
     'ID', 'NAME', 'MODE', 'REPLICAS', 'IMAGE', 'PORTS',
   ])

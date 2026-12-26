@@ -15,6 +15,7 @@ export default {
   stopDone: 'Stopped',
   restart: 'Redeploy',
   restartDone: 'Redeployed',
+  restartTaskDoneDetail: 'Instance of {stackName} on {node}',
   forceDelete: 'Force Delete',
   forceDeleteDone: 'Removed from cache',
   statusStopped: 'Stopped',

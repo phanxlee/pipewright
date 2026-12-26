@@ -6,6 +6,7 @@ import StackApi from './StackApi.vue'
 import { forceDeleteStackApiService, getServerStackApiNodes, getServerStackApiServices, stackApiServiceAction, stackApiStackAction, type ServerStackServices } from '../api/containers'
 import { listServers, type Server } from '../api/servers'
 import { HttpError } from '../api/http'
+import { useToast } from '../composables/useToast'
 import { access } from '../api/access'
 import { useSessionStore } from '../stores/session'
 import { usePermissionStore } from '../stores/permissions'
@@ -1200,4 +1201,48 @@ it('shows a start button for a Pending task in the service deployments tab', asy
     },
     expect.any(Object),
   )
+})
+
+it('shows single-task restart toast with node and stack name', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  vi.mocked(getServerStackApiServices).mockResolvedValue(
+    result('s1', [
+      {
+        id: 'svc-1',
+        name: 'comm-app_app',
+        stackName: 'comm-app',
+        mode: 'replicated',
+        replicas: '1/1',
+        image: 'img:1',
+        ports: '',
+        tasks: [
+          {
+            id: 'task-1',
+            name: 'comm-app_app.1',
+            image: 'img:1',
+            node: 'node-a',
+            desiredState: 'Running',
+            currentState: 'Running 1 minute ago',
+            error: '',
+            ports: '',
+          },
+        ],
+      },
+    ]),
+  )
+  vi.mocked(stackApiServiceAction).mockResolvedValue({
+    serverId: 's1', service: 'comm-app_app', action: 'restart', ok: true, output: '', error: '',
+  })
+  const toast = useToast()
+  toast.clear()
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  await w.get('.stack-expand').trigger('click')
+  await flushPromises()
+  await w.get('.stack-action--restart').trigger('click')
+  await flushPromises()
+  const item = toast.toasts.value.find((entry) => entry.title === '已重新部署')
+  expect(item?.detail).toBe('node-a 上的 comm-app 实例')
+  toast.clear()
 })

@@ -15,6 +15,7 @@ export default {
   stopDone: '已停止',
   restart: '重新部署',
   restartDone: '已重新部署',
+  restartTaskDoneDetail: '{node} 上的 {stackName} 实例',
   forceDelete: 'Force Delete',
   forceDeleteDone: '已从缓存清除',
   statusStopped: 'Stopped',

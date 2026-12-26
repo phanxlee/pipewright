@@ -283,7 +283,11 @@ async function runStackAction(
     if (identity !== generation) return
     if (result.ok) {
       succeeded = true
-      toast.success(t(action === 'restart' ? 'stackApi.restartDone' : 'stackApi.stopDone'), { detail: svc.name })
+      const detail =
+        action === 'restart'
+          ? t('stackApi.restartTaskDoneDetail', { node: nodeName, stackName: svc.stackName })
+          : svc.name
+      toast.success(t(action === 'restart' ? 'stackApi.restartDone' : 'stackApi.stopDone'), { detail })
     } else {
       toast.error(t('stacks.actionFailed'), { detail: result.error || svc.name })
     }

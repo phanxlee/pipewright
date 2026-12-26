@@ -1545,20 +1545,20 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
           <div v-if="scaleError" class="banner banner--error" role="alert">{{ scaleError }}</div>
           <div v-if="scaleLoading" class="field-hint">{{ t('stackServices.scaleLoading') }}</div>
           <template v-else-if="scaleInfo">
-            <div class="scale-stats-row">
+            <div class="scale-top-row">
               <span class="scale-stats">{{ t('stackServices.scaleStats', { running: scaleInfo.running, desired: scaleInfo.desired, max: scaleInfo.maxPerNode }) }}</span>
-            </div>
-            <div class="scale-replicas-row">
-              <label class="field-label" for="stack-service-scale-replicas">{{ t('stackServices.scaleSetReplicas') }}</label>
-              <input
-                id="stack-service-scale-replicas"
-                v-model="scaleReplicas"
-                class="field-input input-replicas scale-replicas-input"
-                type="text"
-                maxlength="4"
-                inputmode="numeric"
-                autocomplete="off"
-              />
+              <div class="scale-replicas-row">
+                <label class="field-label" for="stack-service-scale-replicas">{{ t('stackServices.scaleSetReplicas') }}</label>
+                <input
+                  id="stack-service-scale-replicas"
+                  v-model="scaleReplicas"
+                  class="field-input input-replicas scale-replicas-input"
+                  type="text"
+                  maxlength="4"
+                  inputmode="numeric"
+                  autocomplete="off"
+                />
+              </div>
             </div>
             <span v-if="scaleReplicasError" class="field-error">{{ scaleReplicasError }}</span>
             <div class="scale-table-wrap">
@@ -2319,9 +2319,12 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
 .scale-refresh-btn {
   flex: 0 0 auto;
 }
-.scale-stats-row {
+.scale-top-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
   font-size: var(--text-label);
   color: var(--color-dim);
 }
