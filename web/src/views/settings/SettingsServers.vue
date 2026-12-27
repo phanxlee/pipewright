@@ -14,6 +14,7 @@ import {
   testServer,
   probeServer,
   testServerStackApi,
+  drainStackApiManagers,
 } from '../../api/servers'
 import type {
   Server,
@@ -145,6 +146,8 @@ const testingId = ref<string | null>(null)
 const testResults = ref<Record<string, ServerTestResult>>({})
 const testingEngineId = ref<string | null>(null)
 const engineTestResults = ref<Record<string, ServerEngineApiTestResult>>({})
+const drainingManagersId = ref<string | null>(null)
+const drainErrors = ref<Record<string, string>>({})
 type ProbeState = 'online' | 'offline'
 const probeState = ref<Record<string, ProbeState>>({})
 const probeErrors = ref<Record<string, string>>({})
@@ -237,7 +240,7 @@ async function loadServers(): Promise<void> {
 watch(()=>[session.user?.userId,session.user?.username,session.user?.multiTenant,session.user?.mustChangePassword,session.isNetworkError,permissions.activeTeam],()=>{
  requests.abort()
  requests = new AbortController()
- generation++;servers.value=[];sshCredentials.value=[];testResults.value={};engineTestResults.value={};testingEngineId.value=null;modalOpen.value=false;deleteModalOpen.value=false;editingId.value=null;deletingServer.value=null;formSubmitting.value=false;deleteSubmitting.value=false;testingId.value=null;resetProbeState()
+ generation++;servers.value=[];sshCredentials.value=[];testResults.value={};engineTestResults.value={};testingEngineId.value=null;drainingManagersId.value=null;drainErrors.value={};modalOpen.value=false;deleteModalOpen.value=false;editingId.value=null;deletingServer.value=null;formSubmitting.value=false;deleteSubmitting.value=false;testingId.value=null;resetProbeState()
  if(session.user&&session.user.multiTenant!==undefined&&!session.user.mustChangePassword&&!session.isNetworkError&&(!session.user.multiTenant||permissions.activeTeam))void loadServers()
 },{immediate:true,flush:'sync'})
 
@@ -457,6 +460,7 @@ interface ManagerStatusTag {
   host: string
   leader: boolean
   reachable: boolean
+  drain: boolean
 }
 
 function ipv4Number(host: string): number | null {
@@ -490,10 +494,15 @@ function managerInfos(raw: string | undefined): ManagerStatusTag[] {
     .filter(Boolean)
     .map((entry) => {
       const parts = entry.split(':')
+      let drain = false
+      if (parts.length > 3 && parts[parts.length - 1] === 'D') {
+        drain = true
+        parts.pop()
+      }
       const reach = parts.pop() ?? ''
       const leader = parts.pop() ?? ''
       const host = parts.join(':')
-      return { host, leader: leader === 'L', reachable: reach === 'R' }
+      return { host, leader: leader === 'L', reachable: reach === 'R', drain }
     })
     .filter((item) => item.host !== '')
     .sort((a, b) => compareManagerHosts(a.host, b.host))
@@ -501,6 +510,44 @@ function managerInfos(raw: string | undefined): ManagerStatusTag[] {
 
 function isCurrentManager(serverHost: string | undefined, managerHost: string): boolean {
   return (serverHost ?? '').trim().toLowerCase() === managerHost.trim().toLowerCase()
+}
+
+// 存在任意非 drain 状态的 Manager 时,允许“设为非服务部署节点”。
+function hasDrainableManager(s: Server): boolean {
+  return managerInfos(s.managers).some((m) => !m.drain)
+}
+
+async function handleDrainManagers(s: Server): Promise<void> {
+  if (!permits('container.operate', s.id) || drainingManagersId.value === s.id || !hasDrainableManager(s)) return
+  const current = generation
+  drainingManagersId.value = s.id
+  const nextErrors = { ...drainErrors.value }
+  delete nextErrors[s.id]
+  drainErrors.value = nextErrors
+  try {
+    const result = await drainStackApiManagers(s.id, requestOptions())
+    if (current !== generation || !permits('container.operate', s.id)) return
+    if (result.ok) {
+      if (result.managers !== undefined) {
+        servers.value = servers.value.map((item) =>
+          item.id === s.id ? { ...item, managers: result.managers } : item,
+        )
+      }
+    } else {
+      drainErrors.value = { ...drainErrors.value, [s.id]: result.error || t('settingsServers.errDrainManagers') }
+    }
+  } catch (err) {
+    if (current !== generation) return
+    let message = t('settingsServers.errDrainManagers')
+    if (err instanceof HttpError) {
+      message = err.status === 0
+        ? t('settingsServers.errConnRetry')
+        : (err.apiError?.message ?? t('settingsServers.errDrainManagers'))
+    }
+    drainErrors.value = { ...drainErrors.value, [s.id]: message }
+  } finally {
+    if (current === generation && drainingManagersId.value === s.id) drainingManagersId.value = null
+  }
 }
 
 // ─── test Docker Engine API (GET http://<host>:2375/version) ──────────────────
@@ -630,6 +677,7 @@ async function handleEngineApiTest(s: Server): Promise<void> {
                     <span class="manager-tag" :class="m.reachable ? 'manager-tag--reachable' : 'manager-tag--unreachable'">
                       {{ m.reachable ? t('settingsServers.managerReachable') : t('settingsServers.managerUnreachable') }}
                     </span>
+                    <span v-if="m.drain" class="manager-tag manager-tag--drain">{{ t('settingsServers.managerDrain') }}</span>
                     <span v-if="isCurrentManager(s.host, m.host)" class="manager-tag manager-tag--current">{{ t('settingsServers.currentNode') }}</span>
                   </span>
                 </template>
@@ -651,6 +699,7 @@ async function handleEngineApiTest(s: Server): Promise<void> {
               </template>
             </div>
             <!-- Docker Engine API test result -->
+            <div v-if="drainErrors[s.id]" class="test-result test-result--fail" role="status">✕ {{ drainErrors[s.id] }}</div>
             <div
               v-if="engineTestResults[s.id] && permits('container.inspect', s.id)"
               class="test-result engine-api-result"
@@ -673,6 +722,14 @@ async function handleEngineApiTest(s: Server): Promise<void> {
             <template v-if="normalizeServerType(s.type) === 'stack'">
               <PermissionGate :query="{action:'container.inspect',resourceId:s.id}"><button class="btn-ghost" :disabled="testingEngineId === s.id" @click="handleEngineApiTest(s)">
                 {{ testingEngineId === s.id ? t('settingsServers.testingEngineApi') : t('settingsServers.testEngineApi') }}
+              </button></PermissionGate>
+              <PermissionGate :query="{action:'container.operate',resourceId:s.id}"><button
+                class="btn-ghost drain-managers-btn"
+                :disabled="!hasDrainableManager(s) || drainingManagersId === s.id"
+                data-action="drain-managers"
+                @click="handleDrainManagers(s)"
+              >
+                {{ drainingManagersId === s.id ? t('settingsServers.drainingManagers') : t('settingsServers.setNonDeployNode') }}
               </button></PermissionGate>
             </template>
             <PermissionGate :query="{action:'server.edit',resourceId:s.id}"><button class="btn-ghost" @click="openEditModal(s)">{{ t('settingsServers.edit') }}</button></PermissionGate>
@@ -1097,6 +1154,11 @@ async function handleEngineApiTest(s: Server): Promise<void> {
   color: var(--color-danger, #d4503e);
   background: var(--color-red-soft, transparent);
   border-color: color-mix(in oklch, #d4503e 32%, transparent);
+}
+.manager-tag--drain {
+  color: #7c3aed;
+  background: color-mix(in oklch, #a78bfa 16%, transparent);
+  border-color: color-mix(in oklch, #a78bfa 40%, transparent);
 }
 .manager-tag--current {
   color: var(--color-primary);

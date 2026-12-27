@@ -418,6 +418,7 @@ func stackAPIManagersFromNodes(nodes []swarm.Node) string {
 		host   string
 		leader bool
 		reach  bool
+		drain  bool
 	}
 	entries := make([]managerEntry, 0)
 	for _, node := range nodes {
@@ -432,6 +433,7 @@ func stackAPIManagersFromNodes(nodes []swarm.Node) string {
 			host:   host,
 			leader: node.ManagerStatus.Leader,
 			reach:  strings.EqualFold(string(node.ManagerStatus.Reachability), "reachable"),
+			drain:  strings.EqualFold(string(node.Spec.Availability), string(swarm.NodeAvailabilityDrain)),
 		})
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
@@ -450,7 +452,11 @@ func stackAPIManagersFromNodes(nodes []swarm.Node) string {
 		if entry.reach {
 			reach = "R"
 		}
-		parts = append(parts, entry.host+":"+leader+":"+reach)
+		encoded := entry.host + ":" + leader + ":" + reach
+		if entry.drain {
+			encoded += ":D"
+		}
+		parts = append(parts, encoded)
 	}
 	return strings.Join(parts, ",")
 }
@@ -1097,6 +1103,97 @@ func makeStackAPITestHandler(svc target.Service) http.HandlerFunc {
 				out.Managers = managers
 			}
 		}
+		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+// ─── 将非 drain 状态的 Manager 节点全部 update 为 drain ───────────────────────
+
+type stackAPIDrainManagersDTO struct {
+	OK       bool   `json:"ok"`
+	Updated  int    `json:"updated"`
+	Managers string `json:"managers,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+// makeStackAPIDrainManagersHandler 通过 Docker Engine API NodeList/NodeUpdate 把集群内
+// 所有非 drain 状态的 Manager 节点更新为 Availability=drain,并持久化新的 manager 状态串。
+func makeStackAPIDrainManagersHandler(svc target.Service, aud audit.Recorder) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if svc == nil {
+			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
+			return
+		}
+		srv, err := svc.Get(r.Context(), chi.URLParam(r, "id"))
+		if err != nil {
+			writeServerError(w, err)
+			return
+		}
+		out := stackAPIDrainManagersDTO{}
+		auditOp := func(ok bool) {
+			recordAudit(r.Context(), aud, audit.Entry{
+				Actor: auditActor, Action: "stack_manager.drain", TargetType: audit.TargetServer,
+				TargetID: srv.ID, Detail: map[string]any{"updated": out.Updated, "ok": ok},
+				IP: clientIP(r),
+			})
+		}
+		fail := func(msg string) {
+			out.OK = false
+			out.Error = truncateLog(msg, 512)
+			auditOp(false)
+			writeJSON(w, http.StatusOK, out)
+		}
+		if srv.Type != target.ServerTypeStack {
+			fail("仅 Docker Stack部署节点支持设置排空")
+			return
+		}
+		cli, err := stackAPIClientFactory(stackAPIHostPort(srv.Host))
+		if err != nil {
+			fail(stackAPIErrorText(err))
+			return
+		}
+		defer func() { _ = cli.Close() }()
+		cctx, cancel := context.WithTimeout(r.Context(), stackAPIActionTimeout)
+		defer cancel()
+		res, err := cli.NodeList(cctx, client.NodeListOptions{})
+		if err != nil {
+			fail(stackAPIErrorText(err))
+			return
+		}
+		items := append([]swarm.Node(nil), res.Items...)
+		updated := 0
+		for i := range items {
+			node := &items[i]
+			if node.Spec.Role != swarm.NodeRoleManager {
+				continue
+			}
+			if strings.EqualFold(string(node.Spec.Availability), string(swarm.NodeAvailabilityDrain)) {
+				continue
+			}
+			spec := node.Spec
+			spec.Availability = swarm.NodeAvailabilityDrain
+			if _, err := cli.NodeUpdate(cctx, node.ID, client.NodeUpdateOptions{
+				Version: node.Version,
+				Spec:    spec,
+			}); err != nil {
+				out.Updated = updated
+				fail(stackAPIErrorText(err))
+				return
+			}
+			node.Spec = spec
+			node.Version = swarm.Version{Index: node.Version.Index + 1}
+			updated++
+		}
+		managers := stackAPIManagersFromNodes(items)
+		if !stackAPISetManagersTarget(r.Context(), svc, srv.ID, managers) {
+			out.Updated = updated
+			fail("保存 Manager 节点状态失败")
+			return
+		}
+		out.OK = true
+		out.Updated = updated
+		out.Managers = managers
+		auditOp(true)
 		writeJSON(w, http.StatusOK, out)
 	}
 }

@@ -20,6 +20,7 @@ vi.mock('../../api/servers', () => ({
   testServer: vi.fn(),
   probeServer: vi.fn(),
   testServerStackApi: vi.fn(),
+  drainStackApiManagers: vi.fn(),
 }))
 vi.mock('../../api/credentials', () => ({ listCredentials: vi.fn() }))
 
@@ -261,5 +262,106 @@ describe('stack server manager status tags', () => {
     expect(w.findAll('.manager-tag--leader')).toHaveLength(1)
     expect(w.get('.manager-tag--current').text()).toBe('当前节点')
     expect(w.get('.server-addr').text()).toContain('10.0.0.21')
+  })
+})
+
+describe('stack server manager drain control', () => {
+  it('renders a light purple drain tag after reachable and before current node', async () => {
+    vi.mocked(api.listServers).mockResolvedValue([
+      {
+        ...server,
+        id: 's1',
+        name: 'Stack Host',
+        type: 'stack',
+        host: '10.0.0.11',
+        managers: '10.0.0.11:L:R:D,10.0.0.12:F:R',
+      },
+    ])
+    const w = view()
+    await flushPromises()
+    const items = w.findAll('.manager-item')
+    expect(items).toHaveLength(2)
+    expect(items[0]!.findAll('.manager-tag').map((tag) => tag.text())).toEqual([
+      'Leader', '可达', '排空', '当前节点',
+    ])
+    expect(items[0]!.get('.manager-tag--drain').text()).toBe('排空')
+    expect(items[1]!.find('.manager-tag--drain').exists()).toBe(false)
+    const text = items[0]!.text()
+    expect(text.indexOf('可达')).toBeLessThan(text.indexOf('排空'))
+    expect(text.indexOf('排空')).toBeLessThan(text.indexOf('当前节点'))
+  })
+
+  it('drains non-drain managers and disables the button after all managers are drained', async () => {
+    vi.mocked(api.listServers).mockResolvedValue([
+      {
+        ...server,
+        id: 's1',
+        name: 'Stack Host',
+        type: 'stack',
+        host: '10.0.0.11',
+        managers: '10.0.0.11:L:R,10.0.0.12:F:R',
+      },
+    ])
+    vi.mocked(api.drainStackApiManagers).mockResolvedValue({
+      ok: true,
+      updated: 2,
+      managers: '10.0.0.11:L:R:D,10.0.0.12:F:R:D',
+    })
+    const w = view()
+    await flushPromises()
+    const drainButton = w.get('[data-action="drain-managers"]')
+    expect(drainButton.text()).toBe('设为非服务部署节点')
+    expect(drainButton.attributes('disabled')).toBeUndefined()
+    expect(w.findAll('.manager-tag--drain')).toHaveLength(0)
+
+    await drainButton.trigger('click')
+    await flushPromises()
+    expect(api.drainStackApiManagers).toHaveBeenCalledExactlyOnceWith(
+      's1',
+      expect.objectContaining({ headers: { 'X-Pipewright-Team': 'a' }, signal: expect.any(AbortSignal) }),
+    )
+    expect(w.findAll('.manager-tag--drain').map((tag) => tag.text())).toEqual(['排空', '排空'])
+    expect(w.get('[data-action="drain-managers"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('disables the drain button when all managers are already drained', async () => {
+    vi.mocked(api.listServers).mockResolvedValue([
+      {
+        ...server,
+        id: 's1',
+        name: 'Stack Host',
+        type: 'stack',
+        host: '10.0.0.11',
+        managers: '10.0.0.11:L:R:D,10.0.0.12:F:R:D',
+      },
+    ])
+    const w = view()
+    await flushPromises()
+    const drainButton = w.get('[data-action="drain-managers"]')
+    expect(drainButton.text()).toBe('设为非服务部署节点')
+    expect(drainButton.attributes('disabled')).toBeDefined()
+    expect(w.findAll('.manager-tag--drain')).toHaveLength(2)
+  })
+
+  it('updates manager drain tags after Docker Engine API test', async () => {
+    vi.mocked(api.listServers).mockResolvedValue([
+      { ...server, id: 's1', name: 'Stack Host', type: 'stack', host: '10.0.0.20' },
+    ])
+    vi.mocked(api.testServerStackApi).mockResolvedValue({
+      ok: true,
+      latencyMs: 4,
+      version: '27.1.1',
+      apiVersion: '1.46',
+      output: 'Docker Engine 27.1.1 (API 1.46)',
+      managers: '10.0.0.20:L:R:D,10.0.0.21:F:R',
+      error: null,
+    })
+    const w = view()
+    await flushPromises()
+    await w.findAll('button').find((b) => b.text() === '测试Docker Engine API')!.trigger('click')
+    await flushPromises()
+    expect(w.findAll('.manager-tag--drain')).toHaveLength(1)
+    expect(w.findAll('.manager-tag--drain')[0]!.text()).toBe('排空')
+    expect(w.get('[data-action="drain-managers"]').attributes('disabled')).toBeUndefined()
   })
 })

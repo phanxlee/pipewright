@@ -1449,3 +1449,76 @@ func TestStackAPIServiceStopPersistsTaskNodeAndPendingStartRestoresLabel(t *test
 }
 
 func uint64Ptr(v uint64) *uint64 { return &v }
+
+func TestStackAPIDrainManagersUpdatesNonDrainManagersAndPersists(t *testing.T) {
+	mkManager := func(id, addr string, leader bool, availability swarm.NodeAvailability) swarm.Node {
+		return swarm.Node{
+			ID:   id,
+			Meta: swarm.Meta{Version: swarm.Version{Index: 1}},
+			Spec: swarm.NodeSpec{Role: swarm.NodeRoleManager, Availability: availability},
+			Description: swarm.NodeDescription{
+				Hostname: id,
+			},
+			ManagerStatus: &swarm.ManagerStatus{Leader: leader, Reachability: swarm.ReachabilityReachable, Addr: addr},
+		}
+	}
+	fake := &fakeStackAPIEngine{
+		nodes: []swarm.Node{
+			mkManager("m1", "10.0.0.11:2377", true, swarm.NodeAvailabilityActive),
+			mkManager("m2", "10.0.0.12:2377", false, swarm.NodeAvailabilityDrain),
+			{
+				ID:          "w1",
+				Meta:        swarm.Meta{Version: swarm.Version{Index: 1}},
+				Spec:        swarm.NodeSpec{Role: swarm.NodeRoleWorker, Availability: swarm.NodeAvailabilityActive},
+				Description: swarm.NodeDescription{Hostname: "worker-1"},
+			},
+		},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+
+	getServer := func() serverDTO {
+		resp, _ := clientHTTP.Get(srv.URL + "/api/servers/" + id)
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		var out serverDTO
+		_ = json.Unmarshal(raw, &out)
+		return out
+	}
+	// Registration persists drain marker for already-drained manager.
+	if got := getServer().Managers; got != "10.0.0.11:L:R,10.0.0.12:F:R:D" {
+		t.Fatalf("managers after registration = %q", got)
+	}
+
+	beforeUpdates := len(fake.nodeUpdateCalls)
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/managers/drain", csrf, "")
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("drain status=%d: %s", resp.StatusCode, raw)
+	}
+	var out stackAPIDrainManagersDTO
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal drain: %v: %s", err, raw)
+	}
+	if !out.OK || out.Error != "" || out.Updated != 1 {
+		t.Fatalf("drain result wrong: %+v", out)
+	}
+	if out.Managers != "10.0.0.11:L:R:D,10.0.0.12:F:R:D" {
+		t.Fatalf("drain managers = %q", out.Managers)
+	}
+	if got := getServer().Managers; got != out.Managers {
+		t.Fatalf("persisted managers = %q, want %q", got, out.Managers)
+	}
+	if len(fake.nodeUpdateCalls) != beforeUpdates+1 {
+		t.Fatalf("NodeUpdate calls = %d, want %d", len(fake.nodeUpdateCalls), beforeUpdates+1)
+	}
+	if fake.nodes[0].Spec.Availability != swarm.NodeAvailabilityDrain {
+		t.Fatalf("m1 availability = %q, want drain", fake.nodes[0].Spec.Availability)
+	}
+	if fake.nodes[2].Spec.Availability != swarm.NodeAvailabilityActive {
+		t.Fatalf("worker availability changed: %q", fake.nodes[2].Spec.Availability)
+	}
+}

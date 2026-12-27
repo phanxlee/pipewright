@@ -106,6 +106,21 @@ export async function testServerStackApi(id: string, options: HttpOptions = {}):
   return http.post<ServerEngineApiTestResult>(`/api/servers/${id}/stack-api/test`, undefined, { ...options, throwOnUnauthorized: true })
 }
 
+export interface DrainStackManagersResult {
+  ok: boolean
+  updated: number
+  managers?: string
+  error?: string
+}
+
+/** Set every non-drain Swarm Manager node to Availability=drain via Docker Engine API. */
+export async function drainStackApiManagers(id: string, options: HttpOptions = {}): Promise<DrainStackManagersResult> {
+  return http.post<DrainStackManagersResult>(`/api/servers/${id}/stack-api/managers/drain`, undefined, {
+    ...options,
+    throwOnUnauthorized: true,
+  })
+}
+
 // Lightweight login-free awareness probe (TCP SYN half-open scan on Linux,
 // equivalent to `nmap -sS -p <port> --open <host>`). Never reads credentials
 // or establishes an SSH session; the backend throttles per target.
