@@ -966,8 +966,12 @@ async function handleEngineApiTest(s: Server): Promise<void> {
 }
 .panel-head {
   display: flex;
-  justify-content: space-between;
-  padding: var(--settings-panel-header);
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+  min-height: 56px;
+  box-sizing: border-box;
+  padding: 16px 24px;
   font-size: var(--text-label);
   font-weight: 600;
   color: var(--color-dim);
