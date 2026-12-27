@@ -24,6 +24,7 @@ const node = (id: string, type: Server['type'] = 'stack'): Server => ({
   name: 'Node ' + id,
   type,
   host: '192.0.2.10',
+  showInStackApi: true,
   port: 22,
   user: 'deploy',
   credentialId: 'c',
@@ -1245,4 +1246,132 @@ it('shows single-task restart toast with node and stack name', async () => {
   const item = toast.toasts.value.find((entry) => entry.title === '已重新部署')
   expect(item?.detail).toBe('node-a 上的 comm-app 实例')
   toast.clear()
+})
+
+it('renders hostname tags sorted by hostname rule and only loads default-visible stack nodes', async () => {
+  const mk = (id: string, name: string, host: string, showInStackApi: boolean) => ({
+    ...node(id),
+    name,
+    host,
+    showInStackApi,
+  })
+  vi.mocked(listServers).mockResolvedValue([
+    mk('s10', 'node-dev10.foo.com', '10.0.0.10', true),
+    mk('s2', 'node-dev2.foo.com', '10.0.0.2', true),
+    mk('s1', 'node-dev1.foo.com', '10.0.0.1', false),
+  ])
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  const tags = w.findAll('.stack-node-tags .stack-node-tag')
+  expect(tags.map((tag) => tag.text())).toEqual([
+    'node-dev1.foo.com', 'node-dev2.foo.com', 'node-dev10.foo.com',
+  ])
+  expect(tags[0]!.classes()).toContain('stack-node-tag--white')
+  expect(tags[0]!.classes()).not.toContain('stack-node-tag--active')
+  expect(tags[1]!.classes()).toContain('stack-node-tag--active')
+  expect(tags[2]!.classes()).toContain('stack-node-tag--active')
+  expect(tags.every((tag) => tag.classes().includes('stack-badge'))).toBe(true)
+
+  // 原每个节点首行上的“Stack 服务”标签不再显示在卡片内。
+  expect(w.findAll('.stack-card .stack-badge')).toHaveLength(0)
+  const cards = w.findAll('.stack-card')
+  expect(cards.map((card) => card.get('.stack-card__name').text())).toEqual([
+    'node-dev2.foo.com', 'node-dev10.foo.com',
+  ])
+  const calledIds = vi.mocked(getServerStackApiServices).mock.calls.map((call) => call[0]).sort()
+  expect(calledIds).toEqual(['s10', 's2'])
+  const nodeCalledIds = vi.mocked(getServerStackApiNodes).mock.calls.map((call) => call[0]).sort()
+  expect(nodeCalledIds).toEqual(['s10', 's2'])
+})
+
+it('toggles node tables from hostname tags and fetches only when turning green', async () => {
+  const mk = (id: string, name: string, showInStackApi: boolean) => ({
+    ...node(id),
+    name,
+    host: '10.0.0.' + id.slice(1),
+    showInStackApi,
+  })
+  vi.mocked(listServers).mockResolvedValue([
+    mk('s2', 'node-dev2.foo.com', true),
+    mk('s1', 'node-dev1.foo.com', false),
+  ])
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  expect(w.findAll('.stack-card').map((card) => card.get('.stack-card__name').text())).toEqual(['node-dev2.foo.com'])
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(1)
+  expect(getServerStackApiServices).toHaveBeenCalledWith('s2', expect.any(Object), false)
+
+  // 点击白色标签:变绿、获取该节点信息并新增对应表格。
+  const tag = (name: string) => w.findAll('.stack-node-tag').find((item) => item.text() === name)!
+  await tag('node-dev1.foo.com').trigger('click')
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenLastCalledWith('s1', expect.any(Object), false)
+  expect(getServerStackApiNodes).toHaveBeenLastCalledWith('s1', expect.any(Object), false)
+  expect(tag('node-dev1.foo.com').classes()).toContain('stack-node-tag--active')
+  expect(w.findAll('.stack-card').map((card) => card.get('.stack-card__name').text())).toEqual([
+    'node-dev1.foo.com', 'node-dev2.foo.com',
+  ])
+  const callsAfterShow = vi.mocked(getServerStackApiServices).mock.calls.length
+
+  // 点击绿色标签:移除表格并无额外请求(不清理缓存)。
+  await tag('node-dev2.foo.com').trigger('click')
+  await flushPromises()
+  expect(tag('node-dev2.foo.com').classes()).toContain('stack-node-tag--white')
+  expect(w.findAll('.stack-card').map((card) => card.get('.stack-card__name').text())).toEqual(['node-dev1.foo.com'])
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(callsAfterShow)
+
+  // 再次点击白色标签重新获取并显示。
+  await tag('node-dev2.foo.com').trigger('click')
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledWith('s2', expect.any(Object), false)
+  expect(w.findAll('.stack-card')).toHaveLength(2)
+})
+
+it('refreshes and fetches Stack-API data only for green tagged nodes', async () => {
+  vi.mocked(listServers).mockResolvedValue([
+    { ...node('s1'), name: 'node-dev1', host: '10.0.0.1', showInStackApi: true },
+    { ...node('s2'), name: 'node-dev2', host: '10.0.0.2', showInStackApi: false },
+  ])
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(1)
+  expect(getServerStackApiServices).toHaveBeenCalledWith('s1', expect.any(Object), false)
+  vi.mocked(getServerStackApiServices).mockClear()
+  vi.mocked(getServerStackApiNodes).mockClear()
+
+  await w.findAll('button').find((b) => b.text() === '刷新')!.trigger('click')
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(1)
+  expect(getServerStackApiServices).toHaveBeenCalledWith('s1', expect.any(Object), true)
+  expect(getServerStackApiNodes).toHaveBeenCalledTimes(1)
+  expect(getServerStackApiNodes).toHaveBeenCalledWith('s1', expect.any(Object), false)
+  expect(vi.mocked(getServerStackApiServices).mock.calls.some((call) => call[0] === 's2')).toBe(false)
+})
+
+it('skips full-page refresh for nodes hidden by tag toggle until they are shown again', async () => {
+  vi.mocked(listServers).mockResolvedValue([
+    { ...node('s1'), name: 'node-dev1', host: '10.0.0.1', showInStackApi: true },
+  ])
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  await w.get('.stack-node-tag').trigger('click')
+  await flushPromises()
+  expect(w.findAll('.stack-card')).toHaveLength(0)
+  vi.mocked(getServerStackApiServices).mockClear()
+  vi.mocked(getServerStackApiNodes).mockClear()
+
+  await w.findAll('button').find((b) => b.text() === '刷新')!.trigger('click')
+  await flushPromises()
+  expect(getServerStackApiServices).not.toHaveBeenCalled()
+  expect(getServerStackApiNodes).not.toHaveBeenCalled()
+
+  // 重新点开标签后才恢复获取该节点信息。
+  await w.get('.stack-node-tag').trigger('click')
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledWith('s1', expect.any(Object), false)
+  expect(getServerStackApiNodes).toHaveBeenCalledWith('s1', expect.any(Object), false)
 })

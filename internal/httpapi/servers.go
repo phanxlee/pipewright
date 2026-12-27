@@ -21,6 +21,7 @@ type serverDTO struct {
 	Port                      int    `json:"port"`
 	User                      string `json:"user"`
 	AppUser                   string `json:"appUser"`
+	ShowInStackAPI            bool   `json:"showInStackApi"`
 	Managers                  string `json:"managers"`
 	CredentialID              string `json:"credentialId"`
 	CredentialName            string `json:"credentialName"`
@@ -38,6 +39,7 @@ func toServerDTO(s *target.Server) serverDTO {
 		Port:           s.Port,
 		User:           s.User,
 		AppUser:        s.AppUser,
+		ShowInStackAPI: s.ShowInStackAPI,
 		Managers:       s.Managers,
 		CredentialID:   s.CredentialID,
 		CredentialName: s.CredentialName,
@@ -105,6 +107,15 @@ func writeServerError(w http.ResponseWriter, err error) {
 	}
 }
 
+func firstBoolPtr(vals ...*bool) *bool {
+	for _, v := range vals {
+		if v != nil {
+			return v
+		}
+	}
+	return nil
+}
+
 // makeListServersHandler 返回 GET /api/servers handler → { items: [...] }。
 func makeListServersHandler(svc target.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -160,26 +171,34 @@ func makeCreateServerHandler(svc target.Service, cache *stackAPICache) http.Hand
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 		var req struct {
-			Name         string `json:"name"`
-			Type         string `json:"type"`
-			Host         string `json:"host"`
-			Port         int    `json:"port"`
-			User         string `json:"user"`
-			CredentialID string `json:"credentialId"`
-			AppUser      string `json:"appUser"`
+			Name                  string `json:"name"`
+			Type                  string `json:"type"`
+			Host                  string `json:"host"`
+			Port                  int    `json:"port"`
+			User                  string `json:"user"`
+			CredentialID          string `json:"credentialId"`
+			AppUser               string `json:"appUser"`
+			ShowInStackAPI        *bool  `json:"showInStackApi"`
+			StackApiDefault       *bool  `json:"stackApiDefault"`
+			DefaultShowInStackApi *bool  `json:"defaultShowInStackApi"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
 			return
 		}
+		showInStackAPI := false
+		if p := firstBoolPtr(req.ShowInStackAPI, req.StackApiDefault, req.DefaultShowInStackApi); p != nil {
+			showInStackAPI = *p
+		}
 		s, err := svc.Create(r.Context(), target.CreateInput{
-			Name:         req.Name,
-			Host:         req.Host,
-			Port:         req.Port,
-			User:         req.User,
-			CredentialID: req.CredentialID,
-			Type:         req.Type,
-			AppUser:      req.AppUser,
+			Name:           req.Name,
+			Host:           req.Host,
+			Port:           req.Port,
+			User:           req.User,
+			CredentialID:   req.CredentialID,
+			Type:           req.Type,
+			AppUser:        req.AppUser,
+			ShowInStackAPI: showInStackAPI,
 		})
 		if err != nil {
 			writeServerError(w, err)
@@ -207,26 +226,30 @@ func makeUpdateServerHandler(svc target.Service, cache *stackAPICache) http.Hand
 		id := chi.URLParam(r, "id")
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 		var req struct {
-			Name         *string `json:"name"`
-			Type         *string `json:"type"`
-			Host         *string `json:"host"`
-			Port         *int    `json:"port"`
-			User         *string `json:"user"`
-			CredentialID *string `json:"credentialId"`
-			AppUser      *string `json:"appUser"`
+			Name                  *string `json:"name"`
+			Type                  *string `json:"type"`
+			Host                  *string `json:"host"`
+			Port                  *int    `json:"port"`
+			User                  *string `json:"user"`
+			CredentialID          *string `json:"credentialId"`
+			AppUser               *string `json:"appUser"`
+			ShowInStackAPI        *bool   `json:"showInStackApi"`
+			StackApiDefault       *bool   `json:"stackApiDefault"`
+			DefaultShowInStackApi *bool   `json:"defaultShowInStackApi"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
 			return
 		}
 		s, err := svc.Update(r.Context(), id, target.UpdateInput{
-			Name:         req.Name,
-			Host:         req.Host,
-			Port:         req.Port,
-			User:         req.User,
-			CredentialID: req.CredentialID,
-			Type:         req.Type,
-			AppUser:      req.AppUser,
+			Name:           req.Name,
+			Host:           req.Host,
+			Port:           req.Port,
+			User:           req.User,
+			CredentialID:   req.CredentialID,
+			Type:           req.Type,
+			AppUser:        req.AppUser,
+			ShowInStackAPI: firstBoolPtr(req.ShowInStackAPI, req.StackApiDefault, req.DefaultShowInStackApi),
 		})
 		if err != nil {
 			writeServerError(w, err)

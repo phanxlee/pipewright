@@ -98,6 +98,8 @@ type Server struct {
 	Type string
 	// AppUser 是应用用户(用于 /home/<appUser>/stack/<stack path>/start.sh 等路径)。
 	AppUser string
+	// ShowInStackAPI 是 Docker Stack部署节点在 Stack-API 页默认显示(绿色标签)。
+	ShowInStackAPI bool
 	// Managers 是缓存的管理节点状态:host:L|F:R|U,host:L|F:R|U。
 	Managers string
 	// CredentialName 是冗余只读展示名(join credentials),便于列表展示;非持久列。
@@ -108,24 +110,26 @@ type Server struct {
 
 // CreateInput 是登记服务器的入参。
 type CreateInput struct {
-	Name         string
-	Host         string
-	Port         int // <=0 时归一为 DefaultPort
-	User         string
-	CredentialID string
-	Type         string // 为空时默认 vm
-	AppUser      string
+	Name           string
+	Host           string
+	Port           int // <=0 时归一为 DefaultPort
+	User           string
+	CredentialID   string
+	Type           string // 为空时默认 vm
+	AppUser        string
+	ShowInStackAPI bool
 }
 
 // UpdateInput 是更新服务器的入参;指针字段为 nil 表示不修改。
 type UpdateInput struct {
-	Name         *string
-	Host         *string
-	Port         *int
-	User         *string
-	CredentialID *string
-	Type         *string
-	AppUser      *string
+	Name           *string
+	Host           *string
+	Port           *int
+	User           *string
+	CredentialID   *string
+	Type           *string
+	AppUser        *string
+	ShowInStackAPI *bool
 }
 
 // ExecResult 是通用 Exec 的结果(冻结契约;Epic 4/6 消费)。
@@ -314,6 +318,10 @@ func (s *service) create(ctx context.Context, in CreateInput) (*Server, error) {
 	if serverType == "" {
 		serverType = ServerTypeVM
 	}
+	showInStackAPI := in.ShowInStackAPI
+	if serverType != ServerTypeStack {
+		showInStackAPI = false
+	}
 
 	id := uuid.NewString()
 	if err := tenancy.CheckNew(ctx, s.db, "server.create", "server", id); err != nil {
@@ -326,9 +334,9 @@ func (s *service) create(ctx context.Context, in CreateInput) (*Server, error) {
 	nowStr := now.Format(time.RFC3339)
 
 	_, err := configstate.Queryer(ctx, s.db).ExecContext(ctx,
-		`INSERT INTO servers (id, name, host, port, `+store.Identifier(store.DialectOf(s.db), "user")+`, credential_id, server_type, app_user, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, in.Name, in.Host, port, in.User, in.CredentialID, serverType, in.AppUser, nowStr, nowStr,
+		`INSERT INTO servers (id, name, host, port, `+store.Identifier(store.DialectOf(s.db), "user")+`, credential_id, server_type, app_user, show_in_stack_api, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, in.Name, in.Host, port, in.User, in.CredentialID, serverType, in.AppUser, showInStackAPI, nowStr, nowStr,
 	)
 	if err != nil {
 		if isForeignKeyErr(err) {
@@ -351,7 +359,7 @@ func (s *service) listAction(ctx context.Context, action string) ([]*Server, err
 		return nil, err
 	}
 	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
-		`SELECT s.id, s.name, s.host, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user, s.stack_managers,
+		`SELECT s.id, s.name, s.host, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user, s.show_in_stack_api, s.stack_managers,
 		        COALESCE(c.name, ''), s.created_at, s.updated_at
 		 FROM servers s
 		 LEFT JOIN credentials c ON c.id = s.credential_id
@@ -386,7 +394,7 @@ func (s *service) getAction(ctx context.Context, action, id string) (*Server, er
 	}
 	args := append([]any{id}, predicate.Args...)
 	row := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
-		`SELECT s.id, s.name, s.host, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user, s.stack_managers,
+		`SELECT s.id, s.name, s.host, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user, s.show_in_stack_api, s.stack_managers,
 		        COALESCE(c.name, ''), s.created_at, s.updated_at
 		 FROM servers s
 		 LEFT JOIN credentials c ON c.id = s.credential_id
@@ -409,9 +417,10 @@ func (s *service) update(ctx context.Context, id string, in UpdateInput) (*Serve
 	// 先取当前行。
 	var name, host, user, credentialID, serverType, appUser string
 	var port int
+	var showInStackAPI bool
 	err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
-		`SELECT name, host, port, `+store.Identifier(store.DialectOf(s.db), "user")+`, credential_id, server_type, app_user FROM servers WHERE id = ?`, id,
-	).Scan(&name, &host, &port, &user, &credentialID, &serverType, &appUser)
+		`SELECT name, host, port, `+store.Identifier(store.DialectOf(s.db), "user")+`, credential_id, server_type, app_user, show_in_stack_api FROM servers WHERE id = ?`, id,
+	).Scan(&name, &host, &port, &user, &credentialID, &serverType, &appUser, &showInStackAPI)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -462,14 +471,20 @@ func (s *service) update(ctx context.Context, id string, in UpdateInput) (*Serve
 		}
 		appUser = *in.AppUser
 	}
+	if in.ShowInStackAPI != nil {
+		showInStackAPI = *in.ShowInStackAPI
+	}
+	if serverType != ServerTypeStack {
+		showInStackAPI = false
+	}
 
 	if err := tenancy.Check(ctx, s.db, "credential.use", "credential", credentialID); err != nil {
 		return nil, err
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	_, err = configstate.Queryer(ctx, s.db).ExecContext(ctx,
-		`UPDATE servers SET name = ?, host = ?, port = ?, `+store.Identifier(store.DialectOf(s.db), "user")+` = ?, credential_id = ?, server_type = ?, app_user = ?, updated_at = ? WHERE id = ?`,
-		name, host, port, user, credentialID, serverType, appUser, nowStr, id,
+		`UPDATE servers SET name = ?, host = ?, port = ?, `+store.Identifier(store.DialectOf(s.db), "user")+` = ?, credential_id = ?, server_type = ?, app_user = ?, show_in_stack_api = ?, updated_at = ? WHERE id = ?`,
+		name, host, port, user, credentialID, serverType, appUser, showInStackAPI, nowStr, id,
 	)
 	if err != nil {
 		if isForeignKeyErr(err) {
@@ -902,7 +917,7 @@ func scanServer(sc scanner) (*Server, error) {
 	var srv Server
 	var createdStr, updatedStr string
 	if err := sc.Scan(
-		&srv.ID, &srv.Name, &srv.Host, &srv.Port, &srv.User, &srv.CredentialID, &srv.Type, &srv.AppUser, &srv.Managers,
+		&srv.ID, &srv.Name, &srv.Host, &srv.Port, &srv.User, &srv.CredentialID, &srv.Type, &srv.AppUser, &srv.ShowInStackAPI, &srv.Managers,
 		&srv.CredentialName, &createdStr, &updatedStr,
 	); err != nil {
 		return nil, err

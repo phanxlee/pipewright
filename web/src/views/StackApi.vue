@@ -7,6 +7,7 @@ interface StacksSnapshot {
   nodes: Server[]
   results: Record<string, ServerStackServices>
   errors: Record<string, string>
+  visibleNodeIds?: Record<string, boolean>
 }
 
 // 保留最近一次 Stack 页结果(仅内存):重新进入页面先展示旧数据,同时后台刷新。
@@ -41,6 +42,7 @@ import ErrorState from '../components/ui/ErrorState.vue'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { NIcon } from 'naive-ui'
 import { Stack2 } from '@vicons/tabler'
+import { compareHostnames } from '../utils/hostnameSort'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -83,6 +85,7 @@ const refreshing = ref(false)
 const nodes = ref<Server[]>(restorable?.nodes ?? [])
 const results = ref<Record<string, ServerStackServices>>(restorable?.results ?? {})
 const errors = ref<Record<string, string>>(restorable?.errors ?? {})
+const visibleNodeIds = ref<Record<string, boolean>>(restorable?.visibleNodeIds ?? {})
 const nodeResults = ref<Record<string, ServerStackApiNodes>>({})
 const nodeErrors = ref<Record<string, string>>({})
 // 每个登记服务器各自维护 TAB:服务 / 节点 / 服务部署。
@@ -189,6 +192,16 @@ function clearAllRestartPolls(): void {
   for (const timer of restartPollTimers.values()) clearTimeout(timer)
   restartPollTimers.clear()
   restartPollTokens.clear()
+}
+
+function clearNodeRestartPolls(nodeId: string): void {
+  const prefix = `${nodeId}::`
+  for (const key of [...restartPollTimers.keys()]) {
+    if (key.startsWith(prefix)) clearRestartPoll(key)
+  }
+  for (const key of [...restartPollTokens.keys()]) {
+    if (key.startsWith(prefix)) clearRestartPoll(key)
+  }
 }
 
 function normalizeTaskName(name: string): string {
@@ -355,15 +368,8 @@ function persistSnapshot(identity: string): void {
     nodes: nodes.value,
     results: results.value,
     errors: errors.value,
+    visibleNodeIds: visibleNodeIds.value,
   }
-}
-
-const totalServices = computed(() =>
-  Object.values(results.value).reduce((n, r) => n + r.services.length, 0),
-)
-
-function serverHost(s: Server): string {
-  return `${s.user}@${s.host}:${s.port}`
 }
 
 function nodeServices(id: string): ServerStackServices['services'] {
@@ -375,53 +381,32 @@ function nodeUnavailable(id: string): boolean {
   return !!r && (!r.reachable || !!r.error)
 }
 
-// hostname 排序规则:
-//   - FQDN 取 '.' 分隔第一段作为 hostname;
-//   - 若最后一个 '-' 前的部分一致, 则对 '-' 后的部分做自然排序(字母+数字时数字按数值比较,
-//     如 dev2 < dev10、2 < 11); 纯数字/字母+数字均适用;
-//   - 其余按字符串升序。
-function hostnameSortParts(hostname: string): { prefix: string; tail: string; full: string } {
-  const short = (hostname || '').trim().split('.')[0]!.toLowerCase()
-  const idx = short.lastIndexOf('-')
-  if (idx >= 0) {
-    return { prefix: short.slice(0, idx), tail: short.slice(idx + 1), full: short }
-  }
-  return { prefix: short, tail: '', full: short }
+function serverHost(s: Server): string {
+  return `${s.user}@${s.host}:${s.port}`
 }
 
-function naturalCompare(a: string, b: string): number {
-  const tokenize = (value: string): string[] => value.match(/\d+|\D+/g) ?? []
-  const at = tokenize(a)
-  const bt = tokenize(b)
-  const len = Math.max(at.length, bt.length)
-  for (let i = 0; i < len; i++) {
-    const av = at[i]
-    const bv = bt[i]
-    if (av === undefined) return -1
-    if (bv === undefined) return 1
-    const aNum = /^\d+$/.test(av)
-    const bNum = /^\d+$/.test(bv)
-    if (aNum && bNum) {
-      const an = Number(av)
-      const bn = Number(bv)
-      if (an !== bn) return an < bn ? -1 : 1
-      if (av.length !== bv.length) return av.length < bv.length ? -1 : 1
-    } else if (av !== bv) {
-      return av < bv ? -1 : 1
-    }
-  }
-  return 0
+function stackNodeHostname(s: Server): string {
+  return (s.name || s.host || '').trim()
 }
 
-function compareStackHostnames(a: string, b: string): number {
-  const ap = hostnameSortParts(a)
-  const bp = hostnameSortParts(b)
-  if (ap.prefix !== bp.prefix) return ap.prefix < bp.prefix ? -1 : 1
-  const byTail = naturalCompare(ap.tail, bp.tail)
-  if (byTail !== 0) return byTail
-  if (ap.full !== bp.full) return ap.full < bp.full ? -1 : 1
-  return 0
+// 所有 Docker Stack部署节点统一按 hostname 自然排序(标签与下方表格一致)。
+const sortedNodes = computed(() =>
+  nodes.value.slice().sort((a, b) => {
+    const byHost = compareHostnames(stackNodeHostname(a), stackNodeHostname(b))
+    if (byHost !== 0) return byHost
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  }),
+)
+
+function isNodeVisible(nodeId: string): boolean {
+  return visibleNodeIds.value[nodeId] === true
 }
+
+const visibleNodes = computed(() => sortedNodes.value.filter((node) => isNodeVisible(node.id)))
+
+const totalServices = computed(() =>
+  visibleNodes.value.reduce((n, node) => n + (results.value[node.id]?.services.length ?? 0), 0),
+)
 
 interface StackNodeView {
   sorted: DockerStackNode[]
@@ -439,7 +424,7 @@ const nodeViews = computed<Record<string, StackNodeView>>(() => {
   const out: Record<string, StackNodeView> = {}
   for (const [nodeId, data] of Object.entries(nodeResults.value)) {
     const sorted = [...(data.nodes ?? [])].sort((a, b) => {
-      const byHost = compareStackHostnames(a.hostname || '', b.hostname || '')
+      const byHost = compareHostnames(a.hostname || '', b.hostname || '')
       if (byHost !== 0) return byHost
       const ai = a.nodeId || ''
       const bi = b.nodeId || ''
@@ -526,7 +511,7 @@ const deploymentGroupsByServer = computed<Record<string, StackDeploymentGroup[]>
         rows: rows.sort((a, b) => {
           const ah = lookupHostname(nodeId, a.task)
           const bh = lookupHostname(nodeId, b.task)
-          const byHost = compareStackHostnames(ah, bh)
+          const byHost = compareHostnames(ah, bh)
           if (byHost !== 0) return byHost
           if (a.task.name !== b.task.name) return a.task.name < b.task.name ? -1 : 1
           return a.task.id < b.task.id ? -1 : a.task.id > b.task.id ? 1 : 0
@@ -832,17 +817,16 @@ function isRefreshingServer(nodeId: string): boolean {
 // 仅刷新单个登记服务器(Stack)的信息:服务/task 强制从 Docker API 重新获取并更新 sqlite;
 // 节点信息仅在当前 TAB=节点时同样强制刷新,其余 TAB 读取 sqlite 缓存。
 // 后端合并逻辑会保留处于 Stopped 状态的 stack 缓存条目。
-async function refreshServer(node: Server): Promise<void> {
-  if (isRefreshingServer(node.id)) return
+async function fetchNodeData(node: Server, refresh: boolean, showBusy = false): Promise<void> {
   const identity = generation
   const seq = requestSequence
   const cacheKey = cacheIdentity()
   const opts = requestOptions()
-  refreshingServers.value = { ...refreshingServers.value, [node.id]: true }
+  if (showBusy) refreshingServers.value = { ...refreshingServers.value, [node.id]: true }
   try {
-    const refreshNodes = activeTab(node.id) === 'nodes'
+    const refreshNodes = refresh && activeTab(node.id) === 'nodes'
     const [serviceResult, nodeResult] = await Promise.allSettled([
-      getServerStackApiServices(node.id, opts, true),
+      getServerStackApiServices(node.id, opts, refresh),
       getServerStackApiNodes(node.id, opts, refreshNodes),
     ])
     if (identity !== generation || seq !== requestSequence) return
@@ -880,12 +864,31 @@ async function refreshServer(node: Server): Promise<void> {
       }
     }
   } finally {
-    if (identity === generation) {
+    if (identity === generation && showBusy) {
       const next = { ...refreshingServers.value }
       delete next[node.id]
       refreshingServers.value = next
     }
   }
+}
+
+async function refreshServer(node: Server): Promise<void> {
+  if (!isNodeVisible(node.id) || isRefreshingServer(node.id)) return
+  await fetchNodeData(node, true, true)
+}
+
+// 点击节点 hostname 标签:白色->绿色时获取该节点信息并显示表格;绿色->白色时隐藏表格。
+// 所有缓存保留在 sqlite,不发起任何删除/清空缓存的调用。
+async function toggleStackNodeVisible(node: Server): Promise<void> {
+  if (isNodeVisible(node.id)) {
+    clearNodeRestartPolls(node.id)
+    visibleNodeIds.value = { ...visibleNodeIds.value, [node.id]: false }
+    persistSnapshot(cacheIdentity())
+    return
+  }
+  visibleNodeIds.value = { ...visibleNodeIds.value, [node.id]: true }
+  persistSnapshot(cacheIdentity())
+  await fetchNodeData(node, false, false)
 }
 
 async function load(refresh = false): Promise<void> {
@@ -906,16 +909,25 @@ async function load(refresh = false): Promise<void> {
     for (const [id, value] of Object.entries(results.value)) {
       if (keep.has(id)) retained[id] = value
     }
+    const nextVisible = { ...visibleNodeIds.value }
+    for (const node of stackNodes) {
+      if (!(node.id in nextVisible)) nextVisible[node.id] = node.showInStackApi === true
+    }
+    for (const id of Object.keys(nextVisible)) {
+      if (!keep.has(id)) delete nextVisible[id]
+    }
+    visibleNodeIds.value = nextVisible
+    const visibleTargets = stackNodes.filter((node) => nextVisible[node.id] === true)
     nodes.value = stackNodes
     results.value = retained
     errors.value = {}
     nodeErrors.value = {}
     loadState.value = 'idle'
-    refreshing.value = stackNodes.length > 0
+    refreshing.value = visibleTargets.length > 0
     persistSnapshot(cacheKey)
-    // 每台节点各自回显:先返回的节点立即展示,不等待其它节点或最慢超时。
+    // 仅对绿色标签(默认显示/已开启)的节点获取信息;白色节点不触发 API/缓存请求。
     await Promise.all(
-      stackNodes.map(async (node) => {
+      visibleTargets.map(async (node) => {
         const servicesTask = (async () => {
           try {
             const value = await getServerStackApiServices(node.id, opts, refresh)
@@ -972,6 +984,7 @@ async function load(refresh = false): Promise<void> {
     errors.value = {}
     nodeResults.value = {}
     nodeErrors.value = {}
+    visibleNodeIds.value = {}
     stackApiSnapshot = null
     loadError.value = requestError(err, 'stacks.errLoadStatus', 'stacks.errLoadRetry')
     loadState.value = 'error'
@@ -993,6 +1006,7 @@ watch(
     errors.value = {}
     nodeResults.value = {}
     nodeErrors.value = {}
+    visibleNodeIds.value = {}
     activeTabs.value = {}
     expandedStacks.value = new Set()
     expandedDeploymentStacks.value = new Set()
@@ -1035,6 +1049,23 @@ onUnmounted(() => {
             {{ t('stacks.countSummary', { servers: nodes.length, services: totalServices }) }}
           </span>
         </p>
+        <div v-if="sortedNodes.length" class="stack-node-tags" role="group">
+          <button
+            v-for="node in sortedNodes"
+            :key="node.id"
+            type="button"
+            class="stack-badge stack-node-tag"
+            :class="{
+              'stack-node-tag--active': isNodeVisible(node.id),
+              'stack-node-tag--white': !isNodeVisible(node.id),
+            }"
+            :aria-pressed="isNodeVisible(node.id)"
+            @click="toggleStackNodeVisible(node)"
+          >
+            <NIcon :size="15" class="stack-badge__icon" aria-hidden="true"><Stack2 /></NIcon>
+            <span>{{ stackNodeHostname(node) }}</span>
+          </button>
+        </div>
       </div>
       <div class="header-actions">
         <AppButton variant="default" :loading="loadState === 'loading' && nodes.length === 0" @click="load(true)">
@@ -1065,17 +1096,13 @@ onUnmounted(() => {
     />
 
     <section v-else class="stack-cards" :aria-busy="refreshing || undefined">
-      <article v-for="node in nodes" :key="permissions.activeTeam + ':' + node.id" class="stack-card">
+      <article v-for="node in visibleNodes" :key="permissions.activeTeam + ':' + node.id" class="stack-card">
         <header class="stack-card__head">
           <div class="stack-card__id">
             <h2 class="stack-card__name">{{ node.name }}</h2>
             <span class="stack-card__host mono">{{ serverHost(node) }}</span>
           </div>
           <div class="stack-card__meta">
-            <span class="stack-badge">
-              <NIcon :size="15" class="stack-badge__icon" aria-hidden="true"><Stack2 /></NIcon>
-              {{ t('stacks.nodeServices') }}
-            </span>
             <span v-if="results[node.id]" class="stack-card__count mono">
               {{ t('stacks.serviceCount', { n: nodeServices(node.id).length }) }}
             </span>
@@ -1826,6 +1853,30 @@ onUnmounted(() => {
 }
 .stack-badge__icon {
   display: inline-flex;
+}
+.stack-node-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.stack-node-tag {
+  appearance: none;
+  font-family: inherit;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.stack-node-tag--white {
+  color: #374151;
+  background: #ffffff;
+  border-color: #d1d5db;
+}
+.stack-node-tag--white:hover {
+  border-color: var(--color-text-faint, #9ca3af);
+}
+.stack-node-tag--active:hover {
+  filter: brightness(1.08);
 }
 .stack-card__count {
   font-size: var(--text-micro);

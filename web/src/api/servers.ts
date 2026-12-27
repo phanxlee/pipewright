@@ -30,6 +30,8 @@ export interface Server {
   user: string
   /** Application user for stack scripts under /home/<appUser>/stack/... */
   appUser?: string
+  /** Docker Stack node is shown on the Stack-API page by default (green tag). */
+  showInStackApi?: boolean
   /** Cached Swarm manager statuses: host:L|F:R|U,... */
   managers?: string
   /** Reference to a ssh_key credential — never the key material itself. */
@@ -48,6 +50,7 @@ export interface CreateServerInput {
   port: number
   user: string
   appUser?: string
+  showInStackApi?: boolean
   credentialId: string
 }
 
@@ -58,6 +61,7 @@ export interface UpdateServerInput {
   port?: number
   user?: string
   appUser?: string
+  showInStackApi?: boolean
   credentialId?: string
 }
 

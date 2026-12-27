@@ -33,6 +33,7 @@ export default {
   fieldPort: '端口',
   fieldUser: '登录用户',
   fieldAppUser: '应用用户',
+  fieldShowInStackApi: '默认显示在Stack-API',
   managerLeader: 'Leader',
   managerReachable: '可达',
   managerDrain: '排空',

@@ -1522,3 +1522,74 @@ func TestStackAPIDrainManagersUpdatesNonDrainManagersAndPersists(t *testing.T) {
 		t.Fatalf("worker availability changed: %q", fake.nodes[2].Spec.Availability)
 	}
 }
+
+func TestServerShowInStackApiFieldPersistsForStackNodes(t *testing.T) {
+	withFakeStackAPIEngine(t, &fakeStackAPIEngine{}, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+
+	create := func(body string) serverDTO {
+		t.Helper()
+		resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers", csrf, body)
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("create status=%d: %s", resp.StatusCode, raw)
+		}
+		var out serverDTO
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal create: %v: %s", err, raw)
+		}
+		return out
+	}
+	get := func(id string) serverDTO {
+		t.Helper()
+		resp, _ := clientHTTP.Get(srv.URL + "/api/servers/" + id)
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		var out serverDTO
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal get: %v: %s", err, raw)
+		}
+		return out
+	}
+	put := func(id, body string) serverDTO {
+		t.Helper()
+		resp := doJSON(t, clientHTTP, http.MethodPut, srv.URL+"/api/servers/"+id, csrf, body)
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("update status=%d: %s", resp.StatusCode, raw)
+		}
+		var out serverDTO
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal update: %v: %s", err, raw)
+		}
+		return out
+	}
+
+	created := create(`{"name":"stack-1","type":"stack","host":"127.0.0.1","port":22,"user":"deploy","credentialId":"` + credID + `","showInStackApi":true}`)
+	if !created.ShowInStackAPI {
+		t.Fatalf("created showInStackApi = false, want true")
+	}
+	if got := get(created.ID); !got.ShowInStackAPI {
+		t.Fatalf("get showInStackApi = false, want true")
+	}
+	updated := put(created.ID, `{"showInStackApi":false}`)
+	if updated.ShowInStackAPI {
+		t.Fatalf("updated showInStackApi = true, want false")
+	}
+	if got := get(created.ID); got.ShowInStackAPI {
+		t.Fatalf("persisted showInStackApi = true, want false")
+	}
+
+	// 非 stack 类型永远不保留该标记。
+	container := create(`{"name":"docker-1","type":"container","host":"127.0.0.1","port":22,"user":"deploy","credentialId":"` + credID + `","showInStackApi":true}`)
+	if container.ShowInStackAPI {
+		t.Fatalf("container showInStackApi should be false")
+	}
+	switched := put(created.ID, `{"type":"container","showInStackApi":true}`)
+	if switched.ShowInStackAPI {
+		t.Fatalf("non-stack server showInStackApi should be forced false")
+	}
+}

@@ -34,6 +34,7 @@ import AppSelect from '../components/ui/AppSelect.vue'
 import { getServerStackApiNodes } from '../api/containers'
 import type { DockerStackNode } from '../api/containers'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
+import { compareHostnames } from '../utils/hostnameSort'
 
 const { t } = useI18n()
 const session = useSessionStore()
@@ -53,50 +54,6 @@ function requestOptions(): HttpOptions {
   }
 }
 
-// 与 Stack-API 节点 TAB 一致的 hostname 排序规则。
-function hostnameSortParts(hostname: string): { prefix: string; tail: string; full: string } {
-  const short = (hostname || '').trim().split('.')[0]!.toLowerCase()
-  const idx = short.lastIndexOf('-')
-  if (idx >= 0) {
-    return { prefix: short.slice(0, idx), tail: short.slice(idx + 1), full: short }
-  }
-  return { prefix: short, tail: '', full: short }
-}
-
-function naturalCompare(a: string, b: string): number {
-  const tokenize = (value: string): string[] => value.match(/\d+|\D+/g) ?? []
-  const at = tokenize(a)
-  const bt = tokenize(b)
-  const len = Math.max(at.length, bt.length)
-  for (let i = 0; i < len; i++) {
-    const av = at[i]
-    const bv = bt[i]
-    if (av === undefined) return -1
-    if (bv === undefined) return 1
-    const aNum = /^\d+$/.test(av)
-    const bNum = /^\d+$/.test(bv)
-    if (aNum && bNum) {
-      const an = Number(av)
-      const bn = Number(bv)
-      if (an !== bn) return an < bn ? -1 : 1
-      if (av.length !== bv.length) return av.length < bv.length ? -1 : 1
-    } else if (av !== bv) {
-      return av < bv ? -1 : 1
-    }
-  }
-  return 0
-}
-
-function compareStackHostnames(a: string, b: string): number {
-  const ap = hostnameSortParts(a)
-  const bp = hostnameSortParts(b)
-  if (ap.prefix !== bp.prefix) return ap.prefix < bp.prefix ? -1 : 1
-  const byTail = naturalCompare(ap.tail, bp.tail)
-  if (byTail !== 0) return byTail
-  if (ap.full !== bp.full) return ap.full < bp.full ? -1 : 1
-  return 0
-}
-
 const services = ref<StackServiceRecord[]>([])
 const servers = ref<Server[]>([])
 const deployRepos = ref<DeploymentRepository[]>([])
@@ -108,7 +65,7 @@ const stackServers = computed(() =>
     .filter((s) => s.type === 'stack')
     .slice()
     .sort((a, b) => {
-      const byHost = compareStackHostnames(a.name || a.host, b.name || b.host)
+      const byHost = compareHostnames(a.name || a.host, b.name || b.host)
       if (byHost !== 0) return byHost
       return a.host < b.host ? -1 : a.host > b.host ? 1 : 0
     }),
@@ -715,7 +672,7 @@ const deploymentTargetNodes = computed(() => {
     .filter((item) => item.labels?.stack === stackName)
     .slice()
     .sort((a, b) => {
-      const byHost = compareStackHostnames(a.hostname || '', b.hostname || '')
+      const byHost = compareHostnames(a.hostname || '', b.hostname || '')
       if (byHost !== 0) return byHost
       const ai = a.nodeId || ''
       const bi = b.nodeId || ''
@@ -759,7 +716,7 @@ async function fetchSwarmNodes(): Promise<void> {
       .filter((item) => item.role === 'worker')
       .slice()
       .sort((a, b) => {
-        const byHost = compareStackHostnames(a.hostname || '', b.hostname || '')
+        const byHost = compareHostnames(a.hostname || '', b.hostname || '')
         if (byHost !== 0) return byHost
         const ai = a.nodeId || ''
         const bi = b.nodeId || ''
@@ -924,7 +881,7 @@ function buildScaleNodes(info: StackServiceScaleInfo, stackName: string): ScaleN
   return workers
     .slice()
     .sort((a, b) => {
-      const byHost = compareStackHostnames(a.hostname || '', b.hostname || '')
+      const byHost = compareHostnames(a.hostname || '', b.hostname || '')
       if (byHost !== 0) return byHost
       return a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0
     })

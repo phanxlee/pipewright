@@ -29,6 +29,7 @@ import type { Credential } from '../../api/credentials'
 import { HttpError, type HttpOptions } from '../../api/http'
 import { useI18n } from 'vue-i18n'
 import ServerExecutionAssignment from '../../components/ops/ServerExecutionAssignment.vue'
+import { compareHostnames } from '../../utils/hostnameSort'
 
 const session=useSessionStore(),permissions=usePermissionStore()
 const createQuery={action:"server.create",resourceId:"",create:true}
@@ -99,6 +100,7 @@ const form = ref({
   port: 22,
   user: '',
   appUser: '',
+  showInStackApi: false,
   credentialId: '',
 })
 
@@ -130,7 +132,10 @@ const formSubmitting = ref(false)
 
 const saveQueries=computed(()=>[modalMode.value==='add'?createQuery:{action:'server.edit',resourceId:editingId.value??''},{action:'credential.use',resourceId:form.value.credentialId}])
 const canSave=computed(()=>saveQueries.value.every(q=>permissions.allowed(permissions.activeTeam,q)))
-const visibleServers=computed(()=>servers.value.filter(s=>permits('server.inspect',s.id)))
+const orderedServers = computed(() =>
+  servers.value.slice().sort((a, b) => compareHostnames(a.name || a.host, b.name || b.host)),
+)
+const visibleServers=computed(()=>orderedServers.value.filter(s=>permits('server.inspect',s.id)))
 const credentialOptions=computed(()=>sshCredentials.value.map(c=>({value:c.id,label:c.name})))
 
 // ─── delete confirm ─────────────────────────────────────────────────────────
@@ -257,6 +262,7 @@ function openAddModal(): void {
     port: 22,
     user: '',
     appUser: '',
+    showInStackApi: false,
     credentialId: sshCredentials.value[0]?.id ?? '',
   }
   clearFormErrors()
@@ -275,6 +281,7 @@ function openEditModal(s: Server): void {
     port: s.port,
     user: s.user,
     appUser: s.appUser ?? '',
+    showInStackApi: s.showInStackApi === true,
     credentialId: s.credentialId,
   }
   clearFormErrors()
@@ -339,6 +346,7 @@ async function handleFormSubmit(): Promise<void> {
         port: form.value.port,
         user: form.value.user.trim(),
         appUser: form.value.appUser.trim(),
+        showInStackApi: form.value.type === 'stack' ? form.value.showInStackApi : false,
         credentialId: form.value.credentialId,
       }
       const created = await createServer(payload, requestOptions())
@@ -353,6 +361,7 @@ async function handleFormSubmit(): Promise<void> {
         port: form.value.port,
         user: form.value.user.trim(),
         appUser: form.value.appUser.trim(),
+        showInStackApi: form.value.type === 'stack' ? form.value.showInStackApi : false,
         credentialId: form.value.credentialId,
       }
       const updated = await updateServer(editingId.value, payload, requestOptions())
@@ -638,7 +647,7 @@ async function handleEngineApiTest(s: Server): Promise<void> {
       </template>
 
       <ul v-else class="server-list">
-        <PermissionGate v-for="s in servers" :key="permissions.activeTeam+'/'+s.id" :query="{action:'server.inspect',resourceId:s.id}"><li class="server-row">
+        <PermissionGate v-for="s in orderedServers" :key="permissions.activeTeam+'/'+s.id" :query="{action:'server.inspect',resourceId:s.id}"><li class="server-row">
           <div class="server-main">
             <div class="server-name-line">
               <div class="server-name">{{ s.name }}</div>
@@ -804,6 +813,11 @@ async function handleEngineApiTest(s: Server): Promise<void> {
               </label>
             </div>
           </div>
+
+          <label v-if="form.type === 'stack'" class="field-check show-in-stack-api">
+            <input v-model="form.showInStackApi" type="checkbox" />
+            <span>{{ t('settingsServers.fieldShowInStackApi') }}</span>
+          </label>
 
           <div class="modal-actions">
             <button type="button" class="btn-ghost" :disabled="formSubmitting" @click="closeModal">{{ t('settingsServers.cancel') }}</button>
@@ -1246,6 +1260,18 @@ async function handleEngineApiTest(s: Server): Promise<void> {
   font-size: var(--settings-text-size);
   color: var(--color-dim);
   line-height: 1.5;
+}
+.field-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-label);
+  color: var(--color-text);
+  cursor: pointer;
+}
+.field-check input[type='checkbox'] {
+  accent-color: var(--color-primary);
+  cursor: pointer;
 }
 .modal-actions {
   display: flex;

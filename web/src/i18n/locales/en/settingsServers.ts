@@ -33,6 +33,7 @@ export default {
   fieldPort: 'Port',
   fieldUser: 'Login User',
   fieldAppUser: 'Application User',
+  fieldShowInStackApi: 'Show on Stack-API by default',
   managerLeader: 'Leader',
   managerReachable: 'Reachable',
   managerDrain: 'Drained',

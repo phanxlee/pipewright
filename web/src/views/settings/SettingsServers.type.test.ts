@@ -101,10 +101,10 @@ it('shows a typed icon badge on every server row', async () => {
   await flushPromises()
   expect(w.findAll('.server-row')).toHaveLength(3)
   const badges = w.findAll('.type-badge')
-  expect(badges.map((b) => b.text())).toEqual(['应用VM', 'Docker容器', 'Docker Stack部署节点'])
-  expect(badges[0]!.classes()).toContain('type-badge--vm')
-  expect(badges[1]!.classes()).toContain('type-badge--container')
-  expect(badges[2]!.classes()).toContain('type-badge--stack')
+  expect(badges.map((b) => b.text())).toEqual(['Docker容器', 'Docker Stack部署节点', '应用VM'])
+  expect(badges[0]!.classes()).toContain('type-badge--container')
+  expect(badges[1]!.classes()).toContain('type-badge--stack')
+  expect(badges[2]!.classes()).toContain('type-badge--vm')
   for (const badge of badges) {
     expect(badge.find('.type-badge__icon').exists()).toBe(true)
   }
@@ -166,8 +166,8 @@ describe('stack server Docker Engine API test', () => {
     await flushPromises()
     const rows = w.findAll('.server-row')
     expect(rows[0]!.findAll('button').map((b) => b.text())).not.toContain('测试Docker Engine API')
-    expect(rows[1]!.findAll('button').map((b) => b.text())).not.toContain('测试Docker Engine API')
-    expect(rows[2]!.findAll('button').map((b) => b.text())).toContain('测试Docker Engine API')
+    expect(rows[1]!.findAll('button').map((b) => b.text())).toContain('测试Docker Engine API')
+    expect(rows[2]!.findAll('button').map((b) => b.text())).not.toContain('测试Docker Engine API')
   })
 
   it('calls the Engine API version test for the exact stack server and displays result', async () => {
@@ -363,5 +363,66 @@ describe('stack server manager drain control', () => {
     expect(w.findAll('.manager-tag--drain')).toHaveLength(1)
     expect(w.findAll('.manager-tag--drain')[0]!.text()).toBe('排空')
     expect(w.get('[data-action="drain-managers"]').attributes('disabled')).toBeUndefined()
+  })
+})
+
+
+describe('server hostname sorting and Stack-API default checkbox', () => {
+  it('sorts registered servers by hostname natural order', async () => {
+    vi.mocked(api.listServers).mockResolvedValue([
+      { ...server, id: 's10', name: 'node-dev10.foo.com', host: '10.0.0.10' },
+      { ...server, id: 's2', name: 'node-dev2.foo.com', host: '10.0.0.2' },
+      { ...server, id: 's1', name: 'node-dev1.foo.com', host: '10.0.0.1' },
+    ])
+    const w = view()
+    await flushPromises()
+    expect(w.findAll('.server-row .server-name').map((el) => el.text())).toEqual([
+      'node-dev1.foo.com', 'node-dev2.foo.com', 'node-dev10.foo.com',
+    ])
+  })
+
+  it('shows the default Stack-API checkbox only for stack servers and submits it', async () => {
+    const w = view()
+    await flushPromises()
+    await button(w, '登记服务器')!.trigger('click')
+    await flushPromises()
+    const form = dialog()
+    expect(form.find('.show-in-stack-api').exists()).toBe(false)
+    const fields = form.findAll('input:not([type="radio"])')
+    await fields[0]!.setValue('Stack Node')
+    await fields[1]!.setValue('stack.example.com')
+    await fields[3]!.setValue('deploy')
+    await form.findAll('input[type="radio"]')[2]!.setValue(true)
+    await flushPromises()
+    expect(form.find('.show-in-stack-api').exists()).toBe(true)
+    expect(form.get('.show-in-stack-api').text()).toContain('默认显示在Stack-API')
+    await form.get('.show-in-stack-api input').setValue(true)
+    await form.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.createServer).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: 'Stack Node', type: 'stack', showInStackApi: true }),
+      expect.any(Object),
+    )
+  })
+
+  it('prefills and updates the default Stack-API checkbox on edit', async () => {
+    vi.mocked(api.listServers).mockResolvedValue([
+      { ...server, id: 's1', name: 'Stack Host', type: 'stack', showInStackApi: true },
+    ])
+    const w = view()
+    await flushPromises()
+    await button(w, '编辑')!.trigger('click')
+    await flushPromises()
+    const form = dialog()
+    const checkbox = form.get('.show-in-stack-api input')
+    expect((checkbox.element as HTMLInputElement).checked).toBe(true)
+    await checkbox.setValue(false)
+    await form.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.updateServer).toHaveBeenCalledExactlyOnceWith(
+      's1',
+      expect.objectContaining({ showInStackApi: false }),
+      expect.any(Object),
+    )
   })
 })
