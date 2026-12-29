@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # 在「调整前源码」与「调整版(.1 副本)源码」之间切换。
-#   theme-switch.sh adjusted  -> 原文件改名 .0 备份，.1 副本变为原文件（使用调整版）
-#   theme-switch.sh original  -> 当前调整版改名为 .1 副本，.0 备份恢复为原文件
+#   theme-switch.sh adjusted  -> 使用 .1 调整版（原文件内容备份为 .0）
+#   theme-switch.sh original  -> 使用调整前源码（调整版保存为 .1，.0 备份恢复为原文件）
 # 状态:
 #   original : 原文件存在，.1 副本存在，.0 备份不存在
 #   adjusted : 原文件存在(当前为调整版内容)，.1 不存在，.0 备份存在
-# 所有文件状态必须一致，否则拒绝切换，避免半切换状态破坏源码。
+#   both     : 原文件、.1 副本、.0 备份同时存在（典型：切换后执行 git pull 又把仓库中的 .1 拉回来了）
+#              此时按目标模式选择权威来源：adjusted 以 .1 为准，original 以 .0 为准。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -51,40 +52,38 @@ file_state() {
     echo original
   elif [[ $ho -eq 1 && $hc -eq 0 && $hb -eq 1 ]]; then
     echo adjusted
+  elif [[ $ho -eq 1 && $hc -eq 1 && $hb -eq 1 ]]; then
+    echo both
   else
     echo "invalid(o=$ho,c=$hc,b=$hb)"
   fi
 }
 
 states=()
-first_state=""
+need_work=0
+both_count=0
 for i in "${!origins[@]}"; do
   orig="${origins[$i]}"
   copy="${copies[$i]}"
-  if [[ ! -f "$ROOT/$orig" && ! -f "$ROOT/$orig.0" ]]; then
-    echo "缺少源文件: $orig" >&2
-    exit 1
-  fi
   st="$(file_state "$ROOT/$orig" "$ROOT/$copy")"
-  states+=("$st")
   if [[ "$st" == invalid* ]]; then
     echo "文件状态异常: $orig ($st)" >&2
     exit 1
   fi
-  if [[ -z "$first_state" ]]; then
-    first_state="$st"
-  elif [[ "$st" != "$first_state" ]]; then
-    echo "主题文件状态不一致，拒绝切换(避免半切换):" >&2
-    for j in "${!origins[@]}"; do
-      echo "  ${origins[$j]} => ${states[$j]}" >&2
-    done
-    exit 1
+  states+=("$st")
+  [[ "$st" == "both" ]] && both_count=$((both_count + 1))
+  if [[ "$st" != "$MODE" ]]; then
+    need_work=1
   fi
 done
 
-if [[ "$MODE" == "$first_state" ]]; then
+if [[ $need_work -eq 0 ]]; then
   echo "当前已是 ${MODE} 状态，无需切换"
   exit 0
+fi
+
+if [[ $both_count -gt 0 ]]; then
+  echo "检测到 $both_count 个文件同时存在原文件/.0/.1（常见于切换后 git pull 拉回了 .1），按 ${MODE} 目标状态自动整理..."
 fi
 
 if [[ "$MODE" == "adjusted" ]]; then
@@ -92,8 +91,20 @@ if [[ "$MODE" == "adjusted" ]]; then
   for i in "${!origins[@]}"; do
     orig="${origins[$i]}"
     copy="${copies[$i]}"
-    mv -- "$ROOT/$orig" "$ROOT/$orig.0"
-    mv -- "$ROOT/$copy" "$ROOT/$orig"
+    backup="$orig.0"
+    st="${states[$i]}"
+    case "$st" in
+      original)
+        mv -- "$ROOT/$orig" "$ROOT/$backup"
+        mv -- "$ROOT/$copy" "$ROOT/$orig"
+        ;;
+      both)
+        # .1 是权威调整版；丢弃可能滞后的原文件内容，保留 .0 作为调整前备份。
+        mv -f -- "$ROOT/$copy" "$ROOT/$orig"
+        ;;
+      adjusted)
+        ;;
+    esac
   done
   echo "已切换到调整版（原文件备份为 *.0）"
 else
@@ -101,8 +112,20 @@ else
   for i in "${!origins[@]}"; do
     orig="${origins[$i]}"
     copy="${copies[$i]}"
-    mv -- "$ROOT/$orig" "$ROOT/$copy"
-    mv -- "$ROOT/$orig.0" "$ROOT/$orig"
+    backup="$orig.0"
+    st="${states[$i]}"
+    case "$st" in
+      adjusted)
+        mv -- "$ROOT/$orig" "$ROOT/$copy"
+        mv -- "$ROOT/$backup" "$ROOT/$orig"
+        ;;
+      both)
+        # .0 是权威调整前源码；保留 .1 作为调整版副本。
+        mv -f -- "$ROOT/$backup" "$ROOT/$orig"
+        ;;
+      original)
+        ;;
+    esac
   done
   echo "已恢复到调整前（调整版保存为 *.1）"
 fi
