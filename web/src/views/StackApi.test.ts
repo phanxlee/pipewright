@@ -299,6 +299,85 @@ it('expands prefetched docker service ps task nodes from the row button without 
   expect(toggle.attributes('aria-expanded')).toBe('false')
 })
 
+it('groups services by stack name with a single expand control and combined task rows', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  vi.mocked(getServerStackApiServices).mockResolvedValue(
+    result('s1', [
+      {
+        id: 'k9dxudqxk3pb',
+        name: 'gvnr_be',
+        stackName: 'gvnr',
+        mode: 'replicated',
+        replicas: '1/1 (max 1 per node)',
+        image: 'foo.com/buzi/gvnr/be:p20261228-01',
+        ports: '10000->10000/tcp',
+        tasks: [{
+          id: '7g135foby2jq',
+          name: 'gvnr_be.1',
+          image: 'foo.com/buzi/gvnr/be:p20261228-01',
+          node: '0-buzi-m104.foo.com',
+          desiredState: 'Running',
+          currentState: 'Running 58 seconds ago',
+          error: '',
+          ports: '10000->10000/tcp',
+        }],
+      },
+      {
+        id: 'jvav2384pha6',
+        name: 'gvnr_fe',
+        stackName: 'gvnr',
+        mode: 'replicated',
+        replicas: '1/1 (max 1 per node)',
+        image: 'foo.com/buzi/gvnr/fe:p20261228-01',
+        ports: '8080->8080/tcp, 12080->12080/tcp',
+        tasks: [{
+          id: 'w7orhg6xz90t',
+          name: 'gvnr_fe.1',
+          image: 'foo.com/buzi/gvnr/fe:p20261228-01',
+          node: '0-buzi-m104.foo.com',
+          desiredState: 'Running',
+          currentState: 'Running About a minute ago',
+          error: '',
+          ports: '8080->8080/tcp, 12080->12080/tcp',
+        }],
+      },
+      {
+        id: 'other-1',
+        name: 'other_be',
+        stackName: 'other',
+        mode: 'replicated',
+        replicas: '1/1 (max 1 per node)',
+        image: 'foo.com/buzi/other/be:p20261228-01',
+        ports: '',
+      },
+    ]),
+  )
+  const w = view()
+  await flushPromises()
+  const table = w.findAll('.stack-table')[0]!
+  const parentRows = table.findAll('tr.stack-table__row')
+  expect(parentRows).toHaveLength(3)
+  expect(parentRows[0]!.text()).toContain('gvnr_be')
+  expect(parentRows[1]!.text()).toContain('gvnr_fe')
+  expect(parentRows[2]!.text()).toContain('other_be')
+  expect(parentRows[0]!.get('.stack-expand').exists()).toBe(true)
+  expect(parentRows[1]!.find('.stack-expand').exists()).toBe(false)
+  expect(parentRows[2]!.get('.stack-expand').exists()).toBe(true)
+  expect(table.findAll('.stack-expand')).toHaveLength(2)
+  expect(table.find('.stack-table--sub').exists()).toBe(false)
+
+  await parentRows[0]!.get('.stack-expand').trigger('click')
+  const subRows = table.get('.stack-table--sub').get('tbody').findAll('tr')
+  expect(subRows).toHaveLength(2)
+  expect(subRows[0]!.text()).toContain('7g135foby2jq')
+  expect(subRows[0]!.text()).toContain('gvnr_be.1')
+  expect(subRows[1]!.text()).toContain('w7orhg6xz90t')
+  expect(subRows[1]!.text()).toContain('gvnr_fe.1')
+
+  await parentRows[0]!.get('.stack-expand').trigger('click')
+  expect(table.find('.stack-table--sub').exists()).toBe(false)
+})
+
 it('shows prefetched task errors inside the expanded stack row', async () => {
   vi.mocked(listServers).mockResolvedValue([node('s1')])
   vi.mocked(getServerStackApiServices).mockResolvedValue(

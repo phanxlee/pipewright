@@ -105,12 +105,20 @@ function setActiveTab(nodeId: string, tab: StackApiTab): void {
 // 展开的子表格(service 节点清单)完全来自已预取的 tasks,点击不触发额外请求。
 const expandedStacks = ref<Set<string>>(new Set())
 
-function stackRowKey(nodeId: string, svc: DockerStackService): string {
-  return `${nodeId}::${svc.id || svc.name}`
+// 服务 TAB 的父行按 <stack name> 分组: NAME = <stack name>_<service name>
+function stackServiceGroupName(svc: DockerStackService): string {
+  const name = (svc.name || '').trim()
+  const sep = name.indexOf('_')
+  if (sep > 0) return name.slice(0, sep)
+  return (svc.stackName || name).trim()
 }
 
-function stackTasksId(nodeId: string, svc: DockerStackService): string {
-  return `stack-tasks-${stackRowKey(nodeId, svc).replace(/[^A-Za-z0-9_-]/g, '-')}`
+function stackGroupKey(nodeId: string, stackName: string): string {
+  return `${nodeId}::${stackName}`
+}
+
+function stackGroupTasksId(nodeId: string, stackName: string): string {
+  return `stack-tasks-${stackGroupKey(nodeId, stackName).replace(/[^A-Za-z0-9_-]/g, '-')}`
 }
 
 function isStackExpanded(key: string): boolean {
@@ -161,7 +169,7 @@ function pendingStartNode(nodeId: string, task: DockerStackTask): string {
 }
 
 function stackTaskKey(nodeId: string, svc: DockerStackService, task: DockerStackTask): string {
-  return `${stackRowKey(nodeId, svc)}::${task.id || task.name}`
+  return `${nodeId}::${svc.id || svc.name}::${task.id || task.name}`
 }
 
 function operateQuery(node: Server): PermissionQuery {
@@ -374,6 +382,45 @@ function persistSnapshot(identity: string): void {
 
 function nodeServices(id: string): ServerStackServices['services'] {
   return results.value[id]?.services ?? []
+}
+
+interface StackServiceTaskRow {
+  svc: DockerStackService
+  task: DockerStackTask
+}
+
+interface StackServiceGroup {
+  stackName: string
+  services: DockerStackService[]
+  taskRows: StackServiceTaskRow[]
+  taskErrors: string[]
+}
+
+const EMPTY_SERVICE_GROUPS: StackServiceGroup[] = []
+
+// 服务 TAB 按 stack name 分组;组内保持服务列表顺序,子行按服务顺序拼接所有任务。
+const serviceGroupsByServer = computed<Record<string, StackServiceGroup[]>>(() => {
+  const out: Record<string, StackServiceGroup[]> = {}
+  for (const [nodeId, result] of Object.entries(results.value)) {
+    const groups = new Map<string, DockerStackService[]>()
+    for (const svc of result.services ?? []) {
+      const stackName = stackServiceGroupName(svc)
+      const bucket = groups.get(stackName)
+      if (bucket) bucket.push(svc)
+      else groups.set(stackName, [svc])
+    }
+    out[nodeId] = Array.from(groups, ([stackName, services]) => ({
+      stackName,
+      services,
+      taskRows: services.flatMap((svc) => stackTasks(svc).map((task) => ({ svc, task }))),
+      taskErrors: services.map((svc) => svc.tasksError).filter((msg): msg is string => !!msg),
+    }))
+  }
+  return out
+})
+
+function serviceGroups(nodeId: string): StackServiceGroup[] {
+  return serviceGroupsByServer.value[nodeId] ?? EMPTY_SERVICE_GROUPS
 }
 
 function nodeUnavailable(id: string): boolean {
@@ -1177,41 +1224,52 @@ onUnmounted(() => {
               </tr>
             </thead>
             <tbody>
-              <template v-for="svc in nodeServices(node.id)" :key="svc.id || svc.name">
-                <tr class="stack-table__row">
-                  <td class="stack-table__ctrl">
-                    <button
-                      type="button"
-                      class="stack-expand"
-                      :aria-expanded="isStackExpanded(stackRowKey(node.id, svc))"
-                      :aria-controls="stackTasksId(node.id, svc)"
-                      :aria-label="t(isStackExpanded(stackRowKey(node.id, svc)) ? 'stacks.collapseStack' : 'stacks.expandStack')"
-                      :title="t(isStackExpanded(stackRowKey(node.id, svc)) ? 'stacks.collapseStack' : 'stacks.expandStack')"
-                      @click="toggleStack(stackRowKey(node.id, svc))"
-                    >
-                      <span
-                        class="stack-expand__icon"
-                        :class="{ 'stack-expand__icon--open': isStackExpanded(stackRowKey(node.id, svc)) }"
-                        aria-hidden="true"
-                      >&gt;</span>
-                    </button>
-                  </td>
-                  <td class="mono">{{ shortId(svc.id) }}</td>
-                  <td class="mono stack-table__name">{{ svc.name }}</td>
-                  <td>{{ svc.mode }}</td>
-                  <td class="mono">{{ svc.replicas }}</td>
-                  <td class="mono stack-table__image" :title="imageTag(svc.image)">{{ imageTag(svc.image) }}</td>
-                  <td class="mono">{{ svc.ports || t('stacks.emptyPorts') }}</td>
-                </tr>
-                <tr v-if="isStackExpanded(stackRowKey(node.id, svc))" class="stack-subrow">
+              <template v-for="group in serviceGroups(node.id)" :key="group.stackName">
+                <template v-for="(svc, svcIndex) in group.services" :key="svc.id || svc.name">
+                  <tr class="stack-table__row">
+                    <td class="stack-table__ctrl">
+                      <button
+                        v-if="svcIndex === 0"
+                        type="button"
+                        class="stack-expand"
+                        :aria-expanded="isStackExpanded(stackGroupKey(node.id, group.stackName))"
+                        :aria-controls="stackGroupTasksId(node.id, group.stackName)"
+                        :aria-label="t(isStackExpanded(stackGroupKey(node.id, group.stackName)) ? 'stacks.collapseStack' : 'stacks.expandStack')"
+                        :title="t(isStackExpanded(stackGroupKey(node.id, group.stackName)) ? 'stacks.collapseStack' : 'stacks.expandStack')"
+                        @click="toggleStack(stackGroupKey(node.id, group.stackName))"
+                      >
+                        <span
+                          class="stack-expand__icon"
+                          :class="{ 'stack-expand__icon--open': isStackExpanded(stackGroupKey(node.id, group.stackName)) }"
+                          aria-hidden="true"
+                        >&gt;</span>
+                      </button>
+                    </td>
+                    <td class="mono">{{ shortId(svc.id) }}</td>
+                    <td class="mono stack-table__name">{{ svc.name }}</td>
+                    <td>{{ svc.mode }}</td>
+                    <td class="mono">{{ svc.replicas }}</td>
+                    <td class="mono stack-table__image" :title="imageTag(svc.image)">{{ imageTag(svc.image) }}</td>
+                    <td class="mono">{{ svc.ports || t('stacks.emptyPorts') }}</td>
+                  </tr>
+                </template>
+                <tr v-if="isStackExpanded(stackGroupKey(node.id, group.stackName))" class="stack-subrow">
                   <td :colspan="7">
-                    <div :id="stackTasksId(node.id, svc)" class="stack-subtable-wrap">
-                      <p v-if="svc.tasksError" class="stack-subhint stack-subhint--down" role="alert">⚠ {{ svc.tasksError }}</p>
-                      <p v-else-if="stackTasks(svc).length === 0" class="stack-subhint">{{ t('stacks.noTasks') }}</p>
+                    <div :id="stackGroupTasksId(node.id, group.stackName)" class="stack-subtable-wrap">
+                      <p
+                        v-for="(msg, errIndex) in group.taskErrors"
+                        :key="'tasks-error-' + errIndex"
+                        class="stack-subhint stack-subhint--down"
+                        role="alert"
+                      >⚠ {{ msg }}</p>
+                      <p
+                        v-if="group.taskRows.length === 0 && group.taskErrors.length === 0"
+                        class="stack-subhint"
+                      >{{ t('stacks.noTasks') }}</p>
                       <table
-                        v-else
+                        v-if="group.taskRows.length > 0"
                         class="stack-table stack-table--sub"
-                        :aria-label="t('stacks.subTableAria', { name: svc.name })"
+                        :aria-label="t('stacks.subTableAria', { name: group.stackName })"
                       >
                         <thead>
                           <tr>
@@ -1227,27 +1285,27 @@ onUnmounted(() => {
                           </tr>
                         </thead>
                         <tbody>
-                          <tr v-for="task in stackTasks(svc)" :key="task.id || task.name">
-                            <td class="mono">{{ shortId(task.id) }}</td>
-                            <td class="mono stack-table__name">{{ task.name }}</td>
-                            <td class="mono stack-table__image" :title="imageTag(task.image)">{{ imageTag(task.image) }}</td>
-                            <td class="mono">{{ task.node }}</td>
-                            <td>{{ task.desiredState }}</td>
-                            <td>{{ task.currentState }}</td>
-                            <td class="mono stack-table__err">{{ task.error || t('stacks.emptyPorts') }}</td>
-                            <td class="mono">{{ task.ports || t('stacks.emptyPorts') }}</td>
+                          <tr v-for="row in group.taskRows" :key="(row.svc.id || row.svc.name) + '::' + (row.task.id || row.task.name)">
+                            <td class="mono">{{ shortId(row.task.id) }}</td>
+                            <td class="mono stack-table__name">{{ row.task.name }}</td>
+                            <td class="mono stack-table__image" :title="imageTag(row.task.image)">{{ imageTag(row.task.image) }}</td>
+                            <td class="mono">{{ row.task.node }}</td>
+                            <td>{{ row.task.desiredState }}</td>
+                            <td>{{ row.task.currentState }}</td>
+                            <td class="mono stack-table__err">{{ row.task.error || t('stacks.emptyPorts') }}</td>
+                            <td class="mono">{{ row.task.ports || t('stacks.emptyPorts') }}</td>
                             <td class="stack-table__actions">
                               <PermissionGate :query="operateQuery(node)">
-                                <div v-if="(canActOnTask(task) && svc.stackName && task.node) || (isPendingTask(task) && svc.stackName)" class="stack-actions">
+                                <div v-if="(canActOnTask(row.task) && row.svc.stackName && row.task.node) || (isPendingTask(row.task) && row.svc.stackName)" class="stack-actions">
                                   <button
-                                    v-if="canActOnTask(task) && svc.stackName && task.node"
+                                    v-if="canActOnTask(row.task) && row.svc.stackName && row.task.node"
                                     type="button"
                                     class="stack-action stack-action--restart"
-                                    :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, svc, task) }"
-                                    :disabled="busyStackAction === stackTaskKey(node.id, svc, task)"
+                                    :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, row.svc, row.task) }"
+                                    :disabled="busyStackAction === stackTaskKey(node.id, row.svc, row.task)"
                                     :aria-label="t('stackApi.restart')"
                                     :title="t('stackApi.restart')"
-                                    @click="runStackAction(node, svc, task, 'restart')"
+                                    @click="runStackAction(node, row.svc, row.task, 'restart')"
                                   >
                                     <svg
                                       xmlns="http://www.w3.org/2000/svg"
@@ -1270,14 +1328,14 @@ onUnmounted(() => {
                                     <span class="sr-only">{{ t('stackApi.restart') }}</span>
                                   </button>
                                   <button
-                                    v-if="canActOnTask(task) && svc.stackName && task.node"
+                                    v-if="canActOnTask(row.task) && row.svc.stackName && row.task.node"
                                     type="button"
                                     class="stack-action stack-action--stop"
-                                    :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, svc, task) }"
-                                    :disabled="busyStackAction === stackTaskKey(node.id, svc, task)"
+                                    :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, row.svc, row.task) }"
+                                    :disabled="busyStackAction === stackTaskKey(node.id, row.svc, row.task)"
                                     :aria-label="t('stackApi.stop')"
                                     :title="t('stackApi.stop')"
-                                    @click="runStackAction(node, svc, task, 'stop')"
+                                    @click="runStackAction(node, row.svc, row.task, 'stop')"
                                   >
                                     <svg
                                       xmlns="http://www.w3.org/2000/svg"
@@ -1297,15 +1355,15 @@ onUnmounted(() => {
                                     <span class="sr-only">{{ t('stackApi.stop') }}</span>
                                   </button>
                                   <button
-                                    v-if="isPendingTask(task) && svc.stackName"
+                                    v-if="isPendingTask(row.task) && row.svc.stackName"
                                     type="button"
                                     class="stack-action stack-action--start"
-                                    :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, svc, task) }"
-                                    :disabled="busyStackAction === stackTaskKey(node.id, svc, task)"
+                                    :class="{ 'stack-action--busy': busyStackAction === stackTaskKey(node.id, row.svc, row.task) }"
+                                    :disabled="busyStackAction === stackTaskKey(node.id, row.svc, row.task)"
                                     :aria-label="t('stackApi.start')"
                                     :title="t('stackApi.start')"
                                     data-action="start"
-                                    @click="runPendingStart(node, svc, task)"
+                                    @click="runPendingStart(node, row.svc, row.task)"
                                   >
                                     <svg
                                       xmlns="http://www.w3.org/2000/svg"
