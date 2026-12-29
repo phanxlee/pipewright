@@ -31,6 +31,7 @@ import { completeCommand, previewTerminal, type TerminalPreview } from '../api/a
 import { onOpsAuthReset, opsAuthEpoch } from '../utils/opsAuth'
 import { utf8Bytes } from '../api/opsChat'
 import TerminalReviewDialog from '../components/ops/TerminalReviewDialog.vue'
+import brandLogo from '../assets/logo.png'
 
 import type { Terminal as XTerm } from '@xterm/xterm'
 import type { FitAddon as XFitAddon } from '@xterm/addon-fit'
@@ -635,10 +636,10 @@ async function ensureTerm(): Promise<XTerm> {
     theme: {
       background: '#08080b',
       foreground: '#e6e6ea',
-      cursor: '#7fe3f0',
+      cursor: '#f39800',
       // 选区高亮对齐主题(cyan,与命令卡 / 智能强调同源)。
-      selectionBackground: 'rgba(120, 225, 240, 0.30)',
-      selectionForeground: '#d6f6fb',
+      selectionBackground: 'rgba(243, 152, 0, 0.28)',
+      selectionForeground: '#ffe9cc',
     },
   })
   const fit = new FitAddon()
@@ -764,10 +765,10 @@ function refit(): void {
  * 同源),末尾重置颜色,使随后键入的命令保持默认色,提示符与命令/输出一眼可分。
  *   · `\[ \]` 是 bash readline 的非打印标记(正确计算行宽),故仅在 bash 下设置;
  *     dash/zsh 等不支持会显示成乱码,因此用 $BASH_VERSION 守卫,非 bash 保持原样只 clear。
- *   · 颜色 38;2;127;227;240 = #7fe3f0,与终端 cursor / selection 的青色一致。
+ *   · 颜色 38;2;243;152;0 = #f39800,与终端 cursor / selection 的橙色一致。
  */
 function promptInitScript(): string {
-  const ps1 = "\\[\\e[38;2;127;227;240m\\][\\u@\\h \\W]\\$\\[\\e[0m\\] "
+  const ps1 = "\\[\\e[38;2;243;152;0m\\][\\u@\\h \\W]\\$\\[\\e[0m\\] "
   return `if [ -n "$BASH_VERSION" ]; then export PS1='${ps1}'; fi; clear\n`
 }
 
@@ -1012,7 +1013,13 @@ onBeforeUnmount(() => {
   <div class="shell" data-theme="dark">
     <!-- 顶栏:驾驶舱状态条 -->
     <header class="top">
-      <div class="brand"><span class="logo">p&gt;</span> Pipewright</div>
+      <div class="brand">
+        <img class="logo" :src="brandLogo" alt="" aria-hidden="true" draggable="false" />
+        <span class="brand-text">
+          <span class="brand-name">P<span class="brand-name__cd">CD</span></span>
+          <span class="brand-sub">from pipewright</span>
+        </span>
+      </div>
       <span class="crumb">{{ tg('serverTerminal.titleSuffix') }} · <b>{{ serverName }}</b></span>
       <span class="grow" />
 
@@ -1196,23 +1203,45 @@ onBeforeUnmount(() => {
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 8px;
-  font-weight: 700;
-  font-size: 14px;
-  letter-spacing: 0.01em;
+  gap: 11px;
 }
 .brand .logo {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  display: grid;
-  place-items: center;
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
+  width: 38px;
+  height: 42px;
+  object-fit: contain;
+  display: block;
+  flex: none;
+  filter: drop-shadow(0 3px 8px var(--color-primary-soft));
+}
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+}
+.brand-name {
   font-weight: 700;
-  color: #fff;
-  background: var(--color-primary);
-  box-shadow: none;
+  font-size: 36px;
+  letter-spacing: 0.1945em;
+  margin-right: -0.1945em;
+  line-height: 0.72;
+  white-space: nowrap;
+}
+.brand-name__cd {
+  background: linear-gradient(90deg, var(--color-brand-yellow), var(--color-brand-red));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.brand-sub {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  margin-right: -0.08em;
+  line-height: 0.9;
+  color: var(--color-dim);
+  white-space: nowrap;
 }
 .crumb {
   min-width: 0;
@@ -1272,7 +1301,7 @@ onBeforeUnmount(() => {
   width: 96px;
   background: none;
   border: none;
-  color: oklch(90% 0.09 195);
+  color: oklch(90% 0.08 75);
   font: inherit;
   font-family: var(--font-mono);
   font-size: 0.8rem;
@@ -1469,7 +1498,7 @@ onBeforeUnmount(() => {
   overflow-wrap:anywhere;
 }
 .term-bar .name b {
-  color: oklch(90% 0.09 195);
+  color: oklch(90% 0.08 75);
   font-weight: 500;
 }
 
@@ -1588,7 +1617,7 @@ onBeforeUnmount(() => {
   }
 }
 .cg-text {
-  color: oklch(66% 0.05 215); /* 灰青 ghost,明显区别于已输入的亮字 */
+  color: oklch(66% 0.05 70); /* 暖橙灰 ghost,明显区别于已输入的亮字 */
 }
 .cg-tab {
   font-family: var(--font-sans);
@@ -1718,7 +1747,7 @@ onBeforeUnmount(() => {
 }
 .toast.paste .ic {
   background: var(--color-primary-soft);
-  color: oklch(72% 0.15 256);
+  color: oklch(72% 0.17 70);
 }
 .toast.sig .ic {
   background: var(--color-red-soft);

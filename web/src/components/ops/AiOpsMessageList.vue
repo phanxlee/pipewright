@@ -6,6 +6,7 @@ import type { Call, Entry, Run, RunSummary } from '../../api/opsChat'
 import AiOpsRunResults from './AiOpsRunResults.vue'
 import AiOpsWaiting from './AiOpsWaiting.vue'
 import AiOpsMarkdown from './AiOpsMarkdown.vue'
+import brandLogo from '../../assets/logo.png'
 const props = withDefaults(
   defineProps<{
     canSubmit?: boolean
@@ -153,7 +154,7 @@ const visible = computed(() => {
         :data-request-id="row.entry.requestId"
       >
         <div v-if="row.entry.kind === 'assistant' || row.entry.kind === 'analysis'" class="message-heading">
-          <span class="message-brand" aria-hidden="true">p&gt;</span>
+          <img class="message-brand" :src="brandLogo" alt="" aria-hidden="true" draggable="false" />
           <strong>{{ t('opsChat.title') }}</strong>
           <span v-if="row.entry.model" class="ops-muted ops-wrap">{{ row.entry.model }}</span>
         </div>
@@ -217,15 +218,11 @@ const visible = computed(() => {
   flex-wrap: wrap;
 }
 .message-brand {
-  display: grid;
-  place-items: center;
   width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  background: var(--color-primary);
-  color: white;
-  font-size: 11px;
-  font-weight: 700;
+  height: 27px;
+  object-fit: contain;
+  display: block;
+  flex: none;
 }
 .message-copy {
   margin-top: 6px;

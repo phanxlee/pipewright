@@ -32,6 +32,7 @@ import { useToast } from '../composables/useToast'
 import {useNavigationStore} from '../stores/navigation'
 import {usePermissionStore} from '../stores/permissions'
 import AppSelect from '../components/ui/AppSelect.vue'
+import brandLogo from '../assets/logo.png'
 
 const route = useRoute()
 const router = useRouter()
@@ -180,8 +181,11 @@ function toggleExpanded(): void {
       <!-- 顶部:品牌 -->
       <div class="rail-head">
         <router-link to="/" class="brand" :aria-label="t('nav.ariaBrandHome')">
-          <span class="brand-mark mono">p&gt;</span>
-          <span class="brand-name">Pipewright</span>
+          <img class="brand-mark" :src="brandLogo" alt="" aria-hidden="true" draggable="false" />
+          <span class="brand-text">
+            <span class="brand-name">P<span class="brand-name__cd">CD</span></span>
+            <span class="brand-sub">from pipewright</span>
+          </span>
         </router-link>
       </div>
 
@@ -314,40 +318,56 @@ function toggleExpanded(): void {
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
   text-decoration: none;
   flex-shrink: 0;
 }
 .brand-mark {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--rounded);
-  background: var(--color-primary);
-  color: #fff;
-  display: grid;
-  place-items: center;
-  font-family: var(--font-mono);
-  font-weight: 700;
-  font-size: 0.78rem;
-  box-shadow: 0 4px 14px var(--color-primary-soft);
-  transition: box-shadow var(--duration-fast);
+  width: 38px;
+  height: 42px;
+  object-fit: contain;
+  display: block;
   flex-shrink: 0;
+  filter: drop-shadow(0 4px 10px var(--color-primary-soft));
+  transition: filter var(--duration-fast);
 }
 .brand:hover .brand-mark {
-  box-shadow: 0 6px 20px var(--color-primary-soft);
+  filter: drop-shadow(0 6px 14px var(--color-primary-soft));
 }
-.brand-name {
-  font-size: var(--text-body);
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--color-text);
-  white-space: nowrap;
-  overflow: hidden;
+.brand-text {
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
   /* 收起时隐藏文字(无障碍名仍由 brand 的 aria-label 提供)。 */
   display: none;
 }
-.is-expanded .brand-name {
-  display: inline;
+.is-expanded .brand-text {
+  display: flex;
+}
+.brand-name {
+  font-size: 36px;
+  font-weight: 700;
+  letter-spacing: 0.1945em;
+  margin-right: -0.1945em;
+  line-height: 0.72;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+.brand-name__cd {
+  background: linear-gradient(90deg, var(--color-brand-yellow), var(--color-brand-red));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.brand-sub {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  margin-right: -0.08em;
+  line-height: 0.9;
+  color: var(--color-dim);
+  white-space: nowrap;
 }
 
 /* Nav list */
@@ -437,7 +457,7 @@ function toggleExpanded(): void {
   color: var(--color-primary);
 }
 .is-expanded .nav-item--active {
-  background: var(--color-primary-soft);
+  background: var(--color-brand-yellow-soft, var(--color-primary-soft));
   font-weight: 600;
 }
 .nav-item--active::before {

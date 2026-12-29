@@ -1,6 +1,6 @@
 /**
  * Naive UI theme overrides aligned to Pipewright design tokens.
- * Primary color = electric blue oklch(66% 0.155 258) ≈ #3B82F6-ish in sRGB.
+ * Primary color = orange-red #F0520A / #D93D00 (between logo orange #F39800 and red #E60012).
  */
 
 import { computed } from 'vue'
@@ -8,11 +8,11 @@ import { darkTheme, lightTheme } from 'naive-ui'
 import type { GlobalThemeOverrides } from 'naive-ui'
 import { useThemeStore } from '../stores/theme'
 
-// Electric blue primary in sRGB hex (closest to oklch(66% 0.155 258))
-const PRIMARY_DARK  = '#4B8EF0'   // oklch(66% 0.155 258) ≈
-const PRIMARY_HOVER_DARK = '#3E7ED8'  // primary-press
-const PRIMARY_LIGHT = '#2C6CD6'   // oklch(55% 0.17 258) ≈
-const PRIMARY_HOVER_LIGHT = '#2258B8' // primary-press light
+// Primary orange-red sampled between logo orange #F39800 and red #E60012
+const PRIMARY_DARK  = '#F0520A'
+const PRIMARY_HOVER_DARK = '#D93D00'
+const PRIMARY_LIGHT = '#D93D00'
+const PRIMARY_HOVER_LIGHT = '#B93500'
 
 const darkOverrides: GlobalThemeOverrides = {
   common: {
@@ -52,7 +52,7 @@ const darkOverrides: GlobalThemeOverrides = {
     colorFocus: 'oklch(17.5% 0.004 270)',
     border: '1px solid oklch(100% 0 0 / 0.055)',
     borderFocus: `1px solid ${PRIMARY_DARK}`,
-    boxShadowFocus: `0 0 0 3px oklch(66% 0.155 258 / 0.2)`,
+    boxShadowFocus: `0 0 0 3px oklch(65% 0.205 39 / 0.2)`,
   },
 }
 
@@ -94,7 +94,7 @@ const lightOverrides: GlobalThemeOverrides = {
     colorFocus: 'oklch(97.5% 0.004 270)',
     border: '1px solid oklch(20% 0.02 270 / 0.1)',
     borderFocus: `1px solid ${PRIMARY_LIGHT}`,
-    boxShadowFocus: `0 0 0 3px oklch(55% 0.17 258 / 0.12)`,
+    boxShadowFocus: `0 0 0 3px oklch(58.8% 0.2 36 / 0.12)`,
   },
 }
 

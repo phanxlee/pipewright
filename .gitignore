@@ -62,15 +62,3 @@
 
 # Git test-connection diagnostics written by backend
 console.log
-
-# 主题切换脚本生成的 .0 备份（临时构建状态，不入库）
-web/index.html.0
-web/src/styles/tokens.css.0
-web/src/composables/useNaiveTheme.ts.0
-web/src/components/auth/PlatformLoginEntry.vue.0
-web/src/views/RunDetailContent.vue.0
-web/src/views/ServerTerminal.vue.0
-web/src/layouts/AppShell.vue.0
-web/src/components/ops/AiOpsPanel.vue.0
-web/src/components/ops/AiOpsMessageList.vue.0
-web/src/views/settings/SettingsSystemContent.vue.0

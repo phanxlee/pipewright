@@ -22,6 +22,7 @@ import AiOpsServerPicker from './AiOpsServerPicker.vue'
 import AiOpsMessageList from './AiOpsMessageList.vue'
 import AiOpsComposer from './AiOpsComposer.vue'
 import AiOpsConfirmation from './AiOpsConfirmation.vue'
+import brandLogo from '../../assets/logo.png'
 const props = withDefaults(
   defineProps<{
     active?: boolean
@@ -372,7 +373,7 @@ defineExpose({ close, terminalTarget, prepareTerminal, attachTerminal })
 <template>
   <aside class="ops-panel" data-testid="ops-panel">
     <header class="ops-section ops-row ops-header" data-testid="ops-header">
-      <span class="ops-brand" aria-hidden="true">p&gt;</span>
+      <img class="ops-brand" :src="brandLogo" alt="" aria-hidden="true" draggable="false" />
       <div class="ops-grow">
         <strong
           class="ops-wrap ops-heading"
@@ -547,15 +548,12 @@ defineExpose({ close, terminalTarget, prepareTerminal, attachTerminal })
   flex-wrap: nowrap;
 }
 .ops-brand {
-  display: grid;
-  place-items: center;
-  width: 32px;
+  width: 30px;
   height: 32px;
-  border-radius: 8px;
-  color: white;
-  background: var(--color-primary);
+  object-fit: contain;
+  display: block;
   flex: none;
-  font-weight: 750;
+  filter: drop-shadow(0 3px 8px var(--color-primary-soft));
 }
 .ops-heading {
   display: -webkit-box;

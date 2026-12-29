@@ -22,6 +22,7 @@ import { useReleaseSource } from '../../composables/useReleaseSource'
 import ProgressBar from '../../components/ui/ProgressBar.vue'
 import UpgradeSteps from '../../components/system/UpgradeSteps.vue'
 import { useSelfUpdate } from '../../composables/useSelfUpdate'
+import brandLogo from '../../assets/logo.png'
 
 const { t, locale } = useI18n()
 
@@ -275,10 +276,10 @@ onMounted(() => {
       <!-- hero:品牌 + 状态药丸 -->
       <div class="sys-hero">
         <div class="sys-brand">
-          <span class="sys-glyph mono" aria-hidden="true">p&gt;</span>
+          <img class="sys-glyph" :src="brandLogo" alt="" aria-hidden="true" draggable="false" />
           <span class="sys-brand-text">
-            <span class="sys-brand-name">Pipewright</span>
-            <span class="sys-brand-tag">{{ t('settingsSystem.brandTag') }}</span>
+            <span class="sys-brand-name">P<span class="sys-brand-name__cd">CD</span></span>
+            <span class="sys-brand-tag">from pipewright</span>
           </span>
         </div>
         <span class="sys-pill" :class="`sys-pill--${pill.tone}`">
@@ -560,38 +561,43 @@ onMounted(() => {
   min-width: 0;
 }
 .sys-glyph {
-  width: 40px;
-  height: 40px;
-  border-radius: var(--rounded, 10px);
-  display: grid;
-  place-items: center;
-  background: linear-gradient(
-    140deg,
-    var(--color-primary),
-    var(--color-primary-press)
-  );
-  color: #fff;
-  font-family: var(--font-mono);
-  font-weight: 700;
-  font-size: 0.92rem;
-  box-shadow: 0 6px 18px -4px var(--color-primary-soft);
+  width: 38px;
+  height: 42px;
+  object-fit: contain;
+  display: block;
   flex: none;
+  filter: drop-shadow(0 6px 14px -4px var(--color-primary-soft));
 }
 .sys-brand-text {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
   min-width: 0;
 }
 .sys-brand-name {
-  font-size: var(--settings-text-size, 13px);
+  font-size: 36px;
   font-weight: 700;
+  line-height: 0.72;
   color: var(--color-text);
-  letter-spacing: -0.01em;
+  letter-spacing: 0.1945em;
+  margin-right: -0.1945em;
+}
+.sys-brand-name__cd {
+  background: linear-gradient(90deg, var(--color-brand-yellow), var(--color-brand-red));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 .sys-brand-tag {
-  font-size: 12px;
-  color: var(--color-faint);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  margin-right: -0.08em;
+  line-height: 0.9;
+  color: var(--color-dim);
+  white-space: nowrap;
 }
 
 /* 状态药丸 */

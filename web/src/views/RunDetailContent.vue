@@ -2623,17 +2623,17 @@ function nodeClass(status: StepStatus): string {
   background: currentColor;
   flex: none;
 }
-/* repo: GitOps 来源,蓝色强调(来源可信、可追溯)。 */
+/* repo: GitOps 来源,品牌色强调(来源可信、可追溯)。 */
 .spec-source-badge--repo {
-  color: var(--color-accent, #2563eb);
+  color: var(--color-accent, #f39800);
   background: color-mix(
     in oklab,
-    var(--color-accent, #2563eb) 12%,
+    var(--color-accent, #f39800) 12%,
     transparent
   );
   border-color: color-mix(
     in oklab,
-    var(--color-accent, #2563eb) 28%,
+    var(--color-accent, #f39800) 28%,
     transparent
   );
 }

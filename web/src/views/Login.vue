@@ -275,7 +275,10 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
     <!-- top-left brand -->
     <div class="brand">
       <img class="brand-logo" :src="brandLogo" alt="" aria-hidden="true" draggable="false" />
-      <div class="brand-name">pipe<span class="brand-name__w">wright</span></div>
+      <div class="brand-text">
+        <div class="brand-name">P<span class="brand-name__cd">CD</span></div>
+        <div class="brand-sub">from pipewright</div>
+      </div>
     </div>
 
     <!-- glass card -->
@@ -571,16 +574,34 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   flex: 0 0 auto;
   filter: drop-shadow(0 4px 10px rgba(243, 152, 0, 0.35));
 }
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+}
 .brand-name {
   font-weight: 700;
-  font-size: 17px;
-  letter-spacing: -0.01em;
+  font-size: 36px;
+  letter-spacing: 0.1945em;
+  margin-right: -0.1945em;
+  line-height: 0.72;
 }
-.brand-name__w {
+.brand-name__cd {
   background: linear-gradient(90deg, var(--lp-orange), var(--lp-red));
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
+}
+.brand-sub {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  margin-right: -0.08em;
+  line-height: 0.9;
+  color: var(--lp-dim);
+  white-space: nowrap;
 }
 
 /* ——— layout ——— */
