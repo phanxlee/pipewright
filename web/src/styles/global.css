@@ -82,6 +82,12 @@ a:hover {
   background: var(--color-dim);
 }
 
+/* Native radio/checkbox accent follows current theme primary token. */
+input[type="radio"],
+input[type="checkbox"] {
+  accent-color: var(--color-primary);
+}
+
 /* ——— Focus visible ring ——— */
 :focus-visible {
   outline: 2px solid var(--color-primary);
