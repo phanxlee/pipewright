@@ -7,33 +7,33 @@
 :root,
 [data-theme="dark"] {
   /* ——— Surface / Structure ——— */
-  --color-bg:           oklch(15% 0.006 55);
-  --color-card:         oklch(20% 0.008 55);
+  --color-bg:           oklch(15% 0.003 270);
+  --color-card:         oklch(20% 0.004 272);
   /* --color-surface 是「抬升面(弹窗/卡片/面板)」语义别名 = card。多处组件(servers/
      anomaly/notifications/server-status 的弹窗与卡片)引用了 var(--color-surface) 但此 token
      从未定义 → 无 fallback 即解析为透明,弹窗面板背景失效、页面文字透出(登记服务器弹窗丑陋)。 */
   --color-surface:      var(--color-card);
-  --color-card-2:       oklch(23% 0.009 55);
-  --color-inset:        oklch(17.5% 0.007 55);
-  --color-canvas:       oklch(13.5% 0.006 55);
-  --color-term:         oklch(8.5% 0.005 50);
-  --color-code:         oklch(13% 0.006 55);
+  --color-card-2:       oklch(23% 0.005 272);
+  --color-inset:        oklch(17.5% 0.004 270);
+  --color-canvas:       oklch(13.5% 0.003 270);
+  --color-term:         oklch(8.5% 0.004 270);
+  --color-code:         oklch(13% 0.004 270);
   --color-border:       oklch(100% 0 0 / 0.055);
   --color-border-strong:oklch(100% 0 0 / 0.12);
 
-  /* ——— Background glow (right-top, brand orange/red radial) ——— */
-  --bg-glow: radial-gradient(900px 440px at 94% -16%, oklch(72% 0.17 70 / 0.09), transparent 60%);
+  /* ——— Background glow (right-top, brand orange-red radial) ——— */
+  --bg-glow: radial-gradient(900px 440px at 94% -16%, oklch(65% 0.205 39 / 0.09), transparent 60%);
 
   /* ——— Text hierarchy ——— */
-  --color-text:         oklch(95% 0.008 65);
-  --color-dim:          oklch(72% 0.015 65);
-  --color-faint:        oklch(55% 0.018 60);
+  --color-text:         oklch(95% 0.004 270);
+  --color-dim:          oklch(72% 0.008 270);
+  --color-faint:        oklch(55% 0.01 272);
   --color-line-num:     oklch(42% 0.012 270);
 
-  /* ——— Brand: logo orange/red (primary orange, red accent) ——— */
-  --color-primary:      oklch(72% 0.17 70);
-  --color-primary-press:oklch(63% 0.16 60);
-  --color-primary-soft: oklch(72% 0.17 70 / 0.2);
+  /* ——— Brand: logo orange-red (#F0520A, between logo orange & red) ——— */
+  --color-primary:      oklch(65% 0.205 39);
+  --color-primary-press:oklch(58.8% 0.2 36);
+  --color-primary-soft: oklch(65% 0.205 39 / 0.2);
 
   /* ——— AI semantic: cyan (AI-only) ——— */
   --color-cyan:         oklch(82% 0.1 205);
@@ -60,30 +60,30 @@
 
 [data-theme="light"] {
   /* ——— Surface / Structure ——— */
-  --color-bg:           oklch(96.5% 0.006 65);
+  --color-bg:           oklch(96.5% 0.004 270);
   --color-card:         oklch(100% 0 0);
   /* --color-surface 见上(dark 块注释):抬升面语义别名 = card,补齐缺失 token。 */
   --color-surface:      var(--color-card);
-  --color-card-2:       oklch(98% 0.007 65);
-  --color-inset:        oklch(97.5% 0.007 65);
-  --color-canvas:       oklch(98.5% 0.006 65);
-  --color-term:         oklch(20% 0.01 55);
+  --color-card-2:       oklch(98% 0.004 270);
+  --color-inset:        oklch(97.5% 0.004 270);
+  --color-canvas:       oklch(98.5% 0.004 270);
+  --color-term:         oklch(20% 0.01 270);
   --color-border:       oklch(20% 0.02 270 / 0.1);
   --color-border-strong:oklch(20% 0.02 270 / 0.16);
 
   /* ——— Background glow ——— */
-  --bg-glow: radial-gradient(900px 440px at 94% -16%, oklch(72% 0.17 70 / 0.12), transparent 60%);
+  --bg-glow: radial-gradient(900px 440px at 94% -16%, oklch(58.8% 0.2 36 / 0.12), transparent 60%);
 
   /* ——— Text hierarchy ——— */
-  --color-text:         oklch(25% 0.015 55);
-  --color-dim:          oklch(45% 0.02 55);
-  --color-faint:        oklch(58% 0.02 55);
+  --color-text:         oklch(25% 0.01 270);
+  --color-dim:          oklch(45% 0.014 270);
+  --color-faint:        oklch(58% 0.016 270);
   --color-line-num:     oklch(62% 0.02 270);
 
-  /* ——— Brand: logo orange/red ——— */
-  --color-primary:      oklch(60% 0.17 64);
-  --color-primary-press:oklch(52% 0.16 58);
-  --color-primary-soft: oklch(60% 0.17 64 / 0.12);
+  /* ——— Brand: logo orange-red (#D93D00 for light) ——— */
+  --color-primary:      oklch(58.8% 0.2 36);
+  --color-primary-press:oklch(52.4% 0.176 37);
+  --color-primary-soft: oklch(58.8% 0.2 36 / 0.12);
 
   /* ——— AI semantic: cyan ——— */
   --color-cyan:         oklch(52% 0.11 215);

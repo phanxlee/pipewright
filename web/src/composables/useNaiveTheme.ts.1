@@ -1,6 +1,6 @@
 /**
  * Naive UI theme overrides aligned to Pipewright design tokens.
- * Primary color = logo orange #F39800 / red #E60012 based warm palette.
+ * Primary color = orange-red #F0520A / #D93D00 (between logo orange #F39800 and red #E60012).
  */
 
 import { computed } from 'vue'
@@ -8,11 +8,11 @@ import { darkTheme, lightTheme } from 'naive-ui'
 import type { GlobalThemeOverrides } from 'naive-ui'
 import { useThemeStore } from '../stores/theme'
 
-// Logo orange #F39800 / red #E60012 based primary colors (dark & light themes)
-const PRIMARY_DARK  = '#F39800'
-const PRIMARY_HOVER_DARK = '#D98600'
-const PRIMARY_LIGHT = '#C97A00'
-const PRIMARY_HOVER_LIGHT = '#A96400'
+// Primary orange-red sampled between logo orange #F39800 and red #E60012
+const PRIMARY_DARK  = '#F0520A'
+const PRIMARY_HOVER_DARK = '#D93D00'
+const PRIMARY_LIGHT = '#D93D00'
+const PRIMARY_HOVER_LIGHT = '#B93500'
 
 const darkOverrides: GlobalThemeOverrides = {
   common: {
@@ -24,18 +24,18 @@ const darkOverrides: GlobalThemeOverrides = {
     fontFamily: '"Inter", ui-sans-serif, system-ui, "PingFang SC", sans-serif',
     fontFamilyMono: '"JetBrains Mono", ui-monospace, Menlo, monospace',
     fontSize: '13.5px',
-    bodyColor: 'oklch(15% 0.006 55)',
-    cardColor: 'oklch(20% 0.008 55)',
-    modalColor: 'oklch(20% 0.008 55)',
-    popoverColor: 'oklch(20% 0.008 55)',
-    tableColor: 'oklch(20% 0.008 55)',
-    inputColor: 'oklch(17.5% 0.007 55)',
+    bodyColor: 'oklch(15% 0.003 270)',
+    cardColor: 'oklch(20% 0.004 272)',
+    modalColor: 'oklch(20% 0.004 272)',
+    popoverColor: 'oklch(20% 0.004 272)',
+    tableColor: 'oklch(20% 0.004 272)',
+    inputColor: 'oklch(17.5% 0.004 270)',
     borderColor: 'oklch(100% 0 0 / 0.055)',
     dividerColor: 'oklch(100% 0 0 / 0.055)',
-    textColorBase: 'oklch(95% 0.008 65)',
-    textColor1: 'oklch(95% 0.008 65)',
-    textColor2: 'oklch(72% 0.015 65)',
-    textColor3: 'oklch(55% 0.018 60)',
+    textColorBase: 'oklch(95% 0.004 270)',
+    textColor1: 'oklch(95% 0.004 270)',
+    textColor2: 'oklch(72% 0.008 270)',
+    textColor3: 'oklch(55% 0.01 272)',
   },
   Button: {
     colorPrimary: PRIMARY_DARK,
@@ -48,11 +48,11 @@ const darkOverrides: GlobalThemeOverrides = {
   Input: {
     borderRadius: '9px',
     heightMedium: '38px',
-    color: 'oklch(17.5% 0.007 55)',
-    colorFocus: 'oklch(17.5% 0.007 55)',
+    color: 'oklch(17.5% 0.004 270)',
+    colorFocus: 'oklch(17.5% 0.004 270)',
     border: '1px solid oklch(100% 0 0 / 0.055)',
     borderFocus: `1px solid ${PRIMARY_DARK}`,
-    boxShadowFocus: `0 0 0 3px oklch(72% 0.17 70 / 0.2)`,
+    boxShadowFocus: `0 0 0 3px oklch(65% 0.205 39 / 0.2)`,
   },
 }
 
@@ -66,18 +66,18 @@ const lightOverrides: GlobalThemeOverrides = {
     fontFamily: '"Inter", ui-sans-serif, system-ui, "PingFang SC", sans-serif',
     fontFamilyMono: '"JetBrains Mono", ui-monospace, Menlo, monospace',
     fontSize: '13.5px',
-    bodyColor: 'oklch(96.5% 0.006 65)',
+    bodyColor: 'oklch(96.5% 0.004 270)',
     cardColor: 'oklch(100% 0 0)',
     modalColor: 'oklch(100% 0 0)',
     popoverColor: 'oklch(100% 0 0)',
     tableColor: 'oklch(100% 0 0)',
-    inputColor: 'oklch(97.5% 0.007 65)',
-    borderColor: 'oklch(20% 0.02 55 / 0.1)',
-    dividerColor: 'oklch(20% 0.02 55 / 0.1)',
-    textColorBase: 'oklch(25% 0.015 55)',
-    textColor1: 'oklch(25% 0.015 55)',
-    textColor2: 'oklch(45% 0.02 55)',
-    textColor3: 'oklch(58% 0.02 55)',
+    inputColor: 'oklch(97.5% 0.004 270)',
+    borderColor: 'oklch(20% 0.02 270 / 0.1)',
+    dividerColor: 'oklch(20% 0.02 270 / 0.1)',
+    textColorBase: 'oklch(25% 0.01 270)',
+    textColor1: 'oklch(25% 0.01 270)',
+    textColor2: 'oklch(45% 0.014 270)',
+    textColor3: 'oklch(58% 0.016 270)',
   },
   Button: {
     colorPrimary: PRIMARY_LIGHT,
@@ -90,11 +90,11 @@ const lightOverrides: GlobalThemeOverrides = {
   Input: {
     borderRadius: '9px',
     heightMedium: '38px',
-    color: 'oklch(97.5% 0.007 65)',
-    colorFocus: 'oklch(97.5% 0.007 65)',
-    border: '1px solid oklch(20% 0.02 55 / 0.1)',
+    color: 'oklch(97.5% 0.004 270)',
+    colorFocus: 'oklch(97.5% 0.004 270)',
+    border: '1px solid oklch(20% 0.02 270 / 0.1)',
     borderFocus: `1px solid ${PRIMARY_LIGHT}`,
-    boxShadowFocus: `0 0 0 3px oklch(60% 0.17 64 / 0.12)`,
+    boxShadowFocus: `0 0 0 3px oklch(58.8% 0.2 36 / 0.12)`,
   },
 }
 
