@@ -8,6 +8,7 @@ import { onboardingLoginTarget } from '../composables/useOnboarding'
 import { useSessionStore } from '../stores/session'
 import PlatformLoginEntry from '../components/auth/PlatformLoginEntry.vue'
 import { useLoginViewport } from '../composables/useLoginViewport'
+import brandLogo from '../assets/logo.png'
 
 const router = useRouter()
 const route = useRoute()
@@ -133,12 +134,13 @@ onMounted(() => {
   let rafId = 0
   let lastFrame = 0
   const FRAME_INTERVAL = 1000 / 30
-  const hues = [217, 190, 235, 205]
+  // 与 logo.png 两色一致：橙 #F39800 / 红 #E60012 (RGB 分量,便于 rgba 渐变透明度)
+  const palette = ['243,152,0', '230,0,18']
 
-  // 将每个 hue 的发光粒子预渲染到小 sprite,避免逐帧 shadowBlur 的软件绘制开销。
+  // 将每个色相的发光粒子预渲染到小 sprite,避免逐帧 shadowBlur 的软件绘制开销。
   const sprites: HTMLCanvasElement[] = []
   if (ctx) {
-    for (const hue of hues) {
+    for (const rgb of palette) {
       const size = 32
       const sprite = document.createElement('canvas')
       sprite.width = size
@@ -146,9 +148,9 @@ onMounted(() => {
       const g = sprite.getContext('2d')
       if (g) {
         const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
-        grad.addColorStop(0, `hsla(${hue},92%,82%,1)`)
-        grad.addColorStop(0.28, `hsla(${hue},90%,72%,0.78)`)
-        grad.addColorStop(1, `hsla(${hue},90%,70%,0)`)
+        grad.addColorStop(0, `rgba(${rgb},1)`)
+        grad.addColorStop(0.28, `rgba(${rgb},0.78)`)
+        grad.addColorStop(1, `rgba(${rgb},0)`)
         g.fillStyle = grad
         g.fillRect(0, 0, size, size)
       }
@@ -163,7 +165,7 @@ onMounted(() => {
     vx: (Math.random() - 0.5) * 0.18,
     vy: -(Math.random() * 0.35 + 0.08),
     a: Math.random() * 0.45 + 0.15,
-    sprite: Math.floor(Math.random() * hues.length),
+    sprite: Math.floor(Math.random() * palette.length),
   })
 
   const onResize = (): void => {
@@ -272,7 +274,7 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
 
     <!-- top-left brand -->
     <div class="brand">
-      <div class="brand-logo mono" aria-hidden="true">p&gt;</div>
+      <img class="brand-logo" :src="brandLogo" alt="" aria-hidden="true" draggable="false" />
       <div class="brand-name">pipe<span class="brand-name__w">wright</span></div>
     </div>
 
@@ -423,19 +425,15 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
 /* 沉浸式深色驾驶舱面:固定深色调,不随全局浅/深主题翻转(登录是 pre-auth 独立场景)。
    所有色值显式写死、字体走项目 token,无任何外部资源(self-hosted「数据不出网」)。 */
 .login-page {
-  /* 与 app 唯一品牌色「电光蓝」(--color-primary, hue 258)对齐:只用蓝 / 靛 / 青 / 天蓝
-     同族色,不再用紫/粉彩虹。深色门厅过渡到浅色 app,色相保持一致。 */
-  --lp-bg: #060a14;
-  --lp-blue: #3b82f6; /* 品牌电光蓝(主) */
-  --lp-deep: #2563eb; /* 深蓝(纵深) */
-  --lp-indigo: #6366f1; /* 靛(临近) */
-  --lp-cyan: #22d3ee; /* 青(点缀) */
-  --lp-sky: #38bdf8; /* 天蓝(临近) */
-  --lp-text: #eef4ff;
-  --lp-dim: #aebbd6;
-  --lp-faint: #74809c;
-  --lp-glass: rgba(255, 255, 255, 0.045);
-  --lp-brd: rgba(255, 255, 255, 0.12);
+  /* 以 logo.png 的橙 #F39800 / 红 #E60012 为基色(派生色均为两色透明度或混色). */
+  --lp-bg: #0c0806;
+  --lp-orange: #f39800;
+  --lp-red: #e60012;
+  --lp-text: #fff5e9;
+  --lp-dim: #d9c2ad;
+  --lp-faint: #8f7765;
+  --lp-glass: rgba(255, 245, 233, 0.045);
+  --lp-brd: rgba(255, 226, 195, 0.14);
 
   position: fixed;
   inset: 0;
@@ -466,7 +464,7 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
 .b1 {
   width: 560px;
   height: 560px;
-  background: radial-gradient(circle, var(--lp-blue), transparent 65%);
+  background: radial-gradient(circle, var(--lp-orange), transparent 65%);
   top: -140px;
   left: -100px;
   animation: float1 18s ease-in-out infinite alternate;
@@ -474,7 +472,7 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
 .b2 {
   width: 520px;
   height: 520px;
-  background: radial-gradient(circle, var(--lp-deep), transparent 65%);
+  background: radial-gradient(circle, var(--lp-red), transparent 65%);
   bottom: -160px;
   right: -80px;
   animation: float2 22s ease-in-out infinite alternate;
@@ -482,7 +480,7 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
 .b3 {
   width: 420px;
   height: 420px;
-  background: radial-gradient(circle, var(--lp-cyan), transparent 65%);
+  background: radial-gradient(circle, var(--lp-orange), transparent 65%);
   top: 30%;
   right: 12%;
   animation: float3 16s ease-in-out infinite alternate;
@@ -490,7 +488,7 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
 .b4 {
   width: 460px;
   height: 460px;
-  background: radial-gradient(circle, var(--lp-sky), transparent 65%);
+  background: radial-gradient(circle, var(--lp-red), transparent 65%);
   bottom: 6%;
   left: 8%;
   animation: float4 20s ease-in-out infinite alternate;
@@ -498,7 +496,7 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
 .b5 {
   width: 380px;
   height: 380px;
-  background: radial-gradient(circle, var(--lp-indigo), transparent 65%);
+  background: radial-gradient(circle, var(--lp-orange), transparent 65%);
   top: 8%;
   left: 42%;
   animation: float1 24s ease-in-out infinite alternate-reverse;
@@ -542,8 +540,8 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   background: radial-gradient(
     120% 120% at 50% 40%,
     transparent 30%,
-    rgba(6, 10, 20, 0.55) 75%,
-    rgba(6, 10, 20, 0.92) 100%
+    rgba(12, 8, 6, 0.55) 75%,
+    rgba(12, 8, 6, 0.92) 100%
   );
 }
 
@@ -567,15 +565,11 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
 }
 .brand-logo {
   width: 38px;
-  height: 38px;
-  border-radius: 11px;
-  display: grid;
-  place-items: center;
-  color: #fff;
-  font-weight: 700;
-  font-size: 15px;
-  background: linear-gradient(135deg, var(--lp-blue), var(--lp-cyan));
-  box-shadow: 0 6px 22px rgba(59, 130, 246, 0.5);
+  height: 42px;
+  object-fit: contain;
+  display: block;
+  flex: 0 0 auto;
+  filter: drop-shadow(0 4px 10px rgba(243, 152, 0, 0.35));
 }
 .brand-name {
   font-weight: 700;
@@ -583,7 +577,7 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   letter-spacing: -0.01em;
 }
 .brand-name__w {
-  background: linear-gradient(90deg, var(--lp-blue), var(--lp-cyan));
+  background: linear-gradient(90deg, var(--lp-orange), var(--lp-red));
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -614,7 +608,7 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   inset: -1.5px;
   border-radius: 27px;
   z-index: 0;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.7), rgba(34, 211, 238, 0.35), rgba(99, 102, 241, 0.6));
+  background: linear-gradient(135deg, rgba(243, 152, 0, 0.75), rgba(230, 0, 18, 0.45), rgba(243, 152, 0, 0.65));
   opacity: 0.55;
 }
 @keyframes spin {
@@ -627,7 +621,7 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   z-index: 1;
   border-radius: 26px;
   padding: 40px 38px 34px;
-  background: linear-gradient(160deg, rgba(18, 28, 50, 0.88), rgba(9, 15, 30, 0.9));
+  background: linear-gradient(160deg, rgba(42, 25, 15, 0.9), rgba(18, 10, 7, 0.93));
   border: 1px solid var(--lp-brd);
   box-shadow:
     0 30px 80px -20px rgba(0, 0, 0, 0.7),
@@ -643,7 +637,7 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   height: 120px;
   pointer-events: none;
   z-index: 3;
-  background: radial-gradient(80% 120% at 30% -20%, rgba(255, 255, 255, 0.16), transparent 70%);
+  background: radial-gradient(80% 120% at 30% -20%, rgba(255, 235, 210, 0.14), transparent 70%);
 }
 .card__pool {
   position: absolute;
@@ -655,8 +649,8 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   pointer-events: none;
   background: radial-gradient(
     70% 100% at 50% 120%,
-    rgba(59, 130, 246, 0.22),
-    rgba(34, 211, 238, 0.12) 50%,
+    rgba(243, 152, 0, 0.22),
+    rgba(230, 0, 18, 0.13) 50%,
     transparent 75%
   );
 }
@@ -682,8 +676,8 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #34d399;
-  box-shadow: 0 0 10px 1px rgba(52, 211, 153, 0.8);
+  background: var(--lp-orange);
+  box-shadow: 0 0 10px 1px rgba(243, 152, 0, 0.75);
 }
 .headline {
   position: relative;
@@ -696,10 +690,9 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
 .headline__grad {
   background: linear-gradient(
     100deg,
-    var(--lp-blue),
-    var(--lp-cyan),
-    var(--lp-indigo),
-    var(--lp-blue)
+    var(--lp-orange),
+    var(--lp-red),
+    var(--lp-orange)
   );
   background-size: 240% 100%;
   -webkit-background-clip: text;
@@ -776,7 +769,7 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   width: 100%;
   padding: 14px 15px 14px 45px;
   border-radius: 14px;
-  background: rgba(10, 9, 20, 0.5);
+  background: rgba(19, 10, 6, 0.55);
   border: 1px solid var(--lp-brd);
   color: var(--lp-text);
   font-family: var(--font-sans);
@@ -793,12 +786,12 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
 .field__input:focus {
   border-color: transparent;
   box-shadow:
-    0 0 0 1.5px var(--lp-blue),
-    0 0 26px rgba(59, 130, 246, 0.35);
-  background: rgba(10, 9, 20, 0.7);
+    0 0 0 1.5px var(--lp-orange),
+    0 0 26px rgba(243, 152, 0, 0.35);
+  background: rgba(19, 10, 6, 0.75);
 }
 .inwrap:focus-within .inwrap__ic {
-  color: var(--lp-blue);
+  color: var(--lp-orange);
 }
 .inwrap--error .field__input {
   border-color: rgba(244, 63, 94, 0.6);
@@ -819,7 +812,7 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   transition: color 0.2s;
 }
 .reveal:hover {
-  color: var(--lp-cyan);
+  color: var(--lp-orange);
 }
 .reveal svg {
   width: 18px;
@@ -847,10 +840,10 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   font-weight: 700;
   color: #fff;
   letter-spacing: 0.01em;
-  background: linear-gradient(100deg, var(--lp-blue), var(--lp-indigo), var(--lp-cyan));
+  background: linear-gradient(100deg, var(--lp-orange), var(--lp-red), var(--lp-orange));
   background-size: 200% 100%;
   box-shadow:
-    0 12px 34px -8px rgba(59, 130, 246, 0.7),
+    0 12px 34px -8px rgba(243, 152, 0, 0.55),
     inset 0 1px 0 rgba(255, 255, 255, 0.3);
   display: flex;
   align-items: center;
@@ -861,7 +854,7 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
 .submit:hover:not(:disabled) {
   transform: translateY(-2px);
   box-shadow:
-    0 18px 44px -8px rgba(59, 130, 246, 0.85),
+    0 18px 44px -8px rgba(243, 152, 0, 0.72),
     inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 .submit:active:not(:disabled) {

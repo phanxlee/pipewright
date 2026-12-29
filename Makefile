@@ -11,7 +11,7 @@ DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 VPKG    := github.com/phanxlee/pipewright/internal/version
 LDFLAGS := -s -w -X $(VPKG).Version=$(VERSION) -X $(VPKG).Commit=$(COMMIT) -X $(VPKG).Date=$(DATE)
 
-.PHONY: all build embed-frontend go-build test vet fmt fmt-check mem-check dev run version clean
+.PHONY: all build build-pre pre embed-frontend go-build test vet fmt fmt-check mem-check dev run version clean
 
 all: build
 
@@ -22,8 +22,22 @@ embed-frontend:
 go-build:
 	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o $(BIN) ./cmd/pipewright
 
+## 主题切换:make build pre 使用 .1 调整版源码;make build 使用调整前源码。
+THEME_MODE := $(if $(filter pre,$(MAKECMDGOALS)),adjusted,original)
+
 ## build: 前端构建 → go:embed → 静态单二进制(双运行模式之原生形态)
-build: embed-frontend go-build
+## 与 pre 组合为 `make build pre` 时，先切到 .1 调整版主题源码再构建。
+build:
+	@bash scripts/theme-switch.sh $(THEME_MODE)
+	@$(MAKE) embed-frontend go-build
+
+## pre: 供 `make build pre` 作为目标占位；实际切换逻辑在 build 中按 MAKECMDGOALS 判断。
+pre:
+	@:
+
+## build-pre: 等价于 `make build pre` 的便捷目标。
+build-pre:
+	@$(MAKE) build pre
 
 test:
 	go test $(GO_PKGS)

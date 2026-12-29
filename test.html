@@ -71,15 +71,11 @@
     }
     .brand-logo {
       width: 38px;
-      height: 38px;
-      border-radius: 11px;
-      display: grid;
-      place-items: center;
-      color: #fff;
-      font-weight: 700;
-      font-size: 15px;
-      background: linear-gradient(135deg, var(--lp-blue), var(--lp-cyan));
-      box-shadow: 0 6px 22px rgba(59, 130, 246, 0.5);
+      height: 42px;
+      object-fit: contain;
+      display: block;
+      flex: 0 0 auto;
+      filter: drop-shadow(0 4px 10px rgba(59, 130, 246, 0.35));
     }
     .brand-name { font-weight: 700; font-size: 17px; letter-spacing: -0.01em; }
     .brand-name__w {
@@ -318,7 +314,7 @@
     <canvas id="particles" class="particles" aria-hidden="true"></canvas>
 
     <div class="brand">
-      <div class="brand-logo mono" aria-hidden="true">p&gt;</div>
+      <img class="brand-logo" src="logo.png" alt="" aria-hidden="true" draggable="false" />
       <div class="brand-name">pipe<span class="brand-name__w">wright</span></div>
     </div>
 
