@@ -85,13 +85,11 @@ async function handleSubmit(): Promise<void> {
 
 const canSubmit = computed(() => !loading.value && !isLockedOut.value)
 
-// ─── 沉浸式氛围:浮动粒子 + 指针视差(纯装饰,尊重 prefers-reduced-motion) ───────
+// ─── 沉浸式氛围:低频/低开销粒子 + 节流指针视差(尊重 prefers-reduced-motion) ────
 // 全部自包含、无外部资源(self-hosted「数据不出网」铁律):字体用项目 token,粒子用 canvas。
 const particlesCanvas = ref<HTMLCanvasElement | null>(null)
 const cardShell = ref<HTMLElement | null>(null)
-let rafId = 0
-let onResize: (() => void) | null = null
-let onPointerMove: ((e: PointerEvent) => void) | null = null
+let cleanupLoginFx: (() => void) | null = null
 
 interface Particle {
   x: number
@@ -100,82 +98,160 @@ interface Particle {
   vx: number
   vy: number
   a: number
-  hue: number
+  sprite: number
 }
 
 onMounted(() => {
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  if (reduce) return
-
-  // 指针视差:卡片随鼠标轻微 3D 倾斜。
+  const reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
   const shell = cardShell.value
-  if (shell) {
-    onPointerMove = (e: PointerEvent) => {
-      const dx = e.clientX / window.innerWidth - 0.5
-      const dy = e.clientY / window.innerHeight - 0.5
-      shell.style.transform = `perspective(1200px) rotateY(${dx * 5}deg) rotateX(${-dy * 5}deg)`
-    }
-    window.addEventListener('pointermove', onPointerMove)
+
+  // 指针视差:rAF 节流,仅精细指针设备启用;低端/触摸/减少动态效果时不绑定。
+  let parallaxRaf = 0
+  let pendingX = 0
+  let pendingY = 0
+  const onPointerMove = (e: PointerEvent): void => {
+    if (reduceQuery.matches || e.pointerType === 'touch') return
+    pendingX = e.clientX / window.innerWidth - 0.5
+    pendingY = e.clientY / window.innerHeight - 0.5
+    if (parallaxRaf) return
+    parallaxRaf = window.requestAnimationFrame(() => {
+      parallaxRaf = 0
+      if (!shell) return
+      shell.style.transform = `perspective(1200px) rotateY(${pendingX * 3}deg) rotateX(${-pendingY * 3}deg)`
+    })
+  }
+  if (shell && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    window.addEventListener('pointermove', onPointerMove, { passive: true })
   }
 
-  // 浮动粒子:上升的彩色光点,品牌色 hue。
   const cv = particlesCanvas.value
-  const ctx = cv?.getContext('2d')
-  if (!cv || !ctx) return
-
+  const ctx = cv?.getContext('2d', { alpha: true })
   let w = 0
   let h = 0
   let parts: Particle[] = []
-  // 品牌蓝族 hue(HSL):电光蓝 / 青 / 靛 / 天蓝 —— 去掉原先的紫(265)和粉(320)。
+  let running = false
+  let rafId = 0
+  let lastFrame = 0
+  const FRAME_INTERVAL = 1000 / 30
   const hues = [217, 190, 235, 205]
+
+  // 将每个 hue 的发光粒子预渲染到小 sprite,避免逐帧 shadowBlur 的软件绘制开销。
+  const sprites: HTMLCanvasElement[] = []
+  if (ctx) {
+    for (const hue of hues) {
+      const size = 32
+      const sprite = document.createElement('canvas')
+      sprite.width = size
+      sprite.height = size
+      const g = sprite.getContext('2d')
+      if (g) {
+        const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
+        grad.addColorStop(0, `hsla(${hue},92%,82%,1)`)
+        grad.addColorStop(0.28, `hsla(${hue},90%,72%,0.78)`)
+        grad.addColorStop(1, `hsla(${hue},90%,70%,0)`)
+        g.fillStyle = grad
+        g.fillRect(0, 0, size, size)
+      }
+      sprites.push(sprite)
+    }
+  }
 
   const makeParticle = (): Particle => ({
     x: Math.random() * w,
     y: Math.random() * h,
-    r: Math.random() * 1.8 + 0.4,
+    r: Math.random() * 1.4 + 0.5,
     vx: (Math.random() - 0.5) * 0.18,
     vy: -(Math.random() * 0.35 + 0.08),
-    a: Math.random() * 0.5 + 0.15,
-    hue: hues[Math.floor(Math.random() * hues.length)],
+    a: Math.random() * 0.45 + 0.15,
+    sprite: Math.floor(Math.random() * hues.length),
   })
 
-  onResize = () => {
+  const onResize = (): void => {
+    if (!cv) return
     w = cv.width = window.innerWidth
     h = cv.height = window.innerHeight
-    const count = Math.min(90, Math.floor((w * h) / 18000))
+    const count = reduceQuery.matches ? 0 : Math.max(6, Math.min(24, Math.floor((w * h) / 72000)))
     parts = Array.from({ length: count }, makeParticle)
   }
-  onResize()
-  window.addEventListener('resize', onResize)
 
-  const tick = (): void => {
+  const draw = (): void => {
+    if (!ctx) return
     ctx.clearRect(0, 0, w, h)
     for (const p of parts) {
       p.x += p.vx
       p.y += p.vy
-      if (p.y < -10) {
-        p.y = h + 10
+      if (p.y < -12) {
+        p.y = h + 12
         p.x = Math.random() * w
       }
-      if (p.x < -10) p.x = w + 10
-      if (p.x > w + 10) p.x = -10
-      ctx.beginPath()
-      ctx.arc(p.x, p.y, p.r, 0, 7)
-      ctx.fillStyle = `hsla(${p.hue},90%,70%,${p.a})`
-      ctx.shadowBlur = 8
-      ctx.shadowColor = `hsla(${p.hue},90%,70%,${p.a})`
-      ctx.fill()
+      if (p.x < -12) p.x = w + 12
+      if (p.x > w + 12) p.x = -12
+      const glow = p.r * 8
+      ctx.globalAlpha = p.a
+      const sprite = sprites[p.sprite]
+      if (sprite) ctx.drawImage(sprite, p.x - glow / 2, p.y - glow / 2, glow, glow)
     }
-    ctx.shadowBlur = 0
-    rafId = window.requestAnimationFrame(tick)
+    ctx.globalAlpha = 1
   }
-  tick()
+
+  const frame = (ts: number): void => {
+    if (!running) return
+    rafId = window.requestAnimationFrame(frame)
+    if (document.hidden) return
+    if (ts - lastFrame < FRAME_INTERVAL) return
+    lastFrame = ts
+    draw()
+  }
+
+  const start = (): void => {
+    if (running || reduceQuery.matches || document.hidden || !cv || !ctx || parts.length === 0) return
+    running = true
+    lastFrame = 0
+    rafId = window.requestAnimationFrame(frame)
+  }
+
+  const stop = (): void => {
+    running = false
+    if (rafId) {
+      window.cancelAnimationFrame(rafId)
+      rafId = 0
+    }
+  }
+
+  const onVisibilityChange = (): void => {
+    if (document.hidden) stop()
+    else start()
+  }
+  const onReduceChange = (): void => {
+    if (reduceQuery.matches) {
+      stop()
+      if (ctx) ctx.clearRect(0, 0, w, h)
+    } else {
+      onResize()
+      start()
+    }
+  }
+
+  onResize()
+  window.addEventListener('resize', onResize)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  reduceQuery.addEventListener?.('change', onReduceChange)
+  start()
+
+  cleanupLoginFx = () => {
+    stop()
+    if (parallaxRaf) window.cancelAnimationFrame(parallaxRaf)
+    window.removeEventListener('pointermove', onPointerMove)
+    window.removeEventListener('resize', onResize)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+    reduceQuery.removeEventListener?.('change', onReduceChange)
+    if (shell) shell.style.transform = ''
+  }
 })
 
 onBeforeUnmount(() => {
-  if (rafId) window.cancelAnimationFrame(rafId)
-  if (onResize) window.removeEventListener('resize', onResize)
-  if (onPointerMove) window.removeEventListener('pointermove', onPointerMove)
+  cleanupLoginFx?.()
+  cleanupLoginFx = null
 })
 
 const platformSpace = ref(0)
@@ -193,7 +269,6 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
       <span class="blob b5" />
     </div>
     <canvas ref="particlesCanvas" class="particles" aria-hidden="true" />
-    <div class="grain" aria-hidden="true" />
 
     <!-- top-left brand -->
     <div class="brand">
@@ -206,7 +281,6 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
       <div ref="cardShell" class="card-shell">
         <div class="card" role="main">
           <div class="card__pool" aria-hidden="true" />
-          <div class="card__sheen" aria-hidden="true" />
 
           <span class="eyebrow"><span class="eyebrow__dot" aria-hidden="true" />{{ t('login.eyebrow') }}</span>
           <h1 class="headline">
@@ -383,15 +457,11 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   inset: 0;
   z-index: 0;
   overflow: hidden;
-  filter: saturate(1.25);
 }
 .blob {
   position: absolute;
   border-radius: 50%;
-  filter: blur(70px);
-  opacity: 0.85;
-  mix-blend-mode: screen;
-  will-change: transform;
+  opacity: 0.55;
 }
 .b1 {
   width: 560px;
@@ -483,15 +553,6 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   z-index: 1;
   pointer-events: none;
 }
-.grain {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  opacity: 0.05;
-  mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-}
 
 /* ——— brand ——— */
 .brand {
@@ -553,17 +614,8 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   inset: -1.5px;
   border-radius: 27px;
   z-index: 0;
-  background: conic-gradient(
-    from 0deg,
-    var(--lp-blue),
-    var(--lp-cyan),
-    var(--lp-indigo),
-    var(--lp-sky),
-    var(--lp-blue)
-  );
-  filter: blur(9px);
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.7), rgba(34, 211, 238, 0.35), rgba(99, 102, 241, 0.6));
   opacity: 0.55;
-  animation: spin 9s linear infinite;
 }
 @keyframes spin {
   to {
@@ -575,8 +627,7 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   z-index: 1;
   border-radius: 26px;
   padding: 40px 38px 34px;
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03));
-  backdrop-filter: blur(34px) saturate(1.3);
+  background: linear-gradient(160deg, rgba(18, 28, 50, 0.88), rgba(9, 15, 30, 0.9));
   border: 1px solid var(--lp-brd);
   box-shadow:
     0 30px 80px -20px rgba(0, 0, 0, 0.7),
@@ -593,27 +644,6 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   pointer-events: none;
   z-index: 3;
   background: radial-gradient(80% 120% at 30% -20%, rgba(255, 255, 255, 0.16), transparent 70%);
-}
-.card__sheen {
-  position: absolute;
-  top: -60%;
-  left: 0;
-  width: 38%;
-  height: 220%;
-  z-index: 2;
-  pointer-events: none;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.09), transparent);
-  transform: translateX(-220%) rotate(16deg);
-  animation: sweep 8.5s ease-in-out infinite;
-}
-@keyframes sweep {
-  0%,
-  68% {
-    transform: translateX(-220%) rotate(16deg);
-  }
-  100% {
-    transform: translateX(520%) rotate(16deg);
-  }
 }
 .card__pool {
   position: absolute;
@@ -654,12 +684,6 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   border-radius: 50%;
   background: #34d399;
   box-shadow: 0 0 10px 1px rgba(52, 211, 153, 0.8);
-  animation: pulse 1.6s ease-in-out infinite;
-}
-@keyframes pulse {
-  50% {
-    opacity: 0.4;
-  }
 }
 .headline {
   position: relative;
@@ -681,16 +705,6 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  animation: shimmer 6s ease infinite;
-}
-@keyframes shimmer {
-  0%,
-  100% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 120% 50%;
-  }
 }
 .lede {
   position: relative;
@@ -843,16 +857,6 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
   justify-content: center;
   gap: 10px;
   transition: transform 0.15s;
-  animation: gradmove 5s ease infinite;
-}
-@keyframes gradmove {
-  0%,
-  100% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
 }
 .submit:hover:not(:disabled) {
   transform: translateY(-2px);
@@ -947,15 +951,13 @@ const { overflow: platformOverflow, minHeight: platformMinHeight, cardTop: platf
 
 @media (prefers-reduced-motion: reduce) {
   .blob,
-  .card-shell::before,
-  .card__sheen,
-  .headline__grad,
-  .submit,
-  .eyebrow__dot,
+  .card-shell,
   .brand,
-  .trust,
-  .card-shell {
+  .trust {
     animation: none;
+  }
+  .card-shell {
+    transition: none;
   }
   .particles {
     display: none;
