@@ -938,6 +938,125 @@ it('runs parent stack Start/Stop/Restart only for the clicked stack and shows St
   expect(alphaSub.get('tbody').findAll('.stack-action')).toHaveLength(0)
 })
 
+it('refreshes the stack node every 2 seconds up to 60 times after stack redeploy', async () => {
+  vi.useFakeTimers()
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  vi.mocked(getServerStackApiServices).mockResolvedValue(
+    result('s1', [{
+      id: 'svc-a', name: 'alpha_app', stackName: 'alpha', mode: 'replicated', replicas: '1/1',
+      image: 'img:a', ports: '',
+      tasks: [{
+        id: 'a1', name: 'alpha_app.1', image: 'img:a', node: 'raw', nodeId: 'n1',
+        desiredState: 'Running', currentState: 'Running 1 min ago', error: '', ports: '',
+      }],
+    }]),
+  )
+  vi.mocked(getServerStackApiNodes).mockResolvedValue({
+    serverId: 's1', serverIp: '192.0.2.10', collectedAt: '',
+    nodes: [{
+      serverIp: '192.0.2.10', nodeId: 'n1', nodeIp: '10.0.0.21', hostname: 'node-a', labels: {},
+      status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1',
+    }],
+  })
+  vi.mocked(stackApiStackAction).mockResolvedValue({
+    serverId: 's1', stackName: 'alpha', action: 'restart', ok: true, output: '', error: '',
+  })
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  await w.findAll('.stack-tab')[2]!.trigger('click')
+  await flushPromises()
+  const deployRow = w.findAll('.stack-table tbody tr')[0]!
+  await deployRow.findAll('.stack-action-text').find((b) => b.text() === '重新部署')!.trigger('click')
+  await flushPromises()
+  await flushPromises()
+  expect(stackApiStackAction).toHaveBeenCalledWith(
+    's1',
+    { action: 'restart', stackName: 'alpha' },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+  await flushPromises()
+  vi.mocked(getServerStackApiServices).mockClear()
+  vi.mocked(getServerStackApiNodes).mockClear()
+  for (let i = 0; i < 60; i++) {
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+  }
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(60)
+  expect(getServerStackApiServices).toHaveBeenLastCalledWith('s1', expect.any(Object), true)
+  expect(getServerStackApiNodes).toHaveBeenCalledTimes(60)
+  expect(getServerStackApiNodes).toHaveBeenLastCalledWith('s1', expect.any(Object), false)
+  await vi.advanceTimersByTimeAsync(10000)
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(60)
+})
+
+it('restarts the 2-second node refresh count when another stack on the same node is redeployed', async () => {
+  vi.useFakeTimers()
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  const mkTask = (id: string, name: string) => ({
+    id, name, image: 'img:a', node: 'raw', nodeId: 'n1', desiredState: 'Running',
+    currentState: 'Running 1 min ago', error: '', ports: '',
+  })
+  vi.mocked(getServerStackApiServices).mockImplementation(async () =>
+    result('s1', [
+      {
+        id: 'svc-z', name: 'zeta_app', stackName: 'zeta', mode: 'replicated', replicas: '1/1',
+        image: 'img:z', ports: '', tasks: [mkTask('z1', 'zeta_app.1')],
+      },
+      {
+        id: 'svc-a', name: 'alpha_app', stackName: 'alpha', mode: 'replicated', replicas: '1/1',
+        image: 'img:a', ports: '', tasks: [mkTask('a1', 'alpha_app.1')],
+      },
+    ]),
+  )
+  vi.mocked(getServerStackApiNodes).mockResolvedValue({
+    serverId: 's1', serverIp: '192.0.2.10', collectedAt: '',
+    nodes: [{
+      serverIp: '192.0.2.10', nodeId: 'n1', nodeIp: '10.0.0.21', hostname: 'node-a', labels: {},
+      status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1',
+    }],
+  })
+  vi.mocked(stackApiStackAction).mockImplementation(async (_id, input) => ({
+    serverId: 's1', stackName: input.stackName, action: input.action, ok: true, output: '', error: '',
+  }))
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  await w.findAll('.stack-tab')[2]!.trigger('click')
+  await flushPromises()
+  const rows = w.findAll('.stack-table tbody tr')
+  expect(rows).toHaveLength(2)
+
+  await rows[0]!.findAll('.stack-action-text').find((b) => b.text() === '重新部署')!.trigger('click')
+  await flushPromises()
+  await flushPromises()
+  vi.mocked(getServerStackApiServices).mockClear()
+  vi.mocked(getServerStackApiNodes).mockClear()
+  await vi.advanceTimersByTimeAsync(2000)
+  await flushPromises()
+  await vi.advanceTimersByTimeAsync(2000)
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(2)
+  expect(getServerStackApiNodes).toHaveBeenCalledTimes(2)
+
+  await w.findAll('.stack-table tbody tr')[1]!.findAll('.stack-action-text').find((b) => b.text() === '重新部署')!.trigger('click')
+  await flushPromises()
+  await flushPromises()
+  vi.mocked(getServerStackApiServices).mockClear()
+  vi.mocked(getServerStackApiNodes).mockClear()
+  for (let i = 0; i < 60; i++) {
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+  }
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(60)
+  expect(getServerStackApiServices).toHaveBeenLastCalledWith('s1', expect.any(Object), true)
+  expect(getServerStackApiNodes).toHaveBeenCalledTimes(60)
+  await vi.advanceTimersByTimeAsync(10000)
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(60)
+})
+
 it('keeps subtable selection and bulk actions scoped to the expanded stack', async () => {
   vi.mocked(listServers).mockResolvedValue([node('s1')])
   const mkTask = (id: string, name: string, nodeId: string) => ({

@@ -7,12 +7,12 @@ import zhStackServices from '../i18n/locales/zh-CN/stackServices'
 import { listServers, type Server } from '../api/servers'
 import * as api from '../api/stackServices'
 import * as deployApi from '../api/deploymentRepos'
-import { getServerStackApiNodes } from '../api/containers'
+import { getServerStackApiNodes, getServerStackApiServices } from '../api/containers'
 import { useSessionStore } from '../stores/session'
 import { usePermissionStore } from '../stores/permissions'
 
 vi.mock('../api/servers', () => ({ listServers: vi.fn() }))
-vi.mock('../api/containers', () => ({ getServerStackApiNodes: vi.fn() }))
+vi.mock('../api/containers', () => ({ getServerStackApiNodes: vi.fn(), getServerStackApiServices: vi.fn() }))
 vi.mock('../api/stackServices', () => ({
   listStackServices: vi.fn(),
   listStackServiceTagApplications: vi.fn(),
@@ -122,6 +122,7 @@ beforeEach(() => {
   vi.mocked(api.getStackServiceDeployPreview).mockResolvedValue({ stackName: 'comm-app', services: ['comm-app_be', 'comm-app_fe'] })
   vi.mocked(api.updateStackNodeLabels).mockResolvedValue({ ok: true, updated: 2, error: '' })
   vi.mocked(api.getStackServiceScaleInfo).mockResolvedValue(scaleInfoFixture())
+  vi.mocked(getServerStackApiServices).mockResolvedValue({ serverId: 's2', reachable: true, runtime: 'docker', error: '', services: [], collectedAt: '' })
   vi.mocked(api.scaleStackService).mockResolvedValue({
     serverId: 's2',
     stackName: 'comm-app',
@@ -137,6 +138,7 @@ beforeEach(() => {
 
 afterEach(() => {
   wrappers.splice(0).forEach((w) => w.unmount())
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -156,6 +158,10 @@ function view() {
   })
   wrappers.push(w)
   return w
+}
+
+function bodyDialog(label: string) {
+  return new DOMWrapper(document.body).get(`[aria-labelledby="${label}"]`)
 }
 
 it('lists Stack services without showing template and runs row actions', async () => {
@@ -749,7 +755,10 @@ it('opens dynamic scaling dialog, toggles node colors and validates rules before
   expect(modal.get('.scale-stats').text()).toBe('运行中 2 个 / 期望部署 2 个 / 单节点最多 1 个')
   expect(modal.get('.scale-top-row').find('.scale-stats').exists()).toBe(true)
   expect(modal.get('.scale-top-row').find('.scale-replicas-row .scale-replicas-input').exists()).toBe(true)
+  expect(modal.get('.scale-top-row').find('.scale-top-actions [data-action="scale-execute"]').exists()).toBe(true)
   expect(modal.get('.scale-top-row').text()).toContain('设定的副本数')
+  expect(modal.get('.scale-top-row').text()).toContain('取消')
+  expect(modal.get('.scale-top-row').text()).toContain('执行扩缩容')
   expect(modal.findAll('.scale-service-table thead th').map((th) => th.text())).toEqual([
     'ID', 'NAME', 'MODE', 'REPLICAS', 'IMAGE', 'PORTS',
   ])
@@ -801,19 +810,20 @@ it('opens dynamic scaling dialog, toggles node colors and validates rules before
   await executeBtn.trigger('click')
   await flushPromises()
   expect(modal.text()).toContain('扩容数量超过设定')
-  expect(modal.find('.scale-confirm').exists()).toBe(false)
+  expect(new DOMWrapper(document.body).find('[aria-labelledby="stack-service-scale-confirm-title"]').exists()).toBe(false)
 
   await input.setValue('3')
   await executeBtn.trigger('click')
   await flushPromises()
-  expect(modal.get('.scale-confirm').text()).toContain('按设定进行服务部署节点的调整')
-  expect(modal.get('.scale-confirm').text()).toContain('减少节点')
-  expect(modal.get('.scale-confirm').text()).toContain('node-dev1')
-  expect(modal.get('.scale-confirm').text()).toContain('增加节点')
-  expect(modal.get('.scale-confirm').text()).toContain('node-dev3')
+  const confirmDialog = bodyDialog('stack-service-scale-confirm-title')
+  expect(confirmDialog.get('.scale-confirm').text()).toContain('按设定进行服务部署节点的调整')
+  expect(confirmDialog.get('.scale-confirm').text()).toContain('减少节点')
+  expect(confirmDialog.get('.scale-confirm').text()).toContain('node-dev1')
+  expect(confirmDialog.get('.scale-confirm').text()).toContain('增加节点')
+  expect(confirmDialog.get('.scale-confirm').text()).toContain('node-dev3')
   expect(api.scaleStackService).not.toHaveBeenCalled()
 
-  await modal.get('[data-action="scale-confirm"]').trigger('click')
+  await confirmDialog.get('[data-action="scale-confirm"]').trigger('click')
   await flushPromises()
   expect(api.scaleStackService).toHaveBeenCalledExactlyOnceWith(
     's2',
@@ -826,6 +836,8 @@ it('opens dynamic scaling dialog, toggles node colors and validates rules before
     },
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   )
+  expect(getServerStackApiServices).toHaveBeenCalledWith('s2', expect.any(Object), true)
+  expect(getServerStackApiNodes).toHaveBeenCalledWith('s2', expect.any(Object), true)
   expect(new DOMWrapper(document.body).find('[aria-labelledby="stack-service-scale-title"]').exists()).toBe(false)
 })
 
@@ -840,11 +852,11 @@ it('prompts before temporarily reducing service capacity and includes initial bl
   await modal.get('.scale-node-btn[data-node-id="n5"]').trigger('click')
   await modal.get('[data-action="scale-execute"]').trigger('click')
   await flushPromises()
-  const confirm = modal.get('.scale-confirm')
+  const confirm = bodyDialog('stack-service-scale-confirm-title').get('.scale-confirm')
   expect(confirm.text()).toContain('临时缩减服务容量')
   expect(confirm.text()).toContain('node-dev1')
   expect(confirm.text()).toContain('node-dev5')
-  await modal.get('[data-action="scale-confirm"]').trigger('click')
+  await bodyDialog('stack-service-scale-confirm-title').get('[data-action="scale-confirm"]').trigger('click')
   await flushPromises()
   expect(api.scaleStackService).toHaveBeenCalledExactlyOnceWith(
     's2',
@@ -872,8 +884,8 @@ it('saves replicas before scaling and pushes compose.yaml after scaling when rep
   await modal.get('.scale-node-btn[data-node-id="n3"]').trigger('click')
   await modal.get('[data-action="scale-execute"]').trigger('click')
   await flushPromises()
-  expect(modal.get('.scale-confirm').text()).toContain('按设定进行服务部署节点的调整')
-  await modal.get('[data-action="scale-confirm"]').trigger('click')
+  expect(bodyDialog('stack-service-scale-confirm-title').get('.scale-confirm').text()).toContain('按设定进行服务部署节点的调整')
+  await bodyDialog('stack-service-scale-confirm-title').get('[data-action="scale-confirm"]').trigger('click')
   await flushPromises()
 
   expect(api.updateStackService).toHaveBeenCalledExactlyOnceWith(
@@ -929,8 +941,8 @@ it('does not save replicas or push compose.yaml when configured replicas are unc
   await modal.get('.scale-node-btn[data-node-id="n1"]').trigger('click')
   await modal.get('[data-action="scale-execute"]').trigger('click')
   await flushPromises()
-  expect(modal.find('.scale-confirm').exists()).toBe(true)
-  await modal.get('[data-action="scale-confirm"]').trigger('click')
+  expect(new DOMWrapper(document.body).find('[aria-labelledby="stack-service-scale-confirm-title"]').exists()).toBe(true)
+  await bodyDialog('stack-service-scale-confirm-title').get('[data-action="scale-confirm"]').trigger('click')
   await flushPromises()
   expect(api.updateStackService).not.toHaveBeenCalled()
   expect(api.stackServiceAction).not.toHaveBeenCalled()
@@ -966,8 +978,8 @@ it('pushes compose.yaml after scaling when runtime replicas change even if confi
   await modal.get('.scale-node-btn[data-node-id="n1"]').trigger('click')
   await modal.get('[data-action="scale-execute"]').trigger('click')
   await flushPromises()
-  expect(modal.find('.scale-confirm').exists()).toBe(true)
-  await modal.get('[data-action="scale-confirm"]').trigger('click')
+  expect(new DOMWrapper(document.body).find('[aria-labelledby="stack-service-scale-confirm-title"]').exists()).toBe(true)
+  await bodyDialog('stack-service-scale-confirm-title').get('[data-action="scale-confirm"]').trigger('click')
   await flushPromises()
   expect(api.updateStackService).not.toHaveBeenCalled()
   expect(api.scaleStackService).toHaveBeenCalledExactlyOnceWith(
@@ -1056,4 +1068,79 @@ it('shows close button to the right of refresh in dynamic scaling dialog header'
   await headerButtons[1]!.trigger('click')
   await flushPromises()
   expect(new DOMWrapper(document.body).find('[aria-labelledby="stack-service-scale-title"]').exists()).toBe(false)
+})
+
+it('refreshes the deployed stack node every 2 seconds up to 60 times and restarts counting for another stack on the same node', async () => {
+  vi.useFakeTimers()
+  vi.mocked(api.listStackServices).mockResolvedValue([
+    record('svc-1', 'comm-app'),
+    record('svc-2', 'other-app'),
+  ])
+  vi.mocked(getServerStackApiNodes).mockResolvedValue({
+    serverId: 's2', serverIp: '192.0.2.2', collectedAt: '', nodes: [],
+  })
+  const w = view()
+  await flushPromises()
+
+  async function deployRow(index: number): Promise<void> {
+    const row = w.findAll('.ss-table tbody tr')[index]!
+    await row.findAll('button').find((b) => b.text() === '部署服务')!.trigger('click')
+    await flushPromises()
+    const dialog = bodyDialog('stack-service-deploy-confirm-title')
+    await dialog.findAll('button').find((b) => b.text() === '确认执行')!.trigger('click')
+    await flushPromises()
+  }
+
+  await deployRow(0)
+  vi.mocked(getServerStackApiServices).mockClear()
+  vi.mocked(getServerStackApiNodes).mockClear()
+  await vi.advanceTimersByTimeAsync(2000)
+  await flushPromises()
+  await vi.advanceTimersByTimeAsync(2000)
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(2)
+  expect(getServerStackApiNodes).toHaveBeenCalledTimes(2)
+
+  await deployRow(1)
+  await flushPromises()
+  vi.mocked(getServerStackApiServices).mockClear()
+  vi.mocked(getServerStackApiNodes).mockClear()
+  for (let i = 0; i < 60; i++) {
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+  }
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(60)
+  expect(getServerStackApiServices).toHaveBeenLastCalledWith('s2', expect.any(Object), true)
+  expect(getServerStackApiNodes).toHaveBeenCalledTimes(60)
+  expect(getServerStackApiNodes).toHaveBeenLastCalledWith('s2', expect.any(Object), true)
+  await vi.advanceTimersByTimeAsync(10000)
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(60)
+  expect(getServerStackApiNodes).toHaveBeenCalledTimes(60)
+})
+
+it('stops deploy refresh polling when leaving the Stack services page', async () => {
+  vi.useFakeTimers()
+  vi.mocked(getServerStackApiNodes).mockResolvedValue({
+    serverId: 's2', serverIp: '192.0.2.2', collectedAt: '', nodes: [],
+  })
+  const w = view()
+  await flushPromises()
+  const row = w.get('.ss-table tbody tr')
+  await row.findAll('button').find((b) => b.text() === '部署服务')!.trigger('click')
+  await flushPromises()
+  const dialog = bodyDialog('stack-service-deploy-confirm-title')
+  await dialog.findAll('button').find((b) => b.text() === '确认执行')!.trigger('click')
+  await flushPromises()
+  await vi.advanceTimersByTimeAsync(2000)
+  await flushPromises()
+  expect(getServerStackApiServices).toHaveBeenCalledTimes(1)
+
+  w.unmount()
+  vi.mocked(getServerStackApiServices).mockClear()
+  vi.mocked(getServerStackApiNodes).mockClear()
+  await vi.advanceTimersByTimeAsync(10000)
+  await flushPromises()
+  expect(getServerStackApiServices).not.toHaveBeenCalled()
+  expect(getServerStackApiNodes).not.toHaveBeenCalled()
 })

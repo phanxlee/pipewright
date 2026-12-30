@@ -35,8 +35,9 @@ import {
   type DeploymentRepositoryFile,
 } from '../api/deploymentRepos'
 import { useToast } from '../composables/useToast'
+import { useStackNodeRefreshPolling } from '../composables/useStackNodeRefreshPolling'
 import AppSelect from '../components/ui/AppSelect.vue'
-import { getServerStackApiNodes } from '../api/containers'
+import { getServerStackApiNodes, getServerStackApiServices } from '../api/containers'
 import type { DockerStackNode } from '../api/containers'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { compareHostnames } from '../utils/hostnameSort'
@@ -45,6 +46,7 @@ const { t } = useI18n()
 const session = useSessionStore()
 const permissions = usePermissionStore()
 const toast = useToast()
+const stackNodeRefresh = useStackNodeRefreshPolling()
 
 let generation = 0
 let requestSequence = 0
@@ -136,6 +138,7 @@ watch(
     controller = new AbortController()
     generation++
     requestSequence++
+    stackNodeRefresh.clearAll()
     services.value = []
     servers.value = []
     deployRepos.value = []
@@ -171,6 +174,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   controller.abort()
+  stackNodeRefresh.clearAll()
   generation++
   requestSequence++
 })
@@ -1348,6 +1352,22 @@ function handleScaleExecute(): void {
   }
 }
 
+async function refreshStackApiServer(serverId: string): Promise<void> {
+  await Promise.allSettled([
+    getServerStackApiServices(serverId, requestOptions(), true),
+    getServerStackApiNodes(serverId, requestOptions(), true),
+  ])
+}
+
+// “部署服务”成功后:每隔 2 秒刷新该 Stack 所在 Docker Swarm 节点,共 60 次。
+function startDeployRefreshPoll(serverId: string): void {
+  const identity = generation
+  stackNodeRefresh.start(serverId, () => {
+    if (identity !== generation) return
+    return refreshStackApiServer(serverId)
+  })
+}
+
 async function confirmScaleExecute(): Promise<void> {
   if (!scaleInfo.value || !scaleTarget.value || !scaleConfirm.value || scaleBusy.value) return
   const target = scaleTarget.value
@@ -1390,6 +1410,9 @@ async function confirmScaleExecute(): Promise<void> {
       scaleMessage.value = result.error || t('stackServices.scaleFailed')
       return
     }
+    // 扩缩容完成后刷新该 Stack 所在 Docker Swarm 节点缓存,与 Stack-API 页节点刷新按钮行为一致。
+    await refreshStackApiServer(savedTarget.serverId)
+    if (identity !== generation) return
     if (savedConfig || plan.targetReplicas !== initialCurrentReplicas) {
       phase = 'push'
       const pushResult = await stackServiceAction(savedTarget.id, 'push', requestOptions())
@@ -1535,6 +1558,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
     const result = await stackServiceAction(item.id, action, requestOptions())
     if (identity !== generation) return
     if (result.ok) {
+      if (action === 'deploy') startDeployRefreshPoll(item.serverId)
       const doneKey = action === 'push' ? 'stackServices.pushDone' : action === 'validate' ? 'stackServices.validateDone' : 'stackServices.deployDone'
       toast.success(t(doneKey), { detail: result.output || item.name })
     } else {
@@ -2027,6 +2051,18 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
           <template v-else-if="scaleInfo">
             <div class="scale-top-row">
               <span class="scale-stats">{{ t('stackServices.scaleStats', { running: scaleInfo.running, desired: scaleInfo.desired, max: scaleInfo.maxPerNode }) }}</span>
+              <div class="scale-top-actions">
+                <button type="button" class="btn-ghost" :disabled="scaleBusy" @click="closeScaleModal()">{{ t('stackServices.cancel') }}</button>
+                <button
+                  type="button"
+                  class="btn-primary"
+                  data-action="scale-execute"
+                  :disabled="scaleBusy || scaleLoading || !!scaleConfirm"
+                  @click="handleScaleExecute"
+                >
+                  {{ scaleBusy ? t('stackServices.scaleExecuting') : t('stackServices.scaleExecute') }}
+                </button>
+              </div>
               <div class="scale-replicas-row">
                 <label class="field-label" for="stack-service-scale-replicas">{{ t('stackServices.scaleSetReplicas') }}</label>
                 <input
@@ -2086,44 +2122,38 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
               </div>
             </div>
             <div v-if="scaleMessage" class="banner banner--error" role="alert">{{ scaleMessage }}</div>
-            <div v-if="scaleConfirm" class="scale-confirm" role="alert">
-              <p class="scale-confirm__message">{{ scaleConfirm.message }}</p>
-              <p v-if="scaleConfirm.removedNodes.length" class="scale-confirm__nodes">
-                <span class="field-label">{{ t('stackServices.scaleRemovedNodes') }}:</span>
-                <span class="mono">{{ scaleConfirm.removedNodes.join(', ') }}</span>
-              </p>
-              <p v-if="scaleConfirm.addedNodes.length" class="scale-confirm__nodes">
-                <span class="field-label">{{ t('stackServices.scaleAddedNodes') }}:</span>
-                <span class="mono">{{ scaleConfirm.addedNodes.join(', ') }}</span>
-              </p>
-              <div class="scale-confirm__actions">
-                <button type="button" class="btn-ghost" :disabled="scaleBusy" @click="scaleConfirm = null">{{ t('stackServices.cancel') }}</button>
-                <button
-                  type="button"
-                  class="btn-primary"
-                  data-action="scale-confirm"
-                  :disabled="scaleBusy"
-                  @click="confirmScaleExecute"
-                >
-                  {{ scaleBusy ? t('stackServices.scaleExecuting') : t('stackServices.scaleConfirmExecute') }}
-                </button>
-              </div>
-            </div>
-            <div class="modal-actions">
-              <button type="button" class="btn-ghost" :disabled="scaleBusy" @click="closeScaleModal()">{{ t('stackServices.cancel') }}</button>
-              <button
-                type="button"
-                class="btn-primary"
-                data-action="scale-execute"
-                :disabled="scaleBusy || scaleLoading || !!scaleConfirm"
-                @click="handleScaleExecute"
-              >
-                {{ scaleBusy ? t('stackServices.scaleExecuting') : t('stackServices.scaleExecute') }}
-              </button>
-            </div>
           </template>
           <div v-else class="modal-actions">
             <button type="button" class="btn-ghost" @click="closeScaleModal()">{{ t('stackServices.close') }}</button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="scaleOpen && scaleTarget && scaleConfirm" class="modal-backdrop modal-backdrop--nested">
+        <div class="modal scale-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="stack-service-scale-confirm-title">
+          <h3 id="stack-service-scale-confirm-title" class="modal-title">{{ t('stackServices.scaleConfirmTitle') }}</h3>
+          <div class="scale-confirm" role="alert">
+            <p class="scale-confirm__message">{{ scaleConfirm.message }}</p>
+            <p v-if="scaleConfirm.removedNodes.length" class="scale-confirm__nodes">
+              <span class="field-label">{{ t('stackServices.scaleRemovedNodes') }}:</span>
+              <span class="mono">{{ scaleConfirm.removedNodes.join(', ') }}</span>
+            </p>
+            <p v-if="scaleConfirm.addedNodes.length" class="scale-confirm__nodes">
+              <span class="field-label">{{ t('stackServices.scaleAddedNodes') }}:</span>
+              <span class="mono">{{ scaleConfirm.addedNodes.join(', ') }}</span>
+            </p>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn-ghost" :disabled="scaleBusy" @click="scaleConfirm = null">{{ t('stackServices.cancel') }}</button>
+            <button
+              type="button"
+              class="btn-primary"
+              data-action="scale-confirm"
+              :disabled="scaleBusy"
+              @click="confirmScaleExecute"
+            >
+              {{ scaleBusy ? t('stackServices.scaleExecuting') : t('stackServices.scaleConfirmExecute') }}
+            </button>
           </div>
         </div>
       </div>
@@ -2962,11 +2992,20 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
 .scale-top-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 16px;
   flex-wrap: wrap;
   font-size: var(--text-label);
   color: var(--color-dim);
+}
+.scale-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.scale-confirm-modal {
+  max-width: min(560px, 94vw);
 }
 .scale-stats {
   white-space: nowrap;

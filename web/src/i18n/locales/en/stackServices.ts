@@ -132,6 +132,7 @@ export default {
   errActionRetry: 'Action failed. Please try again later.',
   scaleButton: 'Dynamic Scaling',
   scaleTitle: 'Dynamic Scaling {name}',
+  scaleConfirmTitle: 'Confirm Scaling',
   refresh: 'Refresh',
   scaleLoading: 'Loading service information from Docker API…',
   scaleLoadFailed: 'Failed to load service information',

@@ -35,6 +35,7 @@ import { forceDeleteStackApiService, getServerStackApiNodes, getServerStackApiSe
 import type { PermissionQuery } from '../api/access'
 import { HttpError } from '../api/http'
 import { useToast } from '../composables/useToast'
+import { useStackNodeRefreshPolling } from '../composables/useStackNodeRefreshPolling'
 import PermissionGate from '../components/PermissionGate.vue'
 import AppButton from '../components/ui/AppButton.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
@@ -49,6 +50,7 @@ const router = useRouter()
 const permissions = usePermissionStore()
 const session = useSessionStore()
 const toast = useToast()
+const stackNodeRefresh = useStackNodeRefreshPolling()
 
 let generation = 0
 let requestSequence = 0
@@ -205,6 +207,7 @@ function clearAllRestartPolls(): void {
   for (const timer of restartPollTimers.values()) clearTimeout(timer)
   restartPollTimers.clear()
   restartPollTokens.clear()
+  stackNodeRefresh.clearAll()
 }
 
 function clearNodeRestartPolls(nodeId: string): void {
@@ -215,6 +218,16 @@ function clearNodeRestartPolls(nodeId: string): void {
   for (const key of [...restartPollTokens.keys()]) {
     if (key.startsWith(prefix)) clearRestartPoll(key)
   }
+  stackNodeRefresh.clear(nodeId)
+}
+
+// 服务部署 TAB 栈级“重新部署”成功后:每隔 2 秒刷新该 Stack 所在节点,共 60 次。
+function startRedeployRefreshPoll(node: Server): void {
+  const identity = generation
+  stackNodeRefresh.start(node.id, () => {
+    if (identity !== generation) return
+    return fetchNodeData(node, true, false)
+  })
 }
 
 function normalizeTaskName(name: string): string {
@@ -702,7 +715,10 @@ async function runStackLevelAction(node: Server, group: StackDeploymentGroup, ac
   } finally {
     if (busyStackLevelAction.value === key) busyStackLevelAction.value = ''
   }
-  if (succeeded) void load()
+  if (succeeded) {
+    if (action === 'restart') startRedeployRefreshPoll(node)
+    void load()
+  }
 }
 
 async function runForceDelete(node: Server, group: StackDeploymentGroup): Promise<void> {
@@ -792,6 +808,7 @@ async function runBulkDeploymentAction(
     }
     clearDeploymentSelection(node.id, group.stackName)
     if (action === 'restart') {
+      if (okCount > 0) startRedeployRefreshPoll(node)
       const seenServices = new Set<string>()
       for (const row of restartedRows) {
         if (seenServices.has(row.svc.name)) continue

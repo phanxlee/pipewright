@@ -132,6 +132,7 @@ export default {
   errActionRetry: '操作失败,请稍后重试',
   scaleButton: '动态扩缩容',
   scaleTitle: '动态扩缩容 {name}',
+  scaleConfirmTitle: '确认扩缩容',
   refresh: '刷新',
   scaleLoading: '正在从 Docker API 获取服务信息…',
   scaleLoadFailed: '获取服务信息失败',
