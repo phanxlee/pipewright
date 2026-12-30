@@ -1162,6 +1162,12 @@ function stackServiceInputFromRecord(record: StackServiceRecord, replicas: strin
     templateCommit: templateMode === 'read' ? (record.templateCommit ?? '') : '',
     scriptPaths,
     envScriptPaths: (record.envScriptPaths ?? []).map((p) => p.trim()).filter(Boolean),
+    tagMode: record.tagMode ?? '',
+    tagValue: record.tagMode === 'manual' ? (record.tagValue ?? '') : '',
+    tagAppId: record.tagMode === 'pipeline' ? (record.tagAppId ?? '') : '',
+    tagAppLabel: record.tagMode === 'pipeline' ? (record.tagAppLabel ?? '') : '',
+    multiTag: record.multiTag === true,
+    tagBindings: (record.tagBindings ?? []).map((binding) => ({ ...binding })),
   }
 }
 

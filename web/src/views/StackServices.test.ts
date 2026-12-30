@@ -890,6 +890,12 @@ it('saves replicas before scaling and pushes compose.yaml after scaling when rep
       templateMode: 'input',
       scriptPaths: ['deploy.sh'],
       envScriptPaths: [],
+      tagMode: 'manual',
+      tagValue: 'p20261228-01',
+      tagAppId: '',
+      tagAppLabel: '',
+      multiTag: false,
+      tagBindings: [],
     }),
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   )
