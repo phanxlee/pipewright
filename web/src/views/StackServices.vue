@@ -1516,14 +1516,16 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
                     <span>{{ t('stackServices.tagModePipeline') }}</span>
                   </label>
                   <template v-if="form.tagMode === 'pipeline'">
-                    <AppSelect
-                      v-model="form.tagAppId"
-                      :options="tagAppOptions"
-                      :placeholder="tagApplicationsLoading ? t('stackServices.tagAppsLoading') : t('stackServices.tagSelectApp')"
-                      min-width="220px"
-                      portal
-                      @change="formErrors.tagAppId = ''"
-                    />
+                    <div class="tag-app-select-wrap">
+                      <AppSelect
+                        v-model="form.tagAppId"
+                        :options="tagAppOptions"
+                        :placeholder="tagApplicationsLoading ? t('stackServices.tagAppsLoading') : t('stackServices.tagSelectApp')"
+                        min-width="0"
+                        portal
+                        @change="formErrors.tagAppId = ''"
+                      />
+                    </div>
                   </template>
                 </div>
               </div>
@@ -2179,22 +2181,27 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   gap: 10px;
 }
 .ss-deploy-script-row {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   row-gap: 8px;
+  gap: 18px;
+  align-items: center;
+  overflow-x: auto;
 }
 .ss-deploy-script-group {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
+  flex: 0 0 auto;
 }
 .ss-tag-block {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-left: auto;
-  flex-wrap: wrap;
+  margin-left: 0;
+  flex-wrap: nowrap;
   min-width: 0;
+  flex: 0 0 auto;
 }
 .ss-tag-text {
   display: flex;
@@ -2202,6 +2209,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   gap: 2px;
   align-items: flex-start;
   min-width: 0;
+  flex: 0 0 auto;
 }
 .ss-tag-text .field-hint {
   white-space: nowrap;
@@ -2210,18 +2218,39 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   min-width: 0;
+  flex: 0 0 auto;
+}
+.ss-tag-controls .deploy-option {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 5px 8px;
 }
 .ss-tag-inline-label {
   font-size: var(--text-label);
   color: var(--color-dim);
   white-space: nowrap;
+  flex: 0 0 auto;
 }
 .tag-input {
-  width: 19ch;
-  min-height: 34px;
+  width: 17ch;
+  min-width: 17ch;
+  max-width: 17ch;
+  min-height: 32px;
+  padding: 5px 8px;
   font-family: var(--font-mono, ui-monospace, monospace);
+  flex: 0 0 auto;
+}
+.tag-app-select-wrap {
+  width: 160px;
+  min-width: 160px;
+  max-width: 160px;
+  flex: 0 0 160px;
+}
+.tag-app-select-wrap :deep(.app-select) {
+  width: 100%;
+  min-width: 0;
 }
 .ss-row-controls {
   flex: 1 1 auto;
