@@ -1526,6 +1526,10 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
                         @change="formErrors.tagAppId = ''"
                       />
                     </div>
+                    <span
+                      v-if="!tagApplicationsLoading && !tagApplicationsError && tagApplications.length === 0"
+                      class="field-hint tag-apps-empty"
+                    >{{ t('stackServices.tagAppsEmpty') }}</span>
                   </template>
                 </div>
               </div>
@@ -1533,10 +1537,6 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
             <span v-if="formErrors.tagValue" class="field-error">{{ formErrors.tagValue }}</span>
             <span v-if="formErrors.tagAppId" class="field-error">{{ formErrors.tagAppId }}</span>
             <span v-if="tagApplicationsError" class="field-error">{{ tagApplicationsError }}</span>
-            <span
-              v-if="form.tagMode === 'pipeline' && !tagApplicationsLoading && !tagApplicationsError && tagApplications.length === 0"
-              class="field-hint"
-            >{{ t('stackServices.tagAppsEmpty') }}</span>
 
             <div class="ss-row ss-row--inline ss-script-row">
               <span class="field-label ss-inline-label">{{ t('stackServices.fieldScriptPackage') }}</span>
@@ -2201,7 +2201,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   margin-left: 0;
   flex-wrap: nowrap;
   min-width: 0;
-  flex: 0 0 auto;
+  flex: 1 1 auto;
 }
 .ss-tag-text {
   display: flex;
@@ -2220,7 +2220,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   gap: 8px;
   flex-wrap: nowrap;
   min-width: 0;
-  flex: 0 0 auto;
+  flex: 1 1 auto;
 }
 .ss-tag-controls .deploy-option {
   flex: 0 0 auto;
@@ -2243,14 +2243,19 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   flex: 0 0 auto;
 }
 .tag-app-select-wrap {
-  width: 160px;
-  min-width: 160px;
-  max-width: 160px;
-  flex: 0 0 160px;
+  flex: 1 1 240px;
+  min-width: 220px;
+  width: auto;
+  max-width: none;
 }
 .tag-app-select-wrap :deep(.app-select) {
   width: 100%;
   min-width: 0;
+}
+.tag-apps-empty {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
 }
 .ss-row-controls {
   flex: 1 1 auto;
