@@ -2,15 +2,19 @@ package httpapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/huangchengsir/pipewright/internal/auth"
 	"github.com/huangchengsir/pipewright/internal/target"
+	"github.com/huangchengsir/pipewright/internal/vault"
 	"github.com/moby/moby/api/types/swarm"
 )
 
@@ -593,5 +597,134 @@ func TestStackServiceUpdateReplicasThenPushRendersUpdatedReplicas(t *testing.T) 
 	}
 	if !strings.Contains(dialer.uploadBody, "replicas: 2") || strings.Contains(dialer.uploadBody, "replicas: 1") {
 		t.Fatalf("push compose content did not render updated replicas: %q", dialer.uploadBody)
+	}
+}
+
+func setupStackServiceAPIDB(t *testing.T, dialer target.SSHDialer) (*httptest.Server, *http.Client, string, *sql.DB) {
+	t.Helper()
+	st := testStoreAuth(t)
+	authSvc := auth.NewService(st.DB, nil)
+	if err := authSvc.Bootstrap("admin", "testpass"); err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	v := vault.New(st.DB, testMasterKey())
+	tsvc := target.New(st.DB, v, dialer)
+	srv := httptest.NewServer(New(testWebFSAuth(), authSvc, WithVault(v), WithServers(tsvc), WithStackAPICache(st.DB), WithStackServices(st.DB), WithDeploymentRepos(st.DB), WithSource(newInsecureSourceReader())))
+	t.Cleanup(srv.Close)
+	client := newTestClient(t)
+	csrf := loginWithClient(t, client, srv.URL)
+	return srv, client, csrf, st.DB
+}
+
+func TestStackServiceTagApplicationsAndDeployTagReplacement(t *testing.T) {
+	withFakeStackAPIEngine(t, &fakeStackAPIEngine{}, "127.0.0.1:2375")
+	dialer := &stackServiceDialer{}
+	srv, clientHTTP, csrf, db := setupStackServiceAPIDB(t, dialer)
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	stackServerID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "buzi")
+
+	stamp := "2026-01-01T00:00:00Z"
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatalf("exec %s: %v", q, err)
+		}
+	}
+	exec(`INSERT INTO projects(id,name,repo_url,default_branch,credential_id,created_at,updated_at) VALUES('app-gvnr','gvnr','https://example.invalid/gvnr.git','main',?,?,?)`, credID, stamp, stamp)
+	exec(`INSERT INTO projects(id,name,repo_url,default_branch,credential_id,created_at,updated_at) VALUES('app-other','other','https://example.invalid/other.git','main',?,?,?)`, credID, stamp, stamp)
+	exec(`INSERT INTO projects(id,name,repo_url,default_branch,credential_id,created_at,updated_at) VALUES('app-out','outside','https://example.invalid/out.git','main',?,?,?)`, credID, stamp, stamp)
+	exec(`INSERT INTO workspace_business_projects(id,name,revision) VALUES('bp-buzi','buzi',1)`)
+	exec(`INSERT INTO workspace_business_projects(id,name,revision) VALUES('bp-other','someoneelse',1)`)
+	exec(`INSERT INTO workspace_products(id,business_project_id,name,revision) VALUES('prod-gvnr','bp-buzi','核心产品',1)`)
+	exec(`INSERT INTO workspace_applications(application_id,product_id) VALUES('app-gvnr','prod-gvnr')`)
+	exec(`INSERT INTO workspace_applications(application_id,product_id,business_project_id) VALUES('app-other',NULL,'bp-buzi')`)
+	exec(`INSERT INTO workspace_products(id,business_project_id,name,revision) VALUES('prod-other','bp-other','x',1)`)
+	exec(`INSERT INTO workspace_applications(application_id,product_id) VALUES('app-out','prod-other')`)
+	exec(`INSERT INTO pipeline_runs(id,project_id,status,created_at) VALUES('run-old','app-gvnr','success','2026-01-01T00:00:00Z')`)
+	exec(`INSERT INTO pipeline_runs(id,project_id,status,created_at) VALUES('run-new','app-gvnr','success','2026-01-02T00:00:00Z')`)
+	exec(`INSERT INTO run_artifacts(id,run_id,type,name,reference,size_bytes,metadata_json,created_at) VALUES('art-old','run-old','image','be','reg/buzi/gvnr/be:old',0,?,?)`, `{"registryChecked":true,"tag":"p20260101-01"}`, stamp)
+	exec(`INSERT INTO run_artifacts(id,run_id,type,name,reference,size_bytes,metadata_json,created_at) VALUES('art-new','run-new','image','be','reg/buzi/gvnr/be:new',0,?,?)`, `{"registryChecked":true,"tag":"p20260102-09"}`, "2026-01-02T00:00:00Z")
+	exec(`INSERT INTO run_artifacts(id,run_id,type,name,reference,size_bytes,metadata_json,created_at) VALUES('art-push','run-new','image','fe','reg/buzi/gvnr/fe:new',0,?,?)`, `{"pushed":true}`, "2026-01-02T00:00:01Z")
+
+	resp, err := clientHTTP.Get(srv.URL + "/api/stack-services/tag-applications?serverId=" + stackServerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("tag applications status=%d: %s", resp.StatusCode, listRaw)
+	}
+	var apps struct {
+		Items []stackServiceTagApplicationDTO `json:"items"`
+	}
+	if err := json.Unmarshal(listRaw, &apps); err != nil {
+		t.Fatal(err)
+	}
+	if len(apps.Items) != 2 || apps.Items[0].Label != "buzi-gvnr" || apps.Items[1].Label != "buzi-other" {
+		t.Fatalf("tag applications = %+v, want only the matching business project apps", apps.Items)
+	}
+
+	// invalid manual tag rejected; invalid project app rejected.
+	if code, _, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "comm-app", "template": "services:/n  app:/n    replicas: {{ svc_replicas }}\n", "serverId": stackServerID,
+		"deployScript": "deploy.sh", "replicas": "1", "tagMode": "manual", "tagValue": "bad-tag",
+	}); code != http.StatusBadRequest {
+		t.Fatalf("invalid manual tag status=%d: %s", code, raw)
+	}
+	if code, _, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "comm-app", "template": "services:/n  app:/n    replicas: {{ svc_replicas }}\n", "serverId": stackServerID,
+		"deployScript": "deploy.sh", "replicas": "1", "tagMode": "pipeline", "tagAppId": "app-out",
+	}); code != http.StatusBadRequest {
+		t.Fatalf("unmatched tag app status=%d: %s", code, raw)
+	}
+
+	// manual tag: deploy replaces TAG= in env.sh before deploy.sh start.
+	code, rec, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "comm-app", "template": "services:/n  app:/n    replicas: {{ svc_replicas }}\n", "serverId": stackServerID,
+		"deployScript": "deploy.sh", "replicas": "1", "tagMode": "manual", "tagValue": "a20261228-01",
+	})
+	if code != http.StatusCreated || rec.TagMode != "manual" || rec.TagValue != "a20261228-01" {
+		t.Fatalf("create manual tag service wrong: status=%d out=%+v raw=%s", code, rec, raw)
+	}
+	dialer.calls = nil
+	resp = doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/"+rec.ID+"/action", csrf, `{"action":"deploy"}`)
+	deployBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var out stackServiceDefActionDTO
+	_ = json.Unmarshal(deployBody, &out)
+	if !out.OK {
+		t.Fatalf("manual deploy failed: %+v %s", out, deployBody)
+	}
+	pipe := dialer.calls[len(dialer.calls)-1][2]
+	if !strings.Contains(pipe, "awk -v tag=") || !strings.Contains(pipe, "a20261228-01") || !strings.Contains(pipe, "/^[[:space:]]*TAG=/") || !strings.Contains(pipe, "/home/buzi/stack/comm/app/deploy.sh start") {
+		t.Fatalf("manual deploy script missing TAG replacement: %s", pipe)
+	}
+
+	// pipeline tag: use check_image artifact tag from the app's latest run.
+	updateBody, _ := json.Marshal(map[string]any{
+		"name": "comm-app", "template": "services:/n  app:/n    replicas: {{ svc_replicas }}\n", "serverId": stackServerID,
+		"deployScript": "deploy.sh", "replicas": "1", "tagMode": "pipeline", "tagAppId": "app-gvnr", "tagAppLabel": "stale",
+	})
+	resp = doJSON(t, clientHTTP, http.MethodPut, srv.URL+"/api/stack-services/"+rec.ID, csrf, string(updateBody))
+	updRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var updated stackServiceRecord
+	_ = json.Unmarshal(updRaw, &updated)
+	if resp.StatusCode != http.StatusOK || updated.TagAppID != "app-gvnr" || updated.TagAppLabel != "buzi-gvnr" {
+		t.Fatalf("update pipeline tag service wrong: status=%d out=%+v raw=%s", resp.StatusCode, updated, updRaw)
+	}
+	dialer.calls = nil
+	resp = doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/"+rec.ID+"/action", csrf, `{"action":"deploy"}`)
+	pipelineBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	out = stackServiceDefActionDTO{}
+	_ = json.Unmarshal(pipelineBody, &out)
+	if !out.OK {
+		t.Fatalf("pipeline deploy failed: %+v %s", out, pipelineBody)
+	}
+	pipe = dialer.calls[len(dialer.calls)-1][2]
+	if !strings.Contains(pipe, "awk -v tag=") || !strings.Contains(pipe, "p20260102-09") || strings.Contains(pipe, "p20260101-01") {
+		t.Fatalf("pipeline deploy did not use latest check_image tag: %s", pipe)
 	}
 }

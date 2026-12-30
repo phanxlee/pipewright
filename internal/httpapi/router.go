@@ -895,6 +895,7 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		ar.Post("/servers/{id}/stack-api/node-labels", makeStackAPINodeLabelsHandler(target.ForContainerAction(sv, "container.operate"), aud))
 		// 「Stack服务」定义列表/编辑/删除 + 下发模板/校验环境/部署服务。
 		ar.Get("/stack-services", makeListStackServicesHandler(stackServicesStore))
+		ar.Get("/stack-services/tag-applications", makeStackServiceTagApplicationsHandler(stackServicesStore, sv))
 		ar.Post("/stack-services", makeCreateStackServiceHandler(stackServicesStore, sv, aud))
 		ar.Put("/stack-services/{id}", makeUpdateStackServiceHandler(stackServicesStore, sv, aud))
 		ar.Delete("/stack-services/{id}", makeDeleteStackServiceHandler(stackServicesStore, aud))

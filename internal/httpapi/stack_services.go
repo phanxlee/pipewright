@@ -28,7 +28,18 @@ var (
 	stackServiceTemplateModes = map[string]bool{"input": true, "read": true}
 	stackServiceActionOps     = map[string]bool{"push": true, "validate": true, "deploy": true}
 	reStackServiceJinjaVar    = regexp.MustCompile(`\{\{-?\s*svc_replicas\s*-?\}\}`)
+	reStackServiceManualTag   = regexp.MustCompile(`^[A-Za-z][0-9]{8}-[0-9]{2}$`)
+	reStackServiceTagAppID    = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
+	reStackServiceRuntimeTag  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 )
+
+func validStackServiceManualTag(value string) bool {
+	if !reStackServiceManualTag.MatchString(value) {
+		return false
+	}
+	_, err := time.Parse("20060102", value[1:9])
+	return err == nil
+}
 
 type stackServiceRecord struct {
 	ID             string   `json:"id"`
@@ -45,6 +56,10 @@ type stackServiceRecord struct {
 	TemplateCommit string   `json:"templateCommit"`
 	ScriptPaths    []string `json:"scriptPaths"`
 	EnvScriptPaths []string `json:"envScriptPaths"`
+	TagMode        string   `json:"tagMode"`
+	TagValue       string   `json:"tagValue"`
+	TagAppID       string   `json:"tagAppId"`
+	TagAppLabel    string   `json:"tagAppLabel"`
 	CreatedAt      string   `json:"createdAt"`
 	UpdatedAt      string   `json:"updatedAt"`
 }
@@ -63,6 +78,10 @@ type stackServiceInput struct {
 	TemplateCommit string   `json:"templateCommit"`
 	ScriptPaths    []string `json:"scriptPaths"`
 	EnvScriptPaths []string `json:"envScriptPaths"`
+	TagMode        string   `json:"tagMode"`
+	TagValue       string   `json:"tagValue"`
+	TagAppID       string   `json:"tagAppId"`
+	TagAppLabel    string   `json:"tagAppLabel"`
 }
 
 type scanner interface {
@@ -83,13 +102,15 @@ func newStackServiceStore(db *sql.DB) *stackServiceStore {
 }
 
 const stackServiceSelectColumns = `id, name, purpose, template, server_id, script_package, deploy_script, replicas,
-	deploy_repo_id, template_mode, template_path, template_commit, script_paths, env_script_paths, created_at, updated_at`
+	deploy_repo_id, template_mode, template_path, template_commit, script_paths, env_script_paths,
+	tag_mode, tag_value, tag_app_id, tag_app_label, created_at, updated_at`
 
 func scanStackService(sc scanner) (stackServiceRecord, error) {
 	var rec stackServiceRecord
 	var scriptPathsRaw, envScriptPathsRaw string
 	err := sc.Scan(&rec.ID, &rec.Name, &rec.Purpose, &rec.Template, &rec.ServerID, &rec.ScriptPackage, &rec.DeployScript, &rec.Replicas,
-		&rec.DeployRepoID, &rec.TemplateMode, &rec.TemplatePath, &rec.TemplateCommit, &scriptPathsRaw, &envScriptPathsRaw, &rec.CreatedAt, &rec.UpdatedAt)
+		&rec.DeployRepoID, &rec.TemplateMode, &rec.TemplatePath, &rec.TemplateCommit, &scriptPathsRaw, &envScriptPathsRaw,
+		&rec.TagMode, &rec.TagValue, &rec.TagAppID, &rec.TagAppLabel, &rec.CreatedAt, &rec.UpdatedAt)
 	if err != nil {
 		return rec, err
 	}
@@ -197,6 +218,10 @@ func (s *stackServiceStore) create(ctx context.Context, in stackServiceInput) (s
 		TemplateCommit: in.TemplateCommit,
 		ScriptPaths:    append([]string(nil), in.ScriptPaths...),
 		EnvScriptPaths: append([]string(nil), in.EnvScriptPaths...),
+		TagMode:        in.TagMode,
+		TagValue:       in.TagValue,
+		TagAppID:       in.TagAppID,
+		TagAppLabel:    in.TagAppLabel,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
@@ -208,11 +233,13 @@ func (s *stackServiceStore) create(ctx context.Context, in stackServiceInput) (s
 	}
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO stack_services (id, name, purpose, template, server_id, script_package, deploy_script, replicas,
-		 deploy_repo_id, template_mode, template_path, template_commit, script_paths, env_script_paths, created_at, updated_at)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 deploy_repo_id, template_mode, template_path, template_commit, script_paths, env_script_paths,
+		 tag_mode, tag_value, tag_app_id, tag_app_label, created_at, updated_at)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		rec.ID, rec.Name, rec.Purpose, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas,
 		rec.DeployRepoID, rec.TemplateMode, rec.TemplatePath, rec.TemplateCommit,
-		marshalStackServiceScriptPaths(rec.ScriptPaths), marshalStackServiceScriptPaths(rec.EnvScriptPaths), rec.CreatedAt, rec.UpdatedAt)
+		marshalStackServiceScriptPaths(rec.ScriptPaths), marshalStackServiceScriptPaths(rec.EnvScriptPaths),
+		rec.TagMode, rec.TagValue, rec.TagAppID, rec.TagAppLabel, rec.CreatedAt, rec.UpdatedAt)
 	if err != nil {
 		return rec, err
 	}
@@ -243,13 +270,19 @@ func (s *stackServiceStore) update(ctx context.Context, id string, in stackServi
 	if rec.EnvScriptPaths == nil {
 		rec.EnvScriptPaths = []string{}
 	}
+	rec.TagMode = in.TagMode
+	rec.TagValue = in.TagValue
+	rec.TagAppID = in.TagAppID
+	rec.TagAppLabel = in.TagAppLabel
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	_, err = s.db.ExecContext(ctx,
 		`UPDATE stack_services SET name=?, purpose=?, template=?, server_id=?, script_package=?, deploy_script=?, replicas=?,
-		 deploy_repo_id=?, template_mode=?, template_path=?, template_commit=?, script_paths=?, env_script_paths=?, updated_at=? WHERE id=?`,
+		 deploy_repo_id=?, template_mode=?, template_path=?, template_commit=?, script_paths=?, env_script_paths=?,
+		 tag_mode=?, tag_value=?, tag_app_id=?, tag_app_label=?, updated_at=? WHERE id=?`,
 		rec.Name, rec.Purpose, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas,
 		rec.DeployRepoID, rec.TemplateMode, rec.TemplatePath, rec.TemplateCommit,
-		marshalStackServiceScriptPaths(rec.ScriptPaths), marshalStackServiceScriptPaths(rec.EnvScriptPaths), rec.UpdatedAt, id)
+		marshalStackServiceScriptPaths(rec.ScriptPaths), marshalStackServiceScriptPaths(rec.EnvScriptPaths),
+		rec.TagMode, rec.TagValue, rec.TagAppID, rec.TagAppLabel, rec.UpdatedAt, id)
 	if err != nil {
 		return rec, err
 	}
@@ -298,6 +331,10 @@ func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string)
 	in.TemplateMode = strings.TrimSpace(in.TemplateMode)
 	in.TemplatePath = strings.TrimSpace(in.TemplatePath)
 	in.TemplateCommit = strings.TrimSpace(in.TemplateCommit)
+	in.TagMode = strings.TrimSpace(in.TagMode)
+	in.TagValue = strings.TrimSpace(in.TagValue)
+	in.TagAppID = strings.TrimSpace(in.TagAppID)
+	in.TagAppLabel = strings.TrimSpace(in.TagAppLabel)
 	if in.Replicas == "" {
 		in.Replicas = "1"
 	}
@@ -395,7 +432,126 @@ func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string)
 			return in, "副本数必须为 1-4 位数字"
 		}
 	}
+	switch in.TagMode {
+	case "":
+		// 兼容旧数据/旧 API 调用:未配置标签方式时不改动 env.sh 的 TAG。
+		in.TagValue = ""
+		in.TagAppID = ""
+		in.TagAppLabel = ""
+	case "manual":
+		if !validStackServiceManualTag(in.TagValue) {
+			return in, "标签格式非法，应为 <char>YYYYMMDD-NN（一位字母+年月日+两位数字）"
+		}
+		in.TagAppID = ""
+		in.TagAppLabel = ""
+	case "pipeline":
+		if in.TagAppID == "" || !reStackServiceTagAppID.MatchString(in.TagAppID) {
+			return in, "请选择从项目-应用配置的流水线获取的应用"
+		}
+		if len(in.TagAppLabel) > 255 || strings.ContainsAny(in.TagAppLabel, "\r\n\x00") {
+			return in, "所选应用名称非法"
+		}
+		in.TagValue = ""
+	default:
+		return in, "标签方式非法"
+	}
 	return in, ""
+}
+
+type stackServiceTagApplicationDTO struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+func (s *stackServiceStore) tagApplications(ctx context.Context, appUser string) ([]stackServiceTagApplicationDTO, error) {
+	out := []stackServiceTagApplicationDTO{}
+	appUser = strings.TrimSpace(appUser)
+	if s == nil || appUser == "" {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, app_name, project_name FROM (
+		SELECT p.id AS id, p.name AS app_name, bp.name AS project_name
+		FROM workspace_business_projects bp
+		JOIN workspace_products wp ON wp.business_project_id = bp.id
+		JOIN workspace_applications wa ON wa.product_id = wp.id
+		JOIN projects p ON p.id = wa.application_id
+		WHERE bp.name = ?
+		UNION
+		SELECT p.id AS id, p.name AS app_name, bp.name AS project_name
+		FROM workspace_business_projects bp
+		JOIN workspace_applications wa ON wa.business_project_id = bp.id AND wa.product_id IS NULL
+		JOIN projects p ON p.id = wa.application_id
+		WHERE bp.name = ?
+	) app_options ORDER BY project_name, app_name, id`, appUser, appUser)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, appName, projectName string
+		if err := rows.Scan(&id, &appName, &projectName); err != nil {
+			return nil, err
+		}
+		out = append(out, stackServiceTagApplicationDTO{ID: id, Label: projectName + "-" + appName})
+	}
+	return out, rows.Err()
+}
+
+func makeStackServiceTagApplicationsHandler(store *stackServiceStore, svc target.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if store == nil {
+			writeError(w, http.StatusServiceUnavailable, "internal", "Stack服务存储未初始化")
+			return
+		}
+		if svc == nil {
+			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
+			return
+		}
+		serverID := strings.TrimSpace(r.URL.Query().Get("serverId"))
+		if serverID == "" || len(serverID) > 128 {
+			writeError(w, http.StatusBadRequest, "invalid_server", "请选择目标服务器")
+			return
+		}
+		srv, err := svc.Get(r.Context(), serverID)
+		if err != nil {
+			if errors.Is(err, target.ErrNotFound) {
+				writeError(w, http.StatusBadRequest, "invalid_server", "目标服务器不存在")
+				return
+			}
+			writeServerError(w, err)
+			return
+		}
+		items, err := store.tagApplications(r.Context(), srv.AppUser)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", "读取项目目录应用失败")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
+func resolveStackServiceTagApp(ctx context.Context, store *stackServiceStore, svc target.Service, in stackServiceInput) (stackServiceInput, int, string) {
+	if in.TagMode != "pipeline" {
+		return in, 0, ""
+	}
+	srv, err := svc.Get(ctx, in.ServerID)
+	if err != nil {
+		if errors.Is(err, target.ErrNotFound) {
+			return in, http.StatusBadRequest, "目标服务器不存在"
+		}
+		return in, http.StatusInternalServerError, "目标服务器不可用"
+	}
+	items, err := store.tagApplications(ctx, srv.AppUser)
+	if err != nil {
+		return in, http.StatusInternalServerError, "读取项目目录应用失败"
+	}
+	for _, item := range items {
+		if item.ID == in.TagAppID {
+			in.TagAppLabel = item.Label
+			return in, 0, ""
+		}
+	}
+	return in, http.StatusBadRequest, "所选应用不在项目目录中与目标服务器应用用户匹配的项目下"
 }
 
 func validateStackServiceDeploymentRepo(ctx context.Context, store *stackServiceStore, deployRepoID string) (int, string) {
@@ -452,6 +608,7 @@ func makeCreateStackServiceHandler(store *stackServiceStore, svc target.Service,
 			DeployScript: req.DeployScript, Replicas: req.Replicas, DeployRepoID: req.DeployRepoID,
 			TemplateMode: req.TemplateMode, TemplatePath: req.TemplatePath, TemplateCommit: req.TemplateCommit,
 			ScriptPaths: req.ScriptPaths, EnvScriptPaths: req.EnvScriptPaths,
+			TagMode: req.TagMode, TagValue: req.TagValue, TagAppID: req.TagAppID, TagAppLabel: req.TagAppLabel,
 		}
 		in, msg := validateStackServiceInput(in)
 		if msg != "" {
@@ -465,6 +622,12 @@ func makeCreateStackServiceHandler(store *stackServiceStore, svc target.Service,
 		if status, msg := validateStackServiceTarget(r.Context(), svc, in.ServerID); status != 0 {
 			writeError(w, status, "invalid_stack_service", msg)
 			return
+		}
+		if next, status, msg := resolveStackServiceTagApp(r.Context(), store, svc, in); status != 0 {
+			writeError(w, status, "invalid_stack_service", msg)
+			return
+		} else {
+			in = next
 		}
 		rec, err := store.create(r.Context(), in)
 		if err != nil {
@@ -497,6 +660,7 @@ func makeUpdateStackServiceHandler(store *stackServiceStore, svc target.Service,
 			DeployScript: req.DeployScript, Replicas: req.Replicas, DeployRepoID: req.DeployRepoID,
 			TemplateMode: req.TemplateMode, TemplatePath: req.TemplatePath, TemplateCommit: req.TemplateCommit,
 			ScriptPaths: req.ScriptPaths, EnvScriptPaths: req.EnvScriptPaths,
+			TagMode: req.TagMode, TagValue: req.TagValue, TagAppID: req.TagAppID, TagAppLabel: req.TagAppLabel,
 		}
 		in, msg := validateStackServiceInput(in)
 		if msg != "" {
@@ -510,6 +674,12 @@ func makeUpdateStackServiceHandler(store *stackServiceStore, svc target.Service,
 		if status, msg := validateStackServiceTarget(r.Context(), svc, in.ServerID); status != 0 {
 			writeError(w, status, "invalid_stack_service", msg)
 			return
+		}
+		if next, status, msg := resolveStackServiceTagApp(r.Context(), store, svc, in); status != 0 {
+			writeError(w, status, "invalid_stack_service", msg)
+			return
+		} else {
+			in = next
 		}
 		rec, err := store.update(r.Context(), id, in)
 		if err != nil {
@@ -607,6 +777,103 @@ func stackServiceStartCommand(rec stackServiceRecord, dir string) (string, error
 	default:
 		return "", errors.New("部署脚本配置非法")
 	}
+}
+
+// latestCheckImageTag 取某应用项目最后一次运行中「检查镜像」产物携带的 TAG。
+func (s *stackServiceStore) latestCheckImageTag(ctx context.Context, projectID string) (string, error) {
+	if s == nil || strings.TrimSpace(projectID) == "" {
+		return "", errors.New("未选择项目-应用")
+	}
+	var runID string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id FROM pipeline_runs WHERE project_id=? ORDER BY created_at DESC, id DESC`+store.Limit(store.DialectOf(s.db), "1"),
+		projectID,
+	).Scan(&runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errors.New("所选应用没有流水线运行记录")
+	}
+	if err != nil {
+		return "", errors.New("读取流水线运行记录失败")
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT metadata_json FROM run_artifacts WHERE run_id=? ORDER BY created_at ASC, id ASC`, runID)
+	if err != nil {
+		return "", errors.New("读取流水线运行产物失败")
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return "", errors.New("读取流水线运行产物失败")
+		}
+		var meta map[string]any
+		if strings.TrimSpace(raw) == "" || json.Unmarshal([]byte(raw), &meta) != nil {
+			continue
+		}
+		checked, _ := meta["registryChecked"].(bool)
+		if !checked {
+			continue
+		}
+		if tag, _ := meta["tag"].(string); strings.TrimSpace(tag) != "" {
+			return strings.TrimSpace(tag), nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", errors.New("读取流水线运行产物失败")
+	}
+	return "", errors.New("最后一次运行未找到检查镜像步骤传递的 TAG")
+}
+
+func resolveStackServiceDeployTag(ctx context.Context, store *stackServiceStore, rec stackServiceRecord) (string, error) {
+	switch strings.TrimSpace(rec.TagMode) {
+	case "":
+		return "", nil
+	case "manual":
+		tag := strings.TrimSpace(rec.TagValue)
+		if !validStackServiceManualTag(tag) {
+			return "", errors.New("标签格式非法，应为 <char>YYYYMMDD-NN（一位字母+年月日+两位数字）")
+		}
+		return tag, nil
+	case "pipeline":
+		tag, err := store.latestCheckImageTag(ctx, rec.TagAppID)
+		if err != nil {
+			return "", err
+		}
+		if !reStackServiceRuntimeTag.MatchString(tag) {
+			return "", errors.New("流水线检查镜像传递的 TAG 非法")
+		}
+		return tag, nil
+	default:
+		return "", errors.New("标签方式非法")
+	}
+}
+
+// buildStackServiceDeployScript 生成部署动作脚本:需要时先替换 env.sh 中 TAG= 行的值,再执行部署命令。
+func buildStackServiceDeployScript(dir, command, tag string) string {
+	var b strings.Builder
+	b.WriteString("cd ")
+	b.WriteString(dir)
+	b.WriteString(" || exit 1\nset -e\n")
+	if tag != "" {
+		b.WriteString("if [ ! -f env.sh ]; then echo 'env.sh 不存在' >&2; exit 1; fi\n")
+		b.WriteString("awk -v tag=")
+		b.WriteString(stackAPIShellQuote(tag))
+		b.WriteString(` '
+  /^[[:space:]]*TAG=/ {
+    i = index($0, "=")
+    $0 = substr($0, 1, i) tag
+    found = 1
+  }
+  { print }
+  END { if (!found) exit 1 }
+' env.sh > env.sh.tmp || { rm -f env.sh.tmp; echo 'env.sh 中未找到 TAG= 行' >&2; exit 1; }
+cat env.sh.tmp > env.sh
+rm -f env.sh.tmp
+`)
+	}
+	b.WriteString(command)
+	b.WriteString("\n")
+	return b.String()
 }
 
 // stackServiceScriptCommand 生成 Stack-API 动作在 Stack 部署目录中执行的脚本命令。
@@ -926,7 +1193,12 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 				fail(err.Error())
 				return
 			}
-			startup := "cd " + dir + " || exit 1\nset -e\n" + command + "\n"
+			deployTag, tagErr := resolveStackServiceDeployTag(cctx, store, rec)
+			if tagErr != nil {
+				fail(tagErr.Error())
+				return
+			}
+			startup := buildStackServiceDeployScript(dir, command, deployTag)
 			runAs := strings.Join(stackAPIAsAppUser(srv, srv.AppUser, []string{"sh", "-s"}), " ")
 			pipeCmd := "printf '%s' " + stackAPIShellQuote(startup) + " | " + runAs
 			ok, stdout, errText, err := stackActionCmdResult(cctx, actSvc, srv.ID, []string{"sh", "-c", pipeCmd})

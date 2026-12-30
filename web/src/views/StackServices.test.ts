@@ -15,6 +15,7 @@ vi.mock('../api/servers', () => ({ listServers: vi.fn() }))
 vi.mock('../api/containers', () => ({ getServerStackApiNodes: vi.fn() }))
 vi.mock('../api/stackServices', () => ({
   listStackServices: vi.fn(),
+  listStackServiceTagApplications: vi.fn(),
   createStackService: vi.fn(),
   updateStackService: vi.fn(),
   deleteStackService: vi.fn(),
@@ -53,6 +54,10 @@ const record = (id: string, name: string): api.StackServiceRecord => ({
   scriptPaths: ['deploy.sh'],
   createdAt: '2026-01-01T00:00:00Z',
   updatedAt: '2026-01-01T00:00:00Z',
+  tagMode: 'manual',
+  tagValue: 'p20261228-01',
+  tagAppId: '',
+  tagAppLabel: '',
 })
 
 const wrappers: ReturnType<typeof mount>[] = []
@@ -100,6 +105,9 @@ beforeEach(() => {
     stackServer('s1', 'node-1', '192.0.2.1', 'container'),
   ])
   vi.mocked(api.listStackServices).mockResolvedValue([record('svc-1', 'comm-app')])
+  vi.mocked(api.listStackServiceTagApplications).mockResolvedValue([
+    { id: 'app-1', label: 'commuser-gvnr' },
+  ])
   vi.mocked(deployApi.listDeploymentRepositories).mockResolvedValue([
     { id: 'repo-1', name: 'deploy-repo', repoUrl: 'https://example.com/repo.git', defaultBranch: 'main', credentialId: 'cred', credentialName: 'Git', appUser: 'commuser', createdAt: '', updatedAt: '' },
   ])
@@ -183,16 +191,17 @@ it('creates a Stack service with sorted stack server options and a 20-row templa
   const textarea = modal.get('textarea')
   expect(textarea.attributes('rows')).toBe('20')
   const textInputs = modal.findAll('input[type="text"]')
-  expect(textInputs).toHaveLength(3)
+  expect(textInputs).toHaveLength(4)
   const topFields = modal.findAll('.ss-top-field')
   expect(topFields).toHaveLength(2)
   expect(topFields[0]!.text()).toContain('Stack 名称')
   expect(topFields[1]!.text()).toContain('Stack 用途')
   await textInputs[0]!.setValue('new-app')
   await textInputs[1]!.setValue('订单处理')
+  await textInputs[3]!.setValue('p20261228-01')
   await textarea.setValue('services:/n  app:/n    user: <username>\n    replicas: {{ svc_replicas }}\n')
-  expect(modal.findAll('input[type="radio"]')).toHaveLength(4)
-  expect(modal.findAll('.deploy-option').map((el) => el.text())).toEqual(expect.arrayContaining(['deploy.sh', 'start.sh/stop.sh', '输入模板', '读取模板']))
+  expect(modal.findAll('input[type="radio"]')).toHaveLength(6)
+  expect(modal.findAll('.deploy-option').map((el) => el.text())).toEqual(expect.arrayContaining(['deploy.sh', 'start.sh/stop.sh', '输入模板', '读取模板', '手动设置', '从项目-应用配置的流水线获取']))
   vi.mocked(deployApi.listDeploymentRepositoryFiles).mockResolvedValueOnce({
     ref: 'main',
     commit: 'abc123456',
@@ -219,6 +228,60 @@ it('creates a Stack service with sorted stack server options and a 20-row templa
       scriptPaths: ['ops/deploy.sh'],
     }),
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+})
+
+it('validates manual TAG and saves pipeline application TAG selection', async () => {
+  const w = view()
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '新增Stack服务')!.trigger('click')
+  await flushPromises()
+  let modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  expect(modal.text()).toContain('替换env.sh中 TAG= 后的标签变量')
+  expect(modal.findAll('.deploy-option').map((el) => el.text())).toEqual(expect.arrayContaining(['手动设置', '从项目-应用配置的流水线获取']))
+  const tagInput = modal.get('.tag-input')
+  expect(tagInput.attributes('maxlength')).toBe('12')
+  expect(tagInput.attributes('placeholder')).toBe('<char>YYYYMMDD-NN')
+  await modal.findAll('input[type="text"]')[0]!.setValue('tag-app')
+  await modal.get('textarea').setValue('services:\n  app:\n    replicas: {{ svc_replicas }}\n')
+  await tagInput.setValue('bad-tag')
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createStackService).not.toHaveBeenCalled()
+  expect(modal.text()).toContain('标签格式非法，应为 <char>YYYYMMDD-NN（一位字母+年月日+两位数字）')
+  await tagInput.setValue('a20261228-01')
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createStackService).toHaveBeenCalledWith(
+    expect.objectContaining({ name: 'tag-app', tagMode: 'manual', tagValue: 'a20261228-01', tagAppId: '', tagAppLabel: '' }),
+    expect.any(Object),
+  )
+
+  vi.mocked(api.createStackService).mockClear()
+  await w.findAll('button').find((b) => b.text() === '新增Stack服务')!.trigger('click')
+  await flushPromises()
+  modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  await modal.findAll('input[type="text"]')[0]!.setValue('pipeline-app')
+  await modal.get('textarea').setValue('services:\n  app:\n    replicas: {{ svc_replicas }}\n')
+  const pipelineRadio = modal.findAll('label.deploy-option').find((el) => el.text() === '从项目-应用配置的流水线获取')!.get('input')
+  await pipelineRadio.setValue(true)
+  await flushPromises()
+  expect(api.listStackServiceTagApplications).toHaveBeenCalledWith('s2', expect.any(Object))
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createStackService).not.toHaveBeenCalled()
+  expect(modal.text()).toContain('请选择从项目-应用配置的流水线获取的应用')
+  await modal.get('.ss-tag-block .app-select__trigger').trigger('click')
+  await flushPromises()
+  const option = new DOMWrapper(document.body).findAll('.app-select__option').find((el) => el.text() === 'commuser-gvnr')
+  expect(option).toBeTruthy()
+  await option!.trigger('click')
+  await flushPromises()
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createStackService).toHaveBeenCalledWith(
+    expect.objectContaining({ name: 'pipeline-app', tagMode: 'pipeline', tagValue: '', tagAppId: 'app-1', tagAppLabel: 'commuser-gvnr' }),
+    expect.any(Object),
   )
 })
 
@@ -481,8 +544,9 @@ it('allows optional scripts and selects environment scripts with full relative p
   await w.findAll('button').find((b) => b.text() === '新增Stack服务')!.trigger('click')
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
-  expect(modal.findAll('input[type="text"]')).toHaveLength(3)
+  expect(modal.findAll('input[type="text"]')).toHaveLength(4)
   await modal.findAll('input[type="text"]')[0]!.setValue('optional-scripts')
+  await modal.findAll('input[type="text"]')[3]!.setValue('p20261228-01')
   await modal.get('textarea').setValue('services:/n  app:/n    replicas: {{ svc_replicas }}\n')
   // Without any script package, submit is allowed.
   await modal.get('form').trigger('submit')
@@ -504,6 +568,7 @@ it('allows optional scripts and selects environment scripts with full relative p
   await flushPromises()
   const modal2 = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
   await modal2.findAll('input[type="text"]')[0]!.setValue('env-only')
+  await modal2.findAll('input[type="text"]')[3]!.setValue('p20261228-01')
   await modal2.get('textarea').setValue('services:/n  app:/n    replicas: {{ svc_replicas }}\n')
   const envRow = modal2.findAll('.ss-script-row')
   expect(envRow.find((el) => el.text().includes('脚本包'))).toBeTruthy()
@@ -526,6 +591,7 @@ it('saves and pushes in one action from the form', async () => {
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
   await modal.findAll('input[type="text"]')[0]!.setValue('save-push')
+  await modal.findAll('input[type="text"]')[3]!.setValue('p20261228-01')
   await modal.get('textarea').setValue('services:/n  app:/n    replicas: {{ svc_replicas }}\n')
   vi.mocked(api.stackServiceAction).mockResolvedValueOnce({ ok: true, output: 'pushed', error: '' })
   await modal.findAll('button').find((b) => b.text() === '保存并下发')!.trigger('click')
@@ -793,6 +859,7 @@ it('requires the {{ svc_replicas }} placeholder when creating a Stack service', 
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
   await modal.findAll('input[type="text"]')[0]!.setValue('no-placeholder')
+  await modal.findAll('input[type="text"]')[3]!.setValue('p20261228-01')
   await modal.get('textarea').setValue('services:/n  app:/n    replicas: 1\n')
   await modal.get('form').trigger('submit')
   await flushPromises()

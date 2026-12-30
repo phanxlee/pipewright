@@ -1,0 +1,8 @@
+-- Stack service deployment TAG source (manual value or latest pipeline check_image TAG).
+ALTER TABLE "STACK_SERVICES" ADD "TAG_MODE" VARCHAR(16 CHAR) DEFAULT '' NOT NULL;
+-- pipewright:statement
+ALTER TABLE "STACK_SERVICES" ADD "TAG_VALUE" VARCHAR(128 CHAR) DEFAULT '' NOT NULL;
+-- pipewright:statement
+ALTER TABLE "STACK_SERVICES" ADD "TAG_APP_ID" VARCHAR(64 CHAR) DEFAULT '' NOT NULL;
+-- pipewright:statement
+ALTER TABLE "STACK_SERVICES" ADD "TAG_APP_LABEL" VARCHAR(255 CHAR) DEFAULT '' NOT NULL;

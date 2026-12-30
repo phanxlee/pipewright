@@ -2,6 +2,12 @@ import { http, type HttpOptions } from './http'
 
 export type StackServiceDeployScript = 'deploy.sh' | 'start.sh/stop.sh'
 export type StackServiceTemplateMode = 'input' | 'read'
+export type StackServiceTagMode = 'manual' | 'pipeline'
+
+export interface StackServiceTagApplication {
+  id: string
+  label: string
+}
 
 export interface StackServiceRecord {
   id: string
@@ -18,6 +24,10 @@ export interface StackServiceRecord {
   templateCommit?: string
   scriptPaths?: string[]
   envScriptPaths?: string[]
+  tagMode?: StackServiceTagMode | ''
+  tagValue?: string
+  tagAppId?: string
+  tagAppLabel?: string
   createdAt: string
   updatedAt: string
 }
@@ -36,6 +46,10 @@ export interface StackServiceInput {
   templateCommit?: string
   scriptPaths?: string[]
   envScriptPaths?: string[]
+  tagMode?: StackServiceTagMode | ''
+  tagValue?: string
+  tagAppId?: string
+  tagAppLabel?: string
 }
 
 export type StackServiceActionKind = 'push' | 'validate' | 'deploy'
@@ -48,6 +62,18 @@ export interface StackServiceActionResult {
 
 export async function listStackServices(options: HttpOptions = {}): Promise<StackServiceRecord[]> {
   const res = await http.get<{ items: StackServiceRecord[] }>('/api/stack-services', { ...options, throwOnUnauthorized: true })
+  return res.items
+}
+
+export async function listStackServiceTagApplications(
+  serverId: string,
+  options: HttpOptions = {},
+): Promise<StackServiceTagApplication[]> {
+  const query = new URLSearchParams({ serverId })
+  const res = await http.get<{ items: StackServiceTagApplication[] }>(
+    `/api/stack-services/tag-applications?${query.toString()}`,
+    { ...options, throwOnUnauthorized: true },
+  )
   return res.items
 }
 
