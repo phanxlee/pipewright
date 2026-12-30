@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 )
@@ -176,9 +177,16 @@ func (c *stackAPICache) replaceNodes(ctx context.Context, serverID, serverIP str
 	return tx.Commit()
 }
 
+// normalizeStoppedTaskName 去掉历史任务行的 `\_ ` 前缀,保证历史/当前行命名一致。
+func normalizeStoppedTaskName(name string) string {
+	name = strings.TrimSpace(name)
+	return strings.TrimSpace(strings.TrimPrefix(name, `\_ `))
+}
+
 // setStoppedTaskNode records task NAME -> stopped NODE relation in the server's
 // cached service payload; node="" removes the relation.
 func (c *stackAPICache) setStoppedTaskNode(ctx context.Context, serverID, serverIP, taskName, node string) error {
+	taskName = normalizeStoppedTaskName(taskName)
 	if c == nil || c.db == nil || taskName == "" {
 		return nil
 	}
@@ -222,6 +230,9 @@ func (c *stackAPICache) lookupStoppedTaskNode(ctx context.Context, serverID, tas
 		return "", false, err
 	}
 	node := payload.StoppedTaskNodes[taskName]
+	if node == "" {
+		node = payload.StoppedTaskNodes[normalizeStoppedTaskName(taskName)]
+	}
 	return node, node != "", nil
 }
 

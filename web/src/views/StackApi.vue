@@ -168,6 +168,11 @@ function pendingStartNode(nodeId: string, task: DockerStackTask): string {
   return stoppedTaskNode(nodeId, task) || task.node || ''
 }
 
+// 任务行 NODE 列:优先显示实时节点;Pending/停止后的任务无 nodeId 时回退到停止前记录的节点。
+function taskDisplayNode(nodeId: string, task: DockerStackTask): string {
+  return task.node || stoppedTaskNode(nodeId, task)
+}
+
 function stackTaskKey(nodeId: string, svc: DockerStackService, task: DockerStackTask): string {
   return `${nodeId}::${svc.id || svc.name}::${task.id || task.name}`
 }
@@ -814,9 +819,10 @@ function taskNodeRow(nodeId: string, task: DockerStackTask) {
   return view.byHostname.get(task.node)
 }
 
-// 服务部署 TAB 的 NODE 必须来自节点 TAB 缓存关联后的 hostname 字段。
+// 服务部署 TAB 的 NODE 优先来自节点 TAB 缓存关联后的 hostname 字段,
+// 任务停止后无实时节点时回退到停止前保存的节点。
 function deploymentNode(nodeId: string, task: DockerStackTask): string {
-  return taskNodeRow(nodeId, task)?.hostname ?? ''
+  return taskNodeRow(nodeId, task)?.hostname || task.node || stoppedTaskNode(nodeId, task) || ''
 }
 
 function actionNodeName(nodeId: string, task: DockerStackTask): string {
@@ -1289,7 +1295,7 @@ onUnmounted(() => {
                             <td class="mono">{{ shortId(row.task.id) }}</td>
                             <td class="mono stack-table__name">{{ row.task.name }}</td>
                             <td class="mono stack-table__image" :title="imageTag(row.task.image)">{{ imageTag(row.task.image) }}</td>
-                            <td class="mono">{{ row.task.node }}</td>
+                            <td class="mono">{{ taskDisplayNode(node.id, row.task) }}</td>
                             <td>{{ row.task.desiredState }}</td>
                             <td>{{ row.task.currentState }}</td>
                             <td class="mono stack-table__err">{{ row.task.error || t('stacks.emptyPorts') }}</td>
