@@ -207,6 +207,9 @@ function clearAllRestartPolls(): void {
   for (const timer of restartPollTimers.values()) clearTimeout(timer)
   restartPollTimers.clear()
   restartPollTokens.clear()
+  for (const timer of taskActionRefreshTimers.values()) clearTimeout(timer)
+  taskActionRefreshTimers.clear()
+  taskActionRefreshTokens.clear()
   stackNodeRefresh.clearAll()
 }
 
@@ -217,6 +220,12 @@ function clearNodeRestartPolls(nodeId: string): void {
   }
   for (const key of [...restartPollTokens.keys()]) {
     if (key.startsWith(prefix)) clearRestartPoll(key)
+  }
+  for (const key of [...taskActionRefreshTimers.keys()]) {
+    if (key.startsWith(prefix)) clearTaskActionRefresh(key)
+  }
+  for (const key of [...taskActionRefreshTokens.keys()]) {
+    if (key.startsWith(prefix)) clearTaskActionRefresh(key)
   }
   stackNodeRefresh.clear(nodeId)
 }
@@ -300,6 +309,83 @@ function startRestartPoll(node: Server, svc: DockerStackService, task: DockerSta
   schedule()
 }
 
+// 服务 TAB 单实例 Stop / Restart 成功后:每 2 秒通过 Docker API 刷新该 stack 服务信息,共 30 次。
+// 同一 stack 服务的不同实例再次触发时,取消旧轮询并重新从 1 计次。
+const TASK_ACTION_REFRESH_INTERVAL_MS = 2000
+const TASK_ACTION_REFRESH_MAX = 30
+const taskActionRefreshTokens = new Map<string, number>()
+const taskActionRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>()
+let taskActionRefreshSeq = 0
+
+function taskActionRefreshKey(nodeId: string, serviceName: string): string {
+  return `${nodeId}::${serviceName}`
+}
+
+function clearTaskActionRefresh(key: string): void {
+  const timer = taskActionRefreshTimers.get(key)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    taskActionRefreshTimers.delete(key)
+  }
+  taskActionRefreshTokens.delete(key)
+}
+
+function startTaskActionRefreshPoll(node: Server, svc: DockerStackService): void {
+  const key = taskActionRefreshKey(node.id, svc.name)
+  clearTaskActionRefresh(key)
+  const token = ++taskActionRefreshSeq
+  const identity = generation
+  const cacheKey = cacheIdentity()
+  let attempts = 0
+  taskActionRefreshTokens.set(key, token)
+
+  const schedule = (): void => {
+    if (taskActionRefreshTokens.get(key) !== token || generation !== identity) return
+    taskActionRefreshTimers.set(
+      key,
+      setTimeout(() => {
+        taskActionRefreshTimers.delete(key)
+        void tick()
+      }, TASK_ACTION_REFRESH_INTERVAL_MS),
+    )
+  }
+
+  const tick = async (): Promise<void> => {
+    if (taskActionRefreshTokens.get(key) !== token || generation !== identity) return
+    attempts++
+    const requestSeq = requestSequence
+    try {
+      const fresh = await getServerStackApiServices(node.id, requestOptions(), true)
+      if (taskActionRefreshTokens.get(key) !== token || generation !== identity) return
+      if (requestSequence !== requestSeq) {
+        if (attempts >= TASK_ACTION_REFRESH_MAX) {
+          clearTaskActionRefresh(key)
+          return
+        }
+        schedule()
+        return
+      }
+      results.value = { ...results.value, [node.id]: fresh }
+      if (errors.value[node.id]) {
+        const nextErrors = { ...errors.value }
+        delete nextErrors[node.id]
+        errors.value = nextErrors
+      }
+      persistSnapshot(cacheKey)
+    } catch {
+      if (taskActionRefreshTokens.get(key) !== token || generation !== identity) return
+    }
+    if (taskActionRefreshTokens.get(key) !== token || generation !== identity) return
+    if (attempts >= TASK_ACTION_REFRESH_MAX) {
+      clearTaskActionRefresh(key)
+      return
+    }
+    schedule()
+  }
+
+  schedule()
+}
+
 async function runStackAction(
   node: Server,
   svc: DockerStackService,
@@ -343,8 +429,7 @@ async function runStackAction(
     if (busyStackAction.value === key) busyStackAction.value = ''
   }
   if (succeeded) {
-    if (action === 'restart') startRestartPoll(node, svc, task)
-    else void load(true)
+    startTaskActionRefreshPoll(node, svc)
   }
 }
 
@@ -384,7 +469,9 @@ async function runPendingStart(node: Server, svc: DockerStackService, task: Dock
   } finally {
     if (busyStackAction.value === key) busyStackAction.value = ''
   }
-  if (succeeded) void load(true)
+  if (succeeded) {
+    startTaskActionRefreshPoll(node, svc)
+  }
 }
 
 function persistSnapshot(identity: string): void {
