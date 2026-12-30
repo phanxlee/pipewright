@@ -1,12 +1,28 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+// keepDistPlaceholder: emptyOutDir 会清空 dist;构建结束后恢复占位文件,保证 git 跟踪的
+// web/dist/.gitkeep 始终存在且不会被每次构建删除。
+function keepDistPlaceholder() {
+  return {
+    name: 'pipewright-keep-dist-placeholder',
+    apply: 'build' as const,
+    closeBundle() {
+      const distDir = fileURLToPath(new URL('./dist', import.meta.url))
+      mkdirSync(distDir, { recursive: true })
+      writeFileSync(fileURLToPath(new URL('./dist/.gitkeep', import.meta.url)), '')
+    },
+  }
+}
 
 // 前端构建为静态资源 → web/dist → 由 Go go:embed 嵌入单二进制(无前后端分离部署)。
 // base 用绝对根 '/':平台始终服务于根,SPA 深路由(如 /runs/128)回退 index.html 时,
 // 资源以 /assets/... 绝对解析,避免相对 './' 在二级深链下解析错位。dev 时代理 API 到 Go。
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), keepDistPlaceholder()],
   base: '/',
   build: {
     outDir: 'dist',
