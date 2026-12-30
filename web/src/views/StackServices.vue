@@ -2243,17 +2243,17 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   flex: 0 0 auto;
 }
 .tag-app-select-wrap {
-  flex: 1 1 240px;
-  min-width: 220px;
-  width: auto;
-  max-width: none;
+  flex: 0 0 330px;
+  width: 330px;
+  min-width: 330px;
+  max-width: 330px;
 }
 .tag-app-select-wrap :deep(.app-select) {
   width: 100%;
   min-width: 0;
 }
 .tag-apps-empty {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   white-space: nowrap;
 }
