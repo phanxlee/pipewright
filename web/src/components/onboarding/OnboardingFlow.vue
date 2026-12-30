@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, Circle, Help, ArrowRight, Refresh, AlertTriangle } from '@vicons/tabler'
+import Check from "@vicons/tabler/es/Check"
+import Circle from "@vicons/tabler/es/Circle"
+import Help from "@vicons/tabler/es/Help"
+import ArrowRight from "@vicons/tabler/es/ArrowRight"
+import Refresh from "@vicons/tabler/es/Refresh"
+import AlertTriangle from "@vicons/tabler/es/AlertTriangle"
 import AppButton from '../ui/AppButton.vue'
 import AppSelect from '../ui/AppSelect.vue'
 import type { Snapshot } from '../../api/onboarding'

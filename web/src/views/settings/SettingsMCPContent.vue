@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Copy, Refresh } from '@vicons/tabler'
+import Copy from "@vicons/tabler/es/Copy"
+import Refresh from "@vicons/tabler/es/Refresh"
 import AppButton from '../../components/ui/AppButton.vue'
 import AppTooltip from '../../components/ui/AppTooltip.vue'
 import MCPTokenForm from '../../components/mcp/MCPTokenForm.vue'

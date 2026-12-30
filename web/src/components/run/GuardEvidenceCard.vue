@@ -2,7 +2,9 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NIcon } from 'naive-ui'
-import { Activity, AlertCircle, FileText } from '@vicons/tabler'
+import Activity from "@vicons/tabler/es/Activity"
+import AlertCircle from "@vicons/tabler/es/AlertCircle"
+import FileText from "@vicons/tabler/es/FileText"
 import type { GuardEvidence } from '../../api/releaseGuard'
 import {
   guardDate,

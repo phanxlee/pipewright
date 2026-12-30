@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, shallowRef, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Send, PlayerStop, Refresh } from '@vicons/tabler'
+import Send from "@vicons/tabler/es/Send"
+import PlayerStop from "@vicons/tabler/es/PlayerStop"
+import Refresh from "@vicons/tabler/es/Refresh"
 import AppSelect from '../ui/AppSelect.vue'
 import AiOpsExecArgs from './AiOpsExecArgs.vue'
 import { isValidExecArgv, utf8Bytes, type Provider, type Tool, type ToolArgs } from '../../api/opsChat'

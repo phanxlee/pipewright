@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowRight } from '@vicons/tabler'
+import ArrowRight from "@vicons/tabler/es/ArrowRight"
 import { resetOnboarding, useOnboardingPreferences, canUseInstanceOnboarding } from '../../composables/useOnboarding'
 withDefaults(defineProps<{ currentPath?: string }>(), { currentPath: '' })
 const { preferences, continuing } = useOnboardingPreferences()

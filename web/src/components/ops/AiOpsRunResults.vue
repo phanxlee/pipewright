@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Stars } from '@vicons/tabler'
+import Stars from "@vicons/tabler/es/Stars"
 import type { Call, Run, RunSummary } from '../../api/opsChat'
 import AiOpsToolResult from './AiOpsToolResult.vue'
 const props = withDefaults(defineProps<{

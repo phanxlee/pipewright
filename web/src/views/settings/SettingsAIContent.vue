@@ -31,7 +31,8 @@ import FormField from '../../components/ui/FormField.vue'
 import AppButton from '../../components/ui/AppButton.vue'
 import AppSelect from '../../components/ui/AppSelect.vue'
 import AppTooltip from '../../components/ui/AppTooltip.vue'
-import { Refresh, Help } from '@vicons/tabler'
+import Refresh from "@vicons/tabler/es/Refresh"
+import Help from "@vicons/tabler/es/Help"
 import { useAIModelCatalog } from '../../composables/useAIModelCatalog'
 import { useToast } from '../../composables/useToast'
 import { HttpError } from '../../api/http'

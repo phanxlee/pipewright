@@ -17,18 +17,16 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NIcon } from 'naive-ui'
-import {
-  Lock,
-  LockOpen,
-  AlertTriangle,
-  Refresh,
-  Trash,
-  ArrowRight,
-  ExternalLink,
-  World,
-  Server,
-  CircleX,
-} from '@vicons/tabler'
+import Lock from "@vicons/tabler/es/Lock"
+import LockOpen from "@vicons/tabler/es/LockOpen"
+import AlertTriangle from "@vicons/tabler/es/AlertTriangle"
+import Refresh from "@vicons/tabler/es/Refresh"
+import Trash from "@vicons/tabler/es/Trash"
+import ArrowRight from "@vicons/tabler/es/ArrowRight"
+import ExternalLink from "@vicons/tabler/es/ExternalLink"
+import World from "@vicons/tabler/es/World"
+import Server from "@vicons/tabler/es/Server"
+import CircleX from "@vicons/tabler/es/CircleX"
 import {
   listProxyRoutes,
   createProxyRoute,

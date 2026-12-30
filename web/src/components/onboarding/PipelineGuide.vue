@@ -2,7 +2,11 @@
 import { computed, nextTick, onBeforeUnmount, shallowRef, toRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { ArrowRight, Check, Focus2, Refresh, X } from '@vicons/tabler'
+import ArrowRight from "@vicons/tabler/es/ArrowRight"
+import Check from "@vicons/tabler/es/Check"
+import Focus2 from "@vicons/tabler/es/Focus2"
+import Refresh from "@vicons/tabler/es/Refresh"
+import X from "@vicons/tabler/es/X"
 import AppButton from '../ui/AppButton.vue'
 import type { PipelineStage } from '../../api/pipeline'
 import { ISSUE_KEYS } from '../../composables/onboardingState'

@@ -2,7 +2,7 @@
 import { computed, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NSelect } from 'naive-ui'
-import { Plus } from '@vicons/tabler'
+import Plus from "@vicons/tabler/es/Plus"
 import AppButton from '../ui/AppButton.vue'
 import PermissionGate from '../PermissionGate.vue'
 import { usePermissions } from '../../composables/usePermission'

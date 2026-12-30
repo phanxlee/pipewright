@@ -17,14 +17,35 @@ all: build
 
 ## embed-frontend: 构建前端静态资源到 web/dist(供 go:embed)
 embed-frontend:
-	cd web && npm ci && npm run build
+	@start=$$(date +%s); \
+	if [ ! -d web/node_modules ] || [ ! -f web/node_modules/.deps-stamp ] || [ web/package-lock.json -nt web/node_modules/.deps-stamp ] || [ web/package.json -nt web/node_modules/.deps-stamp ]; then \
+		(cd web && npm ci); rc=$$?; \
+		[ $$rc -eq 0 ] && touch web/node_modules/.deps-stamp; \
+	else \
+		echo '[build] npm ci skipped (node_modules up to date)'; rc=0; \
+	fi; \
+	mid=$$(date +%s); \
+	printf '[build] npm ci: %ss\n' $$((mid-start)); \
+	[ $$rc -eq 0 ] || exit $$rc; \
+	(cd web && npm run build); rc=$$?; \
+	end=$$(date +%s); \
+	printf '[build] vite build: %ss\n' $$((end-mid)); \
+	exit $$rc
 
 go-build:
-	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o $(BIN) ./cmd/pipewright
+	@start=$$(date +%s); \
+	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o $(BIN) ./cmd/pipewright; rc=$$?; \
+	end=$$(date +%s); \
+	printf '[build] go build: %ss\n' $$((end-start)); \
+	exit $$rc
 
 ## build: 前端构建 → go:embed → 静态单二进制(双运行模式之原生形态)
 build:
-	@$(MAKE) embed-frontend go-build
+	@t0=$$(date +%s); \
+	$(MAKE) embed-frontend go-build; rc=$$?; \
+	t1=$$(date +%s); \
+	printf '[build] total: %ss\n' $$((t1-t0)); \
+	exit $$rc
 
 test:
 	go test $(GO_PKGS)

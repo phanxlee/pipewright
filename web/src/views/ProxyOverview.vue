@@ -15,15 +15,13 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { NIcon } from "naive-ui";
-import {
-  Lock,
-  LockOpen,
-  AlertTriangle,
-  Refresh,
-  Server,
-  ExternalLink,
-  ListCheck,
-} from "@vicons/tabler";
+import Lock from "@vicons/tabler/es/Lock"
+import LockOpen from "@vicons/tabler/es/LockOpen"
+import AlertTriangle from "@vicons/tabler/es/AlertTriangle"
+import Refresh from "@vicons/tabler/es/Refresh"
+import Server from "@vicons/tabler/es/Server"
+import ExternalLink from "@vicons/tabler/es/ExternalLink"
+import ListCheck from "@vicons/tabler/es/ListCheck"
 import {
   getProxyOverview,
   refreshProxyRoute,

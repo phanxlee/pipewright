@@ -2,7 +2,10 @@
 import { computed, shallowRef, toRef, onBeforeUnmount, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { History, Plus, X, Refresh } from '@vicons/tabler'
+import History from "@vicons/tabler/es/History"
+import Plus from "@vicons/tabler/es/Plus"
+import X from "@vicons/tabler/es/X"
+import Refresh from "@vicons/tabler/es/Refresh"
 import { useOpsChat } from '../../composables/useOpsChat'
 import PermissionGate from '../PermissionGate.vue'
 import { usePermission, usePermissions } from '../../composables/usePermission'

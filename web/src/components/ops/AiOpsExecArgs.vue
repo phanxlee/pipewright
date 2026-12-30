@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Plus, Trash } from '@vicons/tabler'
+import Plus from "@vicons/tabler/es/Plus"
+import Trash from "@vicons/tabler/es/Trash"
 import { execArgvLimits } from '../../api/opsChat'
 
 const props = defineProps<{ argv: string[]; disabled: boolean }>()

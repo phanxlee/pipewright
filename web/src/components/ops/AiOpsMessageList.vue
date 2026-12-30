@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Copy } from '@vicons/tabler'
+import Copy from "@vicons/tabler/es/Copy"
 import type { Call, Entry, Run, RunSummary } from '../../api/opsChat'
 import AiOpsRunResults from './AiOpsRunResults.vue'
 import AiOpsWaiting from './AiOpsWaiting.vue'

@@ -12,15 +12,13 @@ import ReleaseGuardInvestigation from '../components/run/ReleaseGuardInvestigati
 import ReleaseGuardAnalysis from '../components/run/ReleaseGuardAnalysis.vue'
 import GuardEvidenceCard from '../components/run/GuardEvidenceCard.vue'
 import { NIcon } from 'naive-ui'
-import {
-  ArrowLeft,
-  Refresh,
-  Stars,
-  Search,
-  ShieldCheck,
-  AlertCircle,
-  Help,
-} from '@vicons/tabler'
+import ArrowLeft from "@vicons/tabler/es/ArrowLeft"
+import Refresh from "@vicons/tabler/es/Refresh"
+import Stars from "@vicons/tabler/es/Stars"
+import Search from "@vicons/tabler/es/Search"
+import ShieldCheck from "@vicons/tabler/es/ShieldCheck"
+import AlertCircle from "@vicons/tabler/es/AlertCircle"
+import Help from "@vicons/tabler/es/Help"
 import { HttpError } from '../api/http'
 import {
   guardDate,

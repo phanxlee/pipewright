@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount } from 'vue'
 import { NModal } from 'naive-ui'
-import { Copy, X } from '@vicons/tabler'
+import Copy from "@vicons/tabler/es/Copy"
+import X from "@vicons/tabler/es/X"
 import { useI18n } from 'vue-i18n'
 import AppButton from '../ui/AppButton.vue'
 import AppTooltip from '../ui/AppTooltip.vue'

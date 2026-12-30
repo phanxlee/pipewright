@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Select, X } from '@vicons/tabler'
+import Select from "@vicons/tabler/es/Select"
+import X from "@vicons/tabler/es/X"
 import { preserveFocusAndSelection } from '../../utils/clipboard'
 
 defineProps<{ text: string }>()

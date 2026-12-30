@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Pencil, Trash, Check, X } from '@vicons/tabler'
+import Pencil from "@vicons/tabler/es/Pencil"
+import Trash from "@vicons/tabler/es/Trash"
+import Check from "@vicons/tabler/es/Check"
+import X from "@vicons/tabler/es/X"
 import type { Session } from '../../api/opsChat'
 const props = withDefaults(defineProps<{
   canEdit?: boolean

@@ -6,7 +6,8 @@
 import { computed, h } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NDropdown, NIcon } from 'naive-ui'
-import { Language, Check } from '@vicons/tabler'
+import Language from "@vicons/tabler/es/Language"
+import Check from "@vicons/tabler/es/Check"
 import { SUPPORTED_LOCALES, setLocale, type LocaleCode } from '../i18n'
 
 const { t, locale } = useI18n({ useScope: 'global' })

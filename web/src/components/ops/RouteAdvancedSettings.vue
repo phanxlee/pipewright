@@ -15,7 +15,16 @@
 import { ref, computed, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NIcon } from 'naive-ui'
-import { ChevronRight, Plus, X, Trash, ShieldLock, World, ArrowRight, Route, Scale, Plug } from '@vicons/tabler'
+import ChevronRight from "@vicons/tabler/es/ChevronRight"
+import Plus from "@vicons/tabler/es/Plus"
+import X from "@vicons/tabler/es/X"
+import Trash from "@vicons/tabler/es/Trash"
+import ShieldLock from "@vicons/tabler/es/ShieldLock"
+import World from "@vicons/tabler/es/World"
+import ArrowRight from "@vicons/tabler/es/ArrowRight"
+import Route from "@vicons/tabler/es/Route"
+import Scale from "@vicons/tabler/es/Scale"
+import Plug from "@vicons/tabler/es/Plug"
 import {
   updateProxyRoute,
   type ProxyRoute,

@@ -14,14 +14,12 @@
 import { ref, computed, onMounted, onBeforeUnmount } from "vue";
 import { useI18n } from "vue-i18n";
 import { NIcon } from "naive-ui";
-import {
-  World,
-  Plus,
-  Trash,
-  CircleCheck,
-  CircleX,
-  ShieldCheck,
-} from "@vicons/tabler";
+import World from "@vicons/tabler/es/World"
+import Plus from "@vicons/tabler/es/Plus"
+import Trash from "@vicons/tabler/es/Trash"
+import CircleCheck from "@vicons/tabler/es/CircleCheck"
+import CircleX from "@vicons/tabler/es/CircleX"
+import ShieldCheck from "@vicons/tabler/es/ShieldCheck"
 import {
   listDnsProviders,
   createDnsProvider,

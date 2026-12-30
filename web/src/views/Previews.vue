@@ -15,15 +15,13 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { NIcon } from "naive-ui";
-import {
-  Rocket,
-  GitPullRequest,
-  ExternalLink,
-  Recycle,
-  Clock,
-  GitBranch,
-  Server,
-} from "@vicons/tabler";
+import Rocket from "@vicons/tabler/es/Rocket"
+import GitPullRequest from "@vicons/tabler/es/GitPullRequest"
+import ExternalLink from "@vicons/tabler/es/ExternalLink"
+import Recycle from "@vicons/tabler/es/Recycle"
+import Clock from "@vicons/tabler/es/Clock"
+import GitBranch from "@vicons/tabler/es/GitBranch"
+import Server from "@vicons/tabler/es/Server"
 import {
   listPreviewEnvs,
   listPreviewProjects,

@@ -3,24 +3,22 @@ import type { Component } from 'vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, isNavigationFailure, NavigationFailureType } from 'vue-router'
-import {
-  Dashboard,
-  GitBranch,
-  GitFork,
-  ChartBar,
-  Server,
-  Box,
-  Certificate,
-  AlertTriangle,
-  Bell,
-  Settings,
-  Stack2,
-  Servicemark,
-  Rocket,
-  Browser,
-  ChevronRight,
-  Logout,
-} from '@vicons/tabler'
+import Dashboard from "@vicons/tabler/es/Dashboard"
+import GitBranch from "@vicons/tabler/es/GitBranch"
+import GitFork from "@vicons/tabler/es/GitFork"
+import ChartBar from "@vicons/tabler/es/ChartBar"
+import Server from "@vicons/tabler/es/Server"
+import Box from "@vicons/tabler/es/Box"
+import Certificate from "@vicons/tabler/es/Certificate"
+import AlertTriangle from "@vicons/tabler/es/AlertTriangle"
+import Bell from "@vicons/tabler/es/Bell"
+import Settings from "@vicons/tabler/es/Settings"
+import Stack2 from "@vicons/tabler/es/Stack2"
+import Servicemark from "@vicons/tabler/es/Servicemark"
+import Rocket from "@vicons/tabler/es/Rocket"
+import Browser from "@vicons/tabler/es/Browser"
+import ChevronRight from "@vicons/tabler/es/ChevronRight"
+import Logout from "@vicons/tabler/es/Logout"
 import { NIcon } from 'naive-ui'
 import ThemeToggle from '../components/ThemeToggle.vue'
 import ContinueOnboarding from '../components/onboarding/ContinueOnboarding.vue'

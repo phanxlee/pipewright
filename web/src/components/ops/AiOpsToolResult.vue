@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Copy, Refresh, Stars, Terminal2 } from '@vicons/tabler'
+import Copy from "@vicons/tabler/es/Copy"
+import Refresh from "@vicons/tabler/es/Refresh"
+import Stars from "@vicons/tabler/es/Stars"
+import Terminal2 from "@vicons/tabler/es/Terminal2"
 import type { Call } from '../../api/opsChat'
 const props = withDefaults(defineProps<{
   canSubmit?: boolean

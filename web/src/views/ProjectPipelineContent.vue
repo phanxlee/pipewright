@@ -7,7 +7,11 @@
 import { ref, shallowRef, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
-import { DeviceFloppy, FileImport, ListCheck, Robot, Stack2 } from '@vicons/tabler'
+import DeviceFloppy from "@vicons/tabler/es/DeviceFloppy"
+import FileImport from "@vicons/tabler/es/FileImport"
+import ListCheck from "@vicons/tabler/es/ListCheck"
+import Robot from "@vicons/tabler/es/Robot"
+import Stack2 from "@vicons/tabler/es/Stack2"
 import { getPipeline, loadPipelineHistoryDraft, savePipeline, type PipelineDTO, type PipelineStage } from '../api/pipeline'
 import {
   getSettings,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Ban } from '@vicons/tabler'
+import Ban from "@vicons/tabler/es/Ban"
 import AppTooltip from '../ui/AppTooltip.vue'
 import { mcpTokenState, type MCPToken } from '../../api/mcp'
 

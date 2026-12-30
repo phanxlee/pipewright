@@ -47,7 +47,8 @@ import { HttpError } from '../../api/http'
 import { useToast } from '../../composables/useToast'
 import { useConfirm } from '../../composables/useConfirm'
 import { NIcon } from 'naive-ui'
-import { BrandDocker, AlertTriangle } from '@vicons/tabler'
+import BrandDocker from "@vicons/tabler/es/BrandDocker"
+import AlertTriangle from "@vicons/tabler/es/AlertTriangle"
 import {
   stateBucket,
   stateMeta,

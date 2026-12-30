@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Refresh, ShieldCheck } from '@vicons/tabler'
+import Refresh from "@vicons/tabler/es/Refresh"
+import ShieldCheck from "@vicons/tabler/es/ShieldCheck"
 import AppButton from '../components/ui/AppButton.vue'
 import PermissionGate from '../components/PermissionGate.vue'
 import { usePermission, usePermissions } from '../composables/usePermission'

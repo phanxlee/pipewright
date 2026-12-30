@@ -41,7 +41,7 @@ import EmptyState from '../components/ui/EmptyState.vue'
 import ErrorState from '../components/ui/ErrorState.vue'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { NIcon } from 'naive-ui'
-import { Stack2 } from '@vicons/tabler'
+import Stack2 from "@vicons/tabler/es/Stack2"
 import { compareHostnames } from '../utils/hostnameSort'
 
 const { t } = useI18n()

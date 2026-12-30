@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, CircleCheck, CircleDot, Loader } from '@vicons/tabler'
+import AlertTriangle from "@vicons/tabler/es/AlertTriangle"
+import CircleCheck from "@vicons/tabler/es/CircleCheck"
+import CircleDot from "@vicons/tabler/es/CircleDot"
+import Loader from "@vicons/tabler/es/Loader"
 import type { PipelineSaveState } from '../../composables/usePipelineDraftSave'
 
 const props = defineProps<{

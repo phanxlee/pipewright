@@ -3,7 +3,9 @@ import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import PermissionGate from '../../components/PermissionGate.vue'
 import AppSelect from '../../components/ui/AppSelect.vue'
 import { NIcon } from 'naive-ui'
-import { Server as ServerIcon, BrandDocker, Stack2 } from '@vicons/tabler'
+import ServerIcon from "@vicons/tabler/es/Server"
+import BrandDocker from "@vicons/tabler/es/BrandDocker"
+import Stack2 from "@vicons/tabler/es/Stack2"
 import { usePermissionStore } from '../../stores/permissions'
 import { useSessionStore } from '../../stores/session'
 import {

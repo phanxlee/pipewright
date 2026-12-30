@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowUpRight } from '@vicons/tabler'
+import ArrowUpRight from "@vicons/tabler/es/ArrowUpRight"
 import type { ImageSource } from './imageProvenance'
 import { projectImageName, registryRepository } from './imageProvenance'
 

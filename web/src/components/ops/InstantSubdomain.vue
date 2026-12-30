@@ -13,7 +13,12 @@ import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { NIcon } from 'naive-ui'
-import { Wand, World, ExternalLink, X, Confetti, ArrowRight } from '@vicons/tabler'
+import Wand from "@vicons/tabler/es/Wand"
+import World from "@vicons/tabler/es/World"
+import ExternalLink from "@vicons/tabler/es/ExternalLink"
+import X from "@vicons/tabler/es/X"
+import Confetti from "@vicons/tabler/es/Confetti"
+import ArrowRight from "@vicons/tabler/es/ArrowRight"
 import { allocateSubdomain, type ProxyRoute } from '../../api/reverseProxy'
 import { listUsableDnsProviders, type UsableDnsProvider } from '../../api/dnsProviders'
 import type { ContainerInfo } from '../../api/containers'

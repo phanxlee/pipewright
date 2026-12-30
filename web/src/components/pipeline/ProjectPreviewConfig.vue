@@ -21,7 +21,8 @@ import {
 } from "vue";
 import { useI18n } from "vue-i18n";
 import { NIcon } from "naive-ui";
-import { Rocket, World } from "@vicons/tabler";
+import Rocket from "@vicons/tabler/es/Rocket"
+import World from "@vicons/tabler/es/World"
 import {
   getPreviewConfig,
   setPreviewConfig,

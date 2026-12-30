@@ -2,7 +2,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Box, ChevronRight, Folder, LayoutList, LayersIntersect, Plus, X } from '@vicons/tabler'
+import Box from "@vicons/tabler/es/Box"
+import ChevronRight from "@vicons/tabler/es/ChevronRight"
+import Folder from "@vicons/tabler/es/Folder"
+import LayoutList from "@vicons/tabler/es/LayoutList"
+import LayersIntersect from "@vicons/tabler/es/LayersIntersect"
+import Plus from "@vicons/tabler/es/Plus"
+import X from "@vicons/tabler/es/X"
 import AppButton from '../components/ui/AppButton.vue'
 import PermissionGate from '../components/PermissionGate.vue'
 import { usePermissions } from '../composables/usePermission'
