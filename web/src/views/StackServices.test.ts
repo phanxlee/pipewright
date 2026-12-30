@@ -21,6 +21,7 @@ vi.mock('../api/stackServices', () => ({
   deleteStackService: vi.fn(),
   stackServiceAction: vi.fn(),
   updateStackNodeLabels: vi.fn(),
+  getStackServiceDeployPreview: vi.fn(),
   getStackServiceScaleInfo: vi.fn(),
   scaleStackService: vi.fn(),
 }))
@@ -118,6 +119,7 @@ beforeEach(() => {
   vi.mocked(api.updateStackService).mockResolvedValue(record('svc-1', 'comm-app'))
   vi.mocked(api.deleteStackService).mockResolvedValue(undefined)
   vi.mocked(api.stackServiceAction).mockResolvedValue({ ok: true, output: 'done', error: '' })
+  vi.mocked(api.getStackServiceDeployPreview).mockResolvedValue({ stackName: 'comm-app', services: ['comm-app_be', 'comm-app_fe'] })
   vi.mocked(api.updateStackNodeLabels).mockResolvedValue({ ok: true, updated: 2, error: '' })
   vi.mocked(api.getStackServiceScaleInfo).mockResolvedValue(scaleInfoFixture())
   vi.mocked(api.scaleStackService).mockResolvedValue({
@@ -178,6 +180,12 @@ it('lists Stack services without showing template and runs row actions', async (
   await flushPromises()
   expect(api.stackServiceAction).toHaveBeenCalledWith('svc-1', 'validate', expect.any(Object))
   await row.findAll('button').find((b) => b.text() === '部署服务')!.trigger('click')
+  await flushPromises()
+  expect(api.getStackServiceDeployPreview).toHaveBeenCalledWith('svc-1', expect.any(Object))
+  expect(api.stackServiceAction).not.toHaveBeenCalledWith('svc-1', 'deploy', expect.any(Object))
+  const deployConfirm = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-deploy-confirm-title"]')
+  expect(deployConfirm.text()).toContain('部署时，会删除该 stack - comm-app，包含服务 comm-app_be, comm-app_fe，确认执行?')
+  await deployConfirm.findAll('button').find((b) => b.text() === '确认执行')!.trigger('click')
   await flushPromises()
   expect(api.stackServiceAction).toHaveBeenCalledWith('svc-1', 'deploy', expect.any(Object))
 })

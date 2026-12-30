@@ -799,3 +799,57 @@ func TestStackServiceTagApplicationsAndDeployTagReplacement(t *testing.T) {
 		}
 	}
 }
+
+func TestStackServiceDeployRemovesExistingStackViaEngineBeforeStart(t *testing.T) {
+	fake := &fakeStackAPIEngine{services: []swarm.Service{
+		{ID: "svc-be", Spec: swarm.ServiceSpec{Annotations: swarm.Annotations{Name: "comm-app_be", Labels: map[string]string{"com.docker.stack.namespace": "comm-app"}}}},
+		{ID: "svc-fe", Spec: swarm.ServiceSpec{Annotations: swarm.Annotations{Name: "comm-app_fe", Labels: map[string]string{"com.docker.stack.namespace": "comm-app"}}}},
+		{ID: "svc-other", Spec: swarm.ServiceSpec{Annotations: swarm.Annotations{Name: "other_be", Labels: map[string]string{"com.docker.stack.namespace": "other"}}}},
+	}}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	dialer := &stackServiceDialer{}
+	srv, clientHTTP, csrf := setupServerAPI(t, dialer)
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	stackServerID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+	code, rec, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "comm-app", "template": "services:/n  app:/n    replicas: {{ svc_replicas }}\n", "serverId": stackServerID,
+		"deployScript": "deploy.sh", "replicas": "1",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create service failed: %d %s", code, raw)
+	}
+	dialer.calls = nil
+	previewResp, err := clientHTTP.Get(srv.URL + "/api/stack-services/" + rec.ID + "/deploy-preview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previewRaw, _ := io.ReadAll(previewResp.Body)
+	previewResp.Body.Close()
+	if previewResp.StatusCode != http.StatusOK {
+		t.Fatalf("deploy preview status=%d: %s", previewResp.StatusCode, previewRaw)
+	}
+	var preview stackServiceDeployPreviewDTO
+	if err := json.Unmarshal(previewRaw, &preview); err != nil {
+		t.Fatal(err)
+	}
+	if preview.Error != "" || preview.StackName != "comm-app" || !reflect.DeepEqual(preview.Services, []string{"comm-app_be", "comm-app_fe"}) {
+		t.Fatalf("deploy preview = %+v raw=%s", preview, previewRaw)
+	}
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/"+rec.ID+"/action", csrf, `{"action":"deploy"}`)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var out stackServiceDefActionDTO
+	_ = json.Unmarshal(body, &out)
+	if !out.OK || !strings.Contains(out.Output, "已删除已存在的 Stack 服务") || !strings.Contains(out.Output, "comm-app_be") || !strings.Contains(out.Output, "comm-app_fe") {
+		t.Fatalf("deploy did not remove existing stack: %+v %s", out, body)
+	}
+	if !reflect.DeepEqual(fake.removedServices, []string{"svc-be", "svc-fe"}) {
+		t.Fatalf("removed services = %v, want comm-app services only", fake.removedServices)
+	}
+	if len(fake.services) != 1 || fake.services[0].ID != "svc-other" {
+		t.Fatalf("unrelated stack service was modified: %+v", fake.services)
+	}
+	if len(dialer.calls) != 1 || !strings.Contains(dialer.calls[0][2], "/home/commuser/stack/comm/app/deploy.sh start") {
+		t.Fatalf("deploy.sh start not executed after stack removal: %#v", dialer.calls)
+	}
+}

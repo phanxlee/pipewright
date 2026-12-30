@@ -13,14 +13,14 @@
 #      <module>-<app>(与 env.sh 的 stack_name 及平台从 Stack 名称到部署路径的规则一致)。
 #      身份来自目录路径, 所以不能把本脚本挪到公共目录复用 —— 那样 stack 名会算错(例如变成 bin),
 #      且会"静默部署成功": compose 的 node.labels.stack 约束命中不到任何节点, 副本永远 0/1 但 exit 0。
-#   2) TAG 由发版平台注入, 是镜像 tag 的唯一来源。set -u 管不到 compose.yaml 里的
-#      ${TAG}(缺值时 Compose 只往 stderr 打 WARN 并替换成空串 -> 非法镜像引用),
-#      所以这里显式断言。
+#   2) TAG/TAG1/TAG2... 由发版平台写入 env.sh, 是镜像 tag 的唯一来源。set -u 管不到
+#      compose.yaml 里的 ${TAG...}(缺值时 Compose 只往 stderr 打 WARN 并替换成空串
+#      -> 非法镜像引用), 所以这里显式断言 compose 引用的每个 TAG 变量都非空。
 #   3) 必须用 bash 执行(数组/pipefail 是 bash 特性)。推荐 bash deploy.sh 而非
 #      ./deploy.sh, 这样不依赖打包保留执行位、也不依赖 shebang 是否写对。
 #
 # 依赖: bash, docker(需支持 stack config, 即 Compose v2), flock(util-linux)
-# 说明: 脚本自身只硬性依赖 TAG; env.sh 里的其它变量只是导出给 Compose 做插值。
+# 说明: 脚本自身只硬性依赖 compose 中引用的 TAG/TAG<n> 变量; env.sh 里的其它变量只是导出给 Compose 做插值。
 #       副本收敛(Running)校验不在本脚本 -> start 不等待, 由 verify 负责。
 # 退出码: 0 成功; 非 0 失败(失败命令的行号与内容会写进 deploy.log)。
 # 并发: 用 flock 串行化, 进程退出由内核自动释放, 因此 RUN-* 文件留着也无害(不会误判)。
@@ -91,10 +91,19 @@ if ! . ./env.sh; then
   die "加载 env.sh 失败(检查语法或文件权限): $APP_DIR/env.sh"
 fi
 
-# TAG 断言只 start 需要(stop 不需要); set -u 管不到 compose 里的 ${TAG}, 所以显式断言
-# 用 die 而不是 ${TAG:?}: 后者只打到 stderr, 不会进 deploy.log
-if [ "$ACTION" = start ] && [ -z "${TAG:-}" ]; then
-  die "TAG 未由发版平台注入, 拒绝部署(否则会渲染出空 tag 的非法镜像引用)"
+# 断言 compose 引用的所有 TAG/TAG0/TAG1... 变量已由 env.sh 提供且非空(仅 start 需要)。
+# 支持 ${TAG} / ${TAG1} / ${TAG:-default} 与 $TAG 写法; compose 完全未引用 TAG 变量时
+# 仍保底要求 TAG 非空, 保持旧行为。用 die 而不是 ${VAR:?}: 后者不会进 deploy.log。
+if [ "$ACTION" = start ]; then
+  COMPOSE_TAG_VARS="$(grep -oE '\$\{TAG[0-9]*([:?+-][^}]*)?\}|\$TAG[0-9]*([^A-Za-z0-9_]|$)' "$COMPOSE" 2>/dev/null \
+    | sed -E 's/^\$\{?([A-Za-z0-9_]+).*/\1/' | sort -u || true)"
+  [ -n "$COMPOSE_TAG_VARS" ] || COMPOSE_TAG_VARS="TAG"
+  while IFS= read -r tag_var; do
+    [ -n "$tag_var" ] || continue
+    if [ -z "${!tag_var:-}" ]; then
+      die "$tag_var 未由发版平台注入, 拒绝部署(否则会渲染出空 tag 的非法镜像引用)"
+    fi
+  done <<< "$COMPOSE_TAG_VARS"
 fi
 
 # --dry-run: 只渲染 compose 到屏幕/日志, 不加锁、不校验 manager、不部署(替代原 test.sh 的排障用途)

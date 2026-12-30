@@ -8,6 +8,7 @@ import { listServers, type Server } from '../api/servers'
 import {
   createStackService,
   deleteStackService,
+  getStackServiceDeployPreview,
   getStackServiceScaleInfo,
   listStackServiceTagApplications,
   listStackServices,
@@ -140,6 +141,10 @@ watch(
     deployRepos.value = []
     modalOpen.value = false
     deleteOpen.value = false
+    deployConfirmOpen.value = false
+    deployConfirmTarget.value = null
+    deployConfirmServices.value = []
+    deployConfirmBusy.value = false
     scaleOpen.value = false
     scaleBusy.value = false
     scaleLoading.value = false
@@ -1396,6 +1401,66 @@ async function confirmDelete(): Promise<void> {
 // ─── row actions ────────────────────────────────────────────────────────────
 
 const actionBusy = ref('')
+const deployConfirmOpen = ref(false)
+const deployConfirmTarget = ref<StackServiceRecord | null>(null)
+const deployConfirmServices = ref<string[]>([])
+const deployConfirmBusy = ref(false)
+const deployConfirmMessage = computed(() => {
+  const target = deployConfirmTarget.value
+  if (!target) return ''
+  const stack = target.name
+  if (deployConfirmServices.value.length === 0) {
+    return t('stackServices.deployConfirmNoServices', { stack })
+  }
+  return t('stackServices.deployConfirmWithServices', {
+    stack,
+    services: deployConfirmServices.value.join(', '),
+  })
+})
+
+function closeDeployConfirm(): void {
+  if (deployConfirmBusy.value) return
+  deployConfirmOpen.value = false
+  deployConfirmTarget.value = null
+  deployConfirmServices.value = []
+}
+
+async function openDeployConfirm(item: StackServiceRecord): Promise<void> {
+  if (actionBusy.value) return
+  const key = `${item.id}:deploy-preview`
+  const identity = generation
+  actionBusy.value = key
+  try {
+    const preview = await getStackServiceDeployPreview(item.id, requestOptions())
+    if (identity !== generation) return
+    if (preview.error) {
+      toast.error(t('stackServices.actionFailed'), { detail: preview.error })
+      return
+    }
+    deployConfirmTarget.value = item
+    deployConfirmServices.value = preview.services ?? []
+    deployConfirmOpen.value = true
+  } catch (err) {
+    if (identity !== generation) return
+    toast.error(t('stackServices.actionFailed'), { detail: errorDetail(err, t('stackServices.errActionRetry')) })
+  } finally {
+    if (identity === generation && actionBusy.value === key) actionBusy.value = ''
+  }
+}
+
+async function confirmDeploy(): Promise<void> {
+  if (!deployConfirmTarget.value || deployConfirmBusy.value || actionBusy.value) return
+  const target = deployConfirmTarget.value
+  deployConfirmBusy.value = true
+  try {
+    await runAction(target, 'deploy')
+  } finally {
+    deployConfirmBusy.value = false
+    deployConfirmOpen.value = false
+    deployConfirmTarget.value = null
+    deployConfirmServices.value = []
+  }
+}
 
 async function runAction(item: StackServiceRecord, action: StackServiceActionKind): Promise<void> {
   const key = `${item.id}:${action}`
@@ -1476,7 +1541,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
               <td class="ss-actions">
                 <button type="button" class="btn-ghost btn-action" data-action="push" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'push')">{{ t('stackServices.actionPush') }}</button>
                 <button type="button" class="btn-ghost btn-action" data-action="validate" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'validate')">{{ t('stackServices.actionValidate') }}</button>
-                <button type="button" class="btn-ghost btn-action btn-action--primary" data-action="deploy" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'deploy')">{{ t('stackServices.actionDeploy') }}</button>
+                <button type="button" class="btn-ghost btn-action btn-action--primary" data-action="deploy" :disabled="!!actionBusy || loadState !== 'idle'" @click="openDeployConfirm(item)">{{ t('stackServices.actionDeploy') }}</button>
                 <button type="button" class="btn-ghost" @click="openCopyModal(item)">{{ t('stackServices.copyButton') }}</button>
                 <button type="button" class="btn-ghost" @click="openEditModal(item)">{{ t('stackServices.editButton') }}</button>
                 <button type="button" class="btn-ghost btn-danger" @click="openDeleteModal(item)">{{ t('stackServices.deleteButton') }}</button>
@@ -1834,6 +1899,19 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
           <div class="node-label-actions">
             <button type="button" class="btn-ghost btn-action--primary" :disabled="!canApplyNodeLabels" @click="applyNodeLabels('add')">{{ t('stackServices.setDeployTarget') }}</button>
             <button type="button" class="btn-ghost" :disabled="!canApplyNodeLabels" @click="applyNodeLabels('remove')">{{ t('stackServices.cancelDeployTarget') }}</button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="deployConfirmOpen && deployConfirmTarget" class="modal-backdrop">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="stack-service-deploy-confirm-title">
+          <h3 id="stack-service-deploy-confirm-title" class="modal-title">{{ t('stackServices.deployConfirmTitle') }}</h3>
+          <p class="modal-text">{{ deployConfirmMessage }}</p>
+          <div class="modal-actions">
+            <button type="button" class="btn-ghost" :disabled="deployConfirmBusy" @click="closeDeployConfirm">{{ t('stackServices.cancel') }}</button>
+            <button type="button" class="btn-primary btn-danger" :disabled="deployConfirmBusy" @click="confirmDeploy">
+              {{ deployConfirmBusy ? t('stackServices.deployConfirmExecuting') : t('stackServices.deployConfirmExecute') }}
+            </button>
           </div>
         </div>
       </div>

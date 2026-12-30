@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -912,6 +913,100 @@ func stackServiceStartCommand(rec stackServiceRecord, dir string) (string, error
 	}
 }
 
+// listExistingStackServiceNamesViaEngine 通过 Docker Engine API 查询指定 Stack 当前已有的服务名称。
+func listExistingStackServiceNamesViaEngine(ctx context.Context, srv *target.Server, stackName string) ([]string, error) {
+	cli, err := stackAPIClientFactory(stackAPIHostPort(srv.Host))
+	if err != nil {
+		return nil, errors.New("连接 Docker Engine API 失败: " + stackAPIErrorText(err))
+	}
+	defer func() { _ = cli.Close() }()
+	res, err := cli.ServiceList(ctx, client.ServiceListOptions{})
+	if err != nil {
+		return nil, errors.New("查询已存在的 Stack 失败: " + stackAPIErrorText(err))
+	}
+	names := []string{}
+	for _, service := range res.Items {
+		if stackAPIMatchStackService(service, stackName) {
+			names = append(names, service.Spec.Name)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+type stackServiceDeployPreviewDTO struct {
+	StackName string   `json:"stackName"`
+	Services  []string `json:"services"`
+	Error     string   `json:"error,omitempty"`
+}
+
+func makeStackServiceDeployPreviewHandler(store *stackServiceStore, svc target.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if store == nil {
+			writeError(w, http.StatusServiceUnavailable, "internal", "Stack服务存储未初始化")
+			return
+		}
+		if svc == nil {
+			writeError(w, http.StatusServiceUnavailable, "internal", "服务器服务未初始化")
+			return
+		}
+		rec, err := store.get(r.Context(), chi.URLParam(r, "id"))
+		if err != nil {
+			stackServiceWriteError(w, err)
+			return
+		}
+		actSvc := target.ForContainerAction(svc, "container.operate")
+		srv, err := actSvc.Get(r.Context(), rec.ServerID)
+		if err != nil {
+			writeServerError(w, err)
+			return
+		}
+		out := stackServiceDeployPreviewDTO{StackName: rec.Name, Services: []string{}}
+		fail := func(msg string) {
+			out.Error = truncateLog(msg, 1024)
+			writeJSON(w, http.StatusOK, out)
+		}
+		if srv.Type != target.ServerTypeStack {
+			fail("目标服务器必须是 Docker Stack部署节点")
+			return
+		}
+		cctx, cancel := context.WithTimeout(r.Context(), stackAPIActionTimeout)
+		defer cancel()
+		names, err := listExistingStackServiceNamesViaEngine(cctx, srv, rec.Name)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
+		out.Services = names
+		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+// removeExistingStackViaEngine 在部署前通过 Docker Engine API 查询同名 Stack 的服务并删除；
+// 返回删除的 service 名称列表(无同名 Stack 时为空)。确保后续 deploy.sh start 从干净状态创建。
+func removeExistingStackViaEngine(ctx context.Context, srv *target.Server, stackName string) ([]string, error) {
+	cli, err := stackAPIClientFactory(stackAPIHostPort(srv.Host))
+	if err != nil {
+		return nil, errors.New("连接 Docker Engine API 失败: " + stackAPIErrorText(err))
+	}
+	defer func() { _ = cli.Close() }()
+	res, err := cli.ServiceList(ctx, client.ServiceListOptions{})
+	if err != nil {
+		return nil, errors.New("查询已存在的 Stack 失败: " + stackAPIErrorText(err))
+	}
+	removed := []string{}
+	for _, service := range res.Items {
+		if !stackAPIMatchStackService(service, stackName) {
+			continue
+		}
+		if _, err := cli.ServiceRemove(ctx, service.ID, client.ServiceRemoveOptions{}); err != nil {
+			return removed, errors.New("删除已存在的 Stack 失败: " + stackAPIErrorText(err))
+		}
+		removed = append(removed, service.Spec.Name)
+	}
+	return removed, nil
+}
+
 // latestCheckImageTag 取某应用项目最后一次运行中「检查镜像」产物携带的 TAG。
 func (s *stackServiceStore) latestCheckImageTag(ctx context.Context, projectID string) (string, error) {
 	if s == nil || strings.TrimSpace(projectID) == "" {
@@ -1385,6 +1480,11 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 				return
 			}
 			startup := buildStackServiceDeployScript(dir, command, deployTags)
+			removedServices, removeErr := removeExistingStackViaEngine(cctx, srv, rec.Name)
+			if removeErr != nil {
+				fail(removeErr.Error())
+				return
+			}
 			runAs := strings.Join(stackAPIAsAppUser(srv, srv.AppUser, []string{"sh", "-s"}), " ")
 			pipeCmd := "printf '%s' " + stackAPIShellQuote(startup) + " | " + runAs
 			ok, stdout, errText, err := stackActionCmdResult(cctx, actSvc, srv.ID, []string{"sh", "-c", pipeCmd})
@@ -1396,8 +1496,11 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 				fail(errText)
 				return
 			}
+			if len(removedServices) > 0 {
+				stdout = "已删除已存在的 Stack 服务: " + strings.Join(removedServices, ", ") + "\n" + stdout
+			}
 			out.OK = true
-			out.Output = stdout
+			out.Output = truncateLog(stdout, 4096)
 		}
 		auditOp(true)
 		writeJSON(w, http.StatusOK, out)

@@ -65,6 +65,22 @@ export interface StackServiceInput {
 
 export type StackServiceActionKind = 'push' | 'validate' | 'deploy'
 
+export interface StackServiceDeployPreview {
+  stackName: string
+  services: string[]
+  error?: string
+}
+
+export async function getStackServiceDeployPreview(
+  id: string,
+  options: HttpOptions = {},
+): Promise<StackServiceDeployPreview> {
+  return http.get<StackServiceDeployPreview>(`/api/stack-services/${id}/deploy-preview`, {
+    ...options,
+    throwOnUnauthorized: true,
+  })
+}
+
 export interface StackServiceActionResult {
   ok: boolean
   output: string
