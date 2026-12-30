@@ -1600,13 +1600,15 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
                 <span v-else class="ss-tag-empty">—</span>
               </td>
               <td class="ss-actions">
-                <button type="button" class="btn-ghost btn-action" data-action="push" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'push')">{{ t('stackServices.actionPush') }}</button>
-                <button type="button" class="btn-ghost btn-action" data-action="validate" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'validate')">{{ t('stackServices.actionValidate') }}</button>
-                <button type="button" class="btn-ghost btn-action btn-action--primary" data-action="deploy" :disabled="!!actionBusy || loadState !== 'idle'" @click="openDeployConfirm(item)">{{ t('stackServices.actionDeploy') }}</button>
-                <button type="button" class="btn-ghost" @click="openCopyModal(item)">{{ t('stackServices.copyButton') }}</button>
-                <button type="button" class="btn-ghost" @click="openEditModal(item)">{{ t('stackServices.editButton') }}</button>
-                <button type="button" class="btn-ghost btn-danger" @click="openDeleteModal(item)">{{ t('stackServices.deleteButton') }}</button>
-                <button type="button" class="btn-ghost" data-action="scale" :disabled="!!actionBusy || loadState !== 'idle'" @click="openScaleModal(item)">{{ t('stackServices.scaleButton') }}</button>
+                <div class="ss-actions-inner">
+                  <button type="button" class="btn-ghost btn-action" data-action="push" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'push')">{{ t('stackServices.actionPush') }}</button>
+                  <button type="button" class="btn-ghost btn-action" data-action="validate" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'validate')">{{ t('stackServices.actionValidate') }}</button>
+                  <button type="button" class="btn-ghost btn-action btn-action--primary" data-action="deploy" :disabled="!!actionBusy || loadState !== 'idle'" @click="openDeployConfirm(item)">{{ t('stackServices.actionDeploy') }}</button>
+                  <button type="button" class="btn-ghost" @click="openCopyModal(item)">{{ t('stackServices.copyButton') }}</button>
+                  <button type="button" class="btn-ghost" @click="openEditModal(item)">{{ t('stackServices.editButton') }}</button>
+                  <button type="button" class="btn-ghost btn-danger" @click="openDeleteModal(item)">{{ t('stackServices.deleteButton') }}</button>
+                  <button type="button" class="btn-ghost" data-action="scale" :disabled="!!actionBusy || loadState !== 'idle'" @click="openScaleModal(item)">{{ t('stackServices.scaleButton') }}</button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -2306,6 +2308,9 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   color: var(--color-faint);
 }
 .ss-actions {
+  vertical-align: middle;
+}
+.ss-actions-inner {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -2609,9 +2614,9 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   flex: 0 0 auto;
 }
 .tag-input {
-  width: 17ch;
-  min-width: 17ch;
-  max-width: 17ch;
+  width: 22ch;
+  min-width: 22ch;
+  max-width: 22ch;
   min-height: 32px;
   padding: 5px 8px;
   font-family: var(--font-mono, ui-monospace, monospace);
