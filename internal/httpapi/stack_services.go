@@ -31,7 +31,33 @@ var (
 	reStackServiceManualTag   = regexp.MustCompile(`^[A-Za-z][0-9]{8}-[0-9]{2}$`)
 	reStackServiceTagAppID    = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
 	reStackServiceRuntimeTag  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+	reStackServiceTagVar      = regexp.MustCompile(`^TAG[0-9]+$`)
+	reStackServiceTemplateTag = regexp.MustCompile(`\$\{TAG([0-9]+)\}`)
 )
+
+type stackServiceTagBinding struct {
+	Name     string `json:"name"`
+	Value    string `json:"value,omitempty"`
+	AppID    string `json:"appId,omitempty"`
+	AppLabel string `json:"appLabel,omitempty"`
+}
+
+func stackServiceTemplateTagVars(template string) []string {
+	matches := reStackServiceTemplateTag.FindAllStringSubmatch(template, -1)
+	out := make([]string, 0, len(matches))
+	seen := map[string]bool{}
+	for _, match := range matches {
+		if len(match) < 2 {
+			continue
+		}
+		name := "TAG" + match[1]
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	return out
+}
 
 func validStackServiceManualTag(value string) bool {
 	if !reStackServiceManualTag.MatchString(value) {
@@ -42,46 +68,50 @@ func validStackServiceManualTag(value string) bool {
 }
 
 type stackServiceRecord struct {
-	ID             string   `json:"id"`
-	Name           string   `json:"name"`
-	Purpose        string   `json:"purpose"`
-	Template       string   `json:"template"`
-	ServerID       string   `json:"serverId"`
-	ScriptPackage  string   `json:"scriptPackage"`
-	DeployScript   string   `json:"deployScript"`
-	Replicas       string   `json:"replicas"`
-	DeployRepoID   string   `json:"deployRepoId"`
-	TemplateMode   string   `json:"templateMode"`
-	TemplatePath   string   `json:"templatePath"`
-	TemplateCommit string   `json:"templateCommit"`
-	ScriptPaths    []string `json:"scriptPaths"`
-	EnvScriptPaths []string `json:"envScriptPaths"`
-	TagMode        string   `json:"tagMode"`
-	TagValue       string   `json:"tagValue"`
-	TagAppID       string   `json:"tagAppId"`
-	TagAppLabel    string   `json:"tagAppLabel"`
-	CreatedAt      string   `json:"createdAt"`
-	UpdatedAt      string   `json:"updatedAt"`
+	ID             string                   `json:"id"`
+	Name           string                   `json:"name"`
+	Purpose        string                   `json:"purpose"`
+	Template       string                   `json:"template"`
+	ServerID       string                   `json:"serverId"`
+	ScriptPackage  string                   `json:"scriptPackage"`
+	DeployScript   string                   `json:"deployScript"`
+	Replicas       string                   `json:"replicas"`
+	DeployRepoID   string                   `json:"deployRepoId"`
+	TemplateMode   string                   `json:"templateMode"`
+	TemplatePath   string                   `json:"templatePath"`
+	TemplateCommit string                   `json:"templateCommit"`
+	ScriptPaths    []string                 `json:"scriptPaths"`
+	EnvScriptPaths []string                 `json:"envScriptPaths"`
+	TagMode        string                   `json:"tagMode"`
+	TagValue       string                   `json:"tagValue"`
+	TagAppID       string                   `json:"tagAppId"`
+	TagAppLabel    string                   `json:"tagAppLabel"`
+	MultiTag       bool                     `json:"multiTag"`
+	TagBindings    []stackServiceTagBinding `json:"tagBindings"`
+	CreatedAt      string                   `json:"createdAt"`
+	UpdatedAt      string                   `json:"updatedAt"`
 }
 
 type stackServiceInput struct {
-	Name           string   `json:"name"`
-	Purpose        string   `json:"purpose"`
-	Template       string   `json:"template"`
-	ServerID       string   `json:"serverId"`
-	ScriptPackage  string   `json:"scriptPackage"`
-	DeployScript   string   `json:"deployScript"`
-	Replicas       string   `json:"replicas"`
-	DeployRepoID   string   `json:"deployRepoId"`
-	TemplateMode   string   `json:"templateMode"`
-	TemplatePath   string   `json:"templatePath"`
-	TemplateCommit string   `json:"templateCommit"`
-	ScriptPaths    []string `json:"scriptPaths"`
-	EnvScriptPaths []string `json:"envScriptPaths"`
-	TagMode        string   `json:"tagMode"`
-	TagValue       string   `json:"tagValue"`
-	TagAppID       string   `json:"tagAppId"`
-	TagAppLabel    string   `json:"tagAppLabel"`
+	Name           string                   `json:"name"`
+	Purpose        string                   `json:"purpose"`
+	Template       string                   `json:"template"`
+	ServerID       string                   `json:"serverId"`
+	ScriptPackage  string                   `json:"scriptPackage"`
+	DeployScript   string                   `json:"deployScript"`
+	Replicas       string                   `json:"replicas"`
+	DeployRepoID   string                   `json:"deployRepoId"`
+	TemplateMode   string                   `json:"templateMode"`
+	TemplatePath   string                   `json:"templatePath"`
+	TemplateCommit string                   `json:"templateCommit"`
+	ScriptPaths    []string                 `json:"scriptPaths"`
+	EnvScriptPaths []string                 `json:"envScriptPaths"`
+	TagMode        string                   `json:"tagMode"`
+	TagValue       string                   `json:"tagValue"`
+	TagAppID       string                   `json:"tagAppId"`
+	TagAppLabel    string                   `json:"tagAppLabel"`
+	MultiTag       bool                     `json:"multiTag"`
+	TagBindings    []stackServiceTagBinding `json:"tagBindings"`
 }
 
 type scanner interface {
@@ -103,22 +133,27 @@ func newStackServiceStore(db *sql.DB) *stackServiceStore {
 
 const stackServiceSelectColumns = `id, name, purpose, template, server_id, script_package, deploy_script, replicas,
 	deploy_repo_id, template_mode, template_path, template_commit, script_paths, env_script_paths,
-	tag_mode, tag_value, tag_app_id, tag_app_label, created_at, updated_at`
+	tag_mode, tag_value, tag_app_id, tag_app_label, multi_tag, tag_bindings, created_at, updated_at`
 
 func scanStackService(sc scanner) (stackServiceRecord, error) {
 	var rec stackServiceRecord
-	var scriptPathsRaw, envScriptPathsRaw string
+	var scriptPathsRaw, envScriptPathsRaw, tagBindingsRaw string
+	var multiTag int
 	err := sc.Scan(&rec.ID, &rec.Name, &rec.Purpose, &rec.Template, &rec.ServerID, &rec.ScriptPackage, &rec.DeployScript, &rec.Replicas,
 		&rec.DeployRepoID, &rec.TemplateMode, &rec.TemplatePath, &rec.TemplateCommit, &scriptPathsRaw, &envScriptPathsRaw,
-		&rec.TagMode, &rec.TagValue, &rec.TagAppID, &rec.TagAppLabel, &rec.CreatedAt, &rec.UpdatedAt)
+		&rec.TagMode, &rec.TagValue, &rec.TagAppID, &rec.TagAppLabel, &multiTag, &tagBindingsRaw, &rec.CreatedAt, &rec.UpdatedAt)
 	if err != nil {
 		return rec, err
 	}
+	rec.MultiTag = multiTag != 0
 	if strings.TrimSpace(scriptPathsRaw) != "" {
 		_ = json.Unmarshal([]byte(scriptPathsRaw), &rec.ScriptPaths)
 	}
 	if strings.TrimSpace(envScriptPathsRaw) != "" {
 		_ = json.Unmarshal([]byte(envScriptPathsRaw), &rec.EnvScriptPaths)
+	}
+	if strings.TrimSpace(tagBindingsRaw) != "" {
+		_ = json.Unmarshal([]byte(tagBindingsRaw), &rec.TagBindings)
 	}
 	if rec.ScriptPaths == nil {
 		rec.ScriptPaths = []string{}
@@ -126,7 +161,21 @@ func scanStackService(sc scanner) (stackServiceRecord, error) {
 	if rec.EnvScriptPaths == nil {
 		rec.EnvScriptPaths = []string{}
 	}
+	if rec.TagBindings == nil {
+		rec.TagBindings = []stackServiceTagBinding{}
+	}
 	return rec, nil
+}
+
+func marshalStackServiceTagBindings(bindings []stackServiceTagBinding) string {
+	if len(bindings) == 0 {
+		return "[]"
+	}
+	raw, err := json.Marshal(bindings)
+	if err != nil {
+		return "[]"
+	}
+	return string(raw)
 }
 
 func marshalStackServiceScriptPaths(paths []string) string {
@@ -222,6 +271,8 @@ func (s *stackServiceStore) create(ctx context.Context, in stackServiceInput) (s
 		TagValue:       in.TagValue,
 		TagAppID:       in.TagAppID,
 		TagAppLabel:    in.TagAppLabel,
+		MultiTag:       in.MultiTag,
+		TagBindings:    append([]stackServiceTagBinding(nil), in.TagBindings...),
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
@@ -231,15 +282,18 @@ func (s *stackServiceStore) create(ctx context.Context, in stackServiceInput) (s
 	if rec.EnvScriptPaths == nil {
 		rec.EnvScriptPaths = []string{}
 	}
+	if rec.TagBindings == nil {
+		rec.TagBindings = []stackServiceTagBinding{}
+	}
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO stack_services (id, name, purpose, template, server_id, script_package, deploy_script, replicas,
 		 deploy_repo_id, template_mode, template_path, template_commit, script_paths, env_script_paths,
-		 tag_mode, tag_value, tag_app_id, tag_app_label, created_at, updated_at)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 tag_mode, tag_value, tag_app_id, tag_app_label, multi_tag, tag_bindings, created_at, updated_at)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		rec.ID, rec.Name, rec.Purpose, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas,
 		rec.DeployRepoID, rec.TemplateMode, rec.TemplatePath, rec.TemplateCommit,
 		marshalStackServiceScriptPaths(rec.ScriptPaths), marshalStackServiceScriptPaths(rec.EnvScriptPaths),
-		rec.TagMode, rec.TagValue, rec.TagAppID, rec.TagAppLabel, rec.CreatedAt, rec.UpdatedAt)
+		rec.TagMode, rec.TagValue, rec.TagAppID, rec.TagAppLabel, boolToInt(rec.MultiTag), marshalStackServiceTagBindings(rec.TagBindings), rec.CreatedAt, rec.UpdatedAt)
 	if err != nil {
 		return rec, err
 	}
@@ -274,15 +328,20 @@ func (s *stackServiceStore) update(ctx context.Context, id string, in stackServi
 	rec.TagValue = in.TagValue
 	rec.TagAppID = in.TagAppID
 	rec.TagAppLabel = in.TagAppLabel
+	rec.MultiTag = in.MultiTag
+	rec.TagBindings = append([]stackServiceTagBinding(nil), in.TagBindings...)
+	if rec.TagBindings == nil {
+		rec.TagBindings = []stackServiceTagBinding{}
+	}
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	_, err = s.db.ExecContext(ctx,
 		`UPDATE stack_services SET name=?, purpose=?, template=?, server_id=?, script_package=?, deploy_script=?, replicas=?,
 		 deploy_repo_id=?, template_mode=?, template_path=?, template_commit=?, script_paths=?, env_script_paths=?,
-		 tag_mode=?, tag_value=?, tag_app_id=?, tag_app_label=?, updated_at=? WHERE id=?`,
+		 tag_mode=?, tag_value=?, tag_app_id=?, tag_app_label=?, multi_tag=?, tag_bindings=?, updated_at=? WHERE id=?`,
 		rec.Name, rec.Purpose, rec.Template, rec.ServerID, rec.ScriptPackage, rec.DeployScript, rec.Replicas,
 		rec.DeployRepoID, rec.TemplateMode, rec.TemplatePath, rec.TemplateCommit,
 		marshalStackServiceScriptPaths(rec.ScriptPaths), marshalStackServiceScriptPaths(rec.EnvScriptPaths),
-		rec.TagMode, rec.TagValue, rec.TagAppID, rec.TagAppLabel, rec.UpdatedAt, id)
+		rec.TagMode, rec.TagValue, rec.TagAppID, rec.TagAppLabel, boolToInt(rec.MultiTag), marshalStackServiceTagBindings(rec.TagBindings), rec.UpdatedAt, id)
 	if err != nil {
 		return rec, err
 	}
@@ -432,30 +491,90 @@ func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string)
 			return in, "副本数必须为 1-4 位数字"
 		}
 	}
-	switch in.TagMode {
-	case "":
-		// 兼容旧数据/旧 API 调用:未配置标签方式时不改动 env.sh 的 TAG。
+	if in.MultiTag {
+		vars := stackServiceTemplateTagVars(in.Template)
+		expected := make(map[string]bool, len(vars))
+		for _, name := range vars {
+			expected[name] = true
+		}
+		if len(in.TagBindings) > 100 {
+			return in, "多服务独立版本标签数量过多"
+		}
+		seen := map[string]bool{}
+		if len(in.TagBindings) != len(vars) {
+			return in, "模板中的标签变量与标签配置数量不一致"
+		}
+		for i := range in.TagBindings {
+			b := &in.TagBindings[i]
+			b.Name = strings.TrimSpace(b.Name)
+			b.Value = strings.TrimSpace(b.Value)
+			b.AppID = strings.TrimSpace(b.AppID)
+			b.AppLabel = strings.TrimSpace(b.AppLabel)
+			if !reStackServiceTagVar.MatchString(b.Name) || !expected[b.Name] || seen[b.Name] {
+				return in, "模板中的标签变量与标签配置不一致: " + b.Name
+			}
+			seen[b.Name] = true
+			switch in.TagMode {
+			case "manual":
+				if !validStackServiceManualTag(b.Value) {
+					return in, "标签 " + b.Name + " 格式非法，应为 <char>YYYYMMDD-NN（一位字母+年月日+两位数字）"
+				}
+				b.AppID = ""
+				b.AppLabel = ""
+			case "pipeline":
+				if b.AppID == "" || !reStackServiceTagAppID.MatchString(b.AppID) {
+					return in, "请选择 " + b.Name + " 对应的应用"
+				}
+				if len(b.AppLabel) > 255 || strings.ContainsAny(b.AppLabel, "\r\n\x00") {
+					return in, "所选应用名称非法"
+				}
+				b.Value = ""
+			default:
+				return in, "标签方式非法"
+			}
+		}
+		for _, name := range vars {
+			if !seen[name] {
+				return in, "模板中的标签变量与标签配置不一致: " + name
+			}
+		}
 		in.TagValue = ""
 		in.TagAppID = ""
 		in.TagAppLabel = ""
-	case "manual":
-		if !validStackServiceManualTag(in.TagValue) {
-			return in, "标签格式非法，应为 <char>YYYYMMDD-NN（一位字母+年月日+两位数字）"
+	} else {
+		in.TagBindings = []stackServiceTagBinding{}
+		switch in.TagMode {
+		case "":
+			// 兼容旧数据/旧 API 调用:未配置标签方式时不改动 env.sh 的 TAG。
+			in.TagValue = ""
+			in.TagAppID = ""
+			in.TagAppLabel = ""
+		case "manual":
+			if !validStackServiceManualTag(in.TagValue) {
+				return in, "标签格式非法，应为 <char>YYYYMMDD-NN（一位字母+年月日+两位数字）"
+			}
+			in.TagAppID = ""
+			in.TagAppLabel = ""
+		case "pipeline":
+			if in.TagAppID == "" || !reStackServiceTagAppID.MatchString(in.TagAppID) {
+				return in, "请选择从项目-应用配置的流水线获取的应用"
+			}
+			if len(in.TagAppLabel) > 255 || strings.ContainsAny(in.TagAppLabel, "\r\n\x00") {
+				return in, "所选应用名称非法"
+			}
+			in.TagValue = ""
+		default:
+			return in, "标签方式非法"
 		}
-		in.TagAppID = ""
-		in.TagAppLabel = ""
-	case "pipeline":
-		if in.TagAppID == "" || !reStackServiceTagAppID.MatchString(in.TagAppID) {
-			return in, "请选择从项目-应用配置的流水线获取的应用"
-		}
-		if len(in.TagAppLabel) > 255 || strings.ContainsAny(in.TagAppLabel, "\r\n\x00") {
-			return in, "所选应用名称非法"
-		}
-		in.TagValue = ""
-	default:
-		return in, "标签方式非法"
 	}
 	return in, ""
+}
+
+func boolToInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 type stackServiceTagApplicationDTO struct {
@@ -545,11 +664,23 @@ func resolveStackServiceTagApp(ctx context.Context, store *stackServiceStore, sv
 	if err != nil {
 		return in, http.StatusInternalServerError, "读取项目目录应用失败"
 	}
+	byID := make(map[string]string, len(items))
 	for _, item := range items {
-		if item.ID == in.TagAppID {
-			in.TagAppLabel = item.Label
-			return in, 0, ""
+		byID[item.ID] = item.Label
+	}
+	if in.MultiTag {
+		for i := range in.TagBindings {
+			label, ok := byID[in.TagBindings[i].AppID]
+			if !ok {
+				return in, http.StatusBadRequest, "所选应用不在项目目录中与目标服务器应用用户匹配的项目下"
+			}
+			in.TagBindings[i].AppLabel = label
 		}
+		return in, 0, ""
+	}
+	if label, ok := byID[in.TagAppID]; ok {
+		in.TagAppLabel = label
+		return in, 0, ""
 	}
 	return in, http.StatusBadRequest, "所选应用不在项目目录中与目标服务器应用用户匹配的项目下"
 }
@@ -609,6 +740,7 @@ func makeCreateStackServiceHandler(store *stackServiceStore, svc target.Service,
 			TemplateMode: req.TemplateMode, TemplatePath: req.TemplatePath, TemplateCommit: req.TemplateCommit,
 			ScriptPaths: req.ScriptPaths, EnvScriptPaths: req.EnvScriptPaths,
 			TagMode: req.TagMode, TagValue: req.TagValue, TagAppID: req.TagAppID, TagAppLabel: req.TagAppLabel,
+			MultiTag: req.MultiTag, TagBindings: req.TagBindings,
 		}
 		in, msg := validateStackServiceInput(in)
 		if msg != "" {
@@ -661,6 +793,7 @@ func makeUpdateStackServiceHandler(store *stackServiceStore, svc target.Service,
 			TemplateMode: req.TemplateMode, TemplatePath: req.TemplatePath, TemplateCommit: req.TemplateCommit,
 			ScriptPaths: req.ScriptPaths, EnvScriptPaths: req.EnvScriptPaths,
 			TagMode: req.TagMode, TagValue: req.TagValue, TagAppID: req.TagAppID, TagAppLabel: req.TagAppLabel,
+			MultiTag: req.MultiTag, TagBindings: req.TagBindings,
 		}
 		in, msg := validateStackServiceInput(in)
 		if msg != "" {
@@ -824,52 +957,105 @@ func (s *stackServiceStore) latestCheckImageTag(ctx context.Context, projectID s
 	return "", errors.New("最后一次运行未找到检查镜像步骤传递的 TAG")
 }
 
-func resolveStackServiceDeployTag(ctx context.Context, store *stackServiceStore, rec stackServiceRecord) (string, error) {
-	switch strings.TrimSpace(rec.TagMode) {
+type stackServiceTagUpdate struct {
+	Name  string
+	Value string
+}
+
+func resolveStackServiceDeployTags(ctx context.Context, store *stackServiceStore, rec stackServiceRecord) ([]stackServiceTagUpdate, error) {
+	mode := strings.TrimSpace(rec.TagMode)
+	if rec.MultiTag {
+		if len(rec.TagBindings) == 0 {
+			if mode == "" {
+				return nil, nil
+			}
+			return nil, nil
+		}
+		cache := map[string]string{}
+		updates := make([]stackServiceTagUpdate, 0, len(rec.TagBindings))
+		for _, binding := range rec.TagBindings {
+			name := strings.TrimSpace(binding.Name)
+			if !reStackServiceTagVar.MatchString(name) {
+				return nil, errors.New("标签变量名非法: " + name)
+			}
+			var tag string
+			switch mode {
+			case "manual":
+				tag = strings.TrimSpace(binding.Value)
+				if !validStackServiceManualTag(tag) {
+					return nil, errors.New("标签 " + name + " 格式非法，应为 <char>YYYYMMDD-NN（一位字母+年月日+两位数字）")
+				}
+			case "pipeline":
+				appID := strings.TrimSpace(binding.AppID)
+				if cached, ok := cache[appID]; ok {
+					tag = cached
+				} else {
+					resolved, err := store.latestCheckImageTag(ctx, appID)
+					if err != nil {
+						return nil, fmt.Errorf("%s: %w", name, err)
+					}
+					if !reStackServiceRuntimeTag.MatchString(resolved) {
+						return nil, errors.New("标签 " + name + " 的流水线检查镜像 TAG 非法")
+					}
+					cache[appID] = resolved
+					tag = resolved
+				}
+			default:
+				return nil, errors.New("标签方式非法")
+			}
+			updates = append(updates, stackServiceTagUpdate{Name: name, Value: tag})
+		}
+		return updates, nil
+	}
+	switch mode {
 	case "":
-		return "", nil
+		return nil, nil
 	case "manual":
 		tag := strings.TrimSpace(rec.TagValue)
 		if !validStackServiceManualTag(tag) {
-			return "", errors.New("标签格式非法，应为 <char>YYYYMMDD-NN（一位字母+年月日+两位数字）")
+			return nil, errors.New("标签格式非法，应为 <char>YYYYMMDD-NN（一位字母+年月日+两位数字）")
 		}
-		return tag, nil
+		return []stackServiceTagUpdate{{Name: "TAG", Value: tag}}, nil
 	case "pipeline":
 		tag, err := store.latestCheckImageTag(ctx, rec.TagAppID)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if !reStackServiceRuntimeTag.MatchString(tag) {
-			return "", errors.New("流水线检查镜像传递的 TAG 非法")
+			return nil, errors.New("流水线检查镜像传递的 TAG 非法")
 		}
-		return tag, nil
+		return []stackServiceTagUpdate{{Name: "TAG", Value: tag}}, nil
 	default:
-		return "", errors.New("标签方式非法")
+		return nil, errors.New("标签方式非法")
 	}
 }
 
-// buildStackServiceDeployScript 生成部署动作脚本:需要时先替换 env.sh 中 TAG= 行的值,再执行部署命令。
-func buildStackServiceDeployScript(dir, command, tag string) string {
+// buildStackServiceDeployScript 生成部署动作脚本:需要时先替换 env.sh 中对应标签变量的值,再执行部署命令。
+func buildStackServiceDeployScript(dir, command string, tags []stackServiceTagUpdate) string {
 	var b strings.Builder
 	b.WriteString("cd ")
 	b.WriteString(dir)
 	b.WriteString(" || exit 1\nset -e\n")
-	if tag != "" {
+	if len(tags) > 0 {
 		b.WriteString("if [ ! -f env.sh ]; then echo 'env.sh 不存在' >&2; exit 1; fi\n")
-		b.WriteString("awk -v tag=")
-		b.WriteString(stackAPIShellQuote(tag))
-		b.WriteString(` '
-  /^[[:space:]]*TAG=/ {
+		for _, item := range tags {
+			b.WriteString("awk -v name=")
+			b.WriteString(stackAPIShellQuote(item.Name))
+			b.WriteString(" -v tag=")
+			b.WriteString(stackAPIShellQuote(item.Value))
+			b.WriteString(` '
+  $0 ~ ("^[[:space:]]*(export[[:space:]]+)?" name "=") {
     i = index($0, "=")
     $0 = substr($0, 1, i) tag
     found = 1
   }
   { print }
   END { if (!found) exit 1 }
-' env.sh > env.sh.tmp || { rm -f env.sh.tmp; echo 'env.sh 中未找到 TAG= 行' >&2; exit 1; }
-cat env.sh.tmp > env.sh
-rm -f env.sh.tmp
-`)
+' env.sh > env.sh.tmp || { rm -f env.sh.tmp; echo 'env.sh 中未找到对应的标签变量行: `)
+			b.WriteString(item.Name)
+			b.WriteString("' >&2; exit 1; }\n")
+			b.WriteString("cat env.sh.tmp > env.sh\nrm -f env.sh.tmp\n")
+		}
 	}
 	b.WriteString(command)
 	b.WriteString("\n")
@@ -1193,12 +1379,12 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 				fail(err.Error())
 				return
 			}
-			deployTag, tagErr := resolveStackServiceDeployTag(cctx, store, rec)
+			deployTags, tagErr := resolveStackServiceDeployTags(cctx, store, rec)
 			if tagErr != nil {
 				fail(tagErr.Error())
 				return
 			}
-			startup := buildStackServiceDeployScript(dir, command, deployTag)
+			startup := buildStackServiceDeployScript(dir, command, deployTags)
 			runAs := strings.Join(stackAPIAsAppUser(srv, srv.AppUser, []string{"sh", "-s"}), " ")
 			pipeCmd := "printf '%s' " + stackAPIShellQuote(startup) + " | " + runAs
 			ok, stdout, errText, err := stackActionCmdResult(cctx, actSvc, srv.ID, []string{"sh", "-c", pipeCmd})

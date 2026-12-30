@@ -1,8 +1,8 @@
 <!--
   CodeViewer.vue — Story 7-4: 只读代码查看(Monaco 动态 import,按扩展名高亮)。
 
-  NFR-4 体积铁律:Monaco 经 `import('monaco-editor')` **动态** 加载 → Vite 拆为
-  独立 chunk,不进主 bundle、不抬首屏。仅当用户首次打开某文件时才下载 Monaco。
+  NFR-4 体积铁律:Monaco 经 `import('./monacoSetup')` **动态** 加载 → Vite 拆为
+  独立 chunk,不进主 bundle、不抬首屏。仅当用户首次打开某文件时才下载精简 Monaco。
   若 Monaco 加载失败(网络/体积异常)→ 退化为 <pre> + 行号纯文本视图(仍可读)。
 
   状态:
@@ -75,12 +75,10 @@ async function ensureMonaco(): Promise<typeof MonacoNS | null> {
   try {
     // worker 接线须在创建 editor 前装好(幂等)。
     installMonacoEnvironment()
-    // 动态 import → 独立 chunk(NFR-4):monaco 不进主 bundle,仅打开文件时按需加载。
-    // 【deferred / 7-4 评审】全量 monaco 会让 vite 产出 TS/CSS/HTML/JSON 语言服务 worker
-    // (ts.worker ~7MB 等),它们被 go:embed 进二进制(+~11MB,23M→36M),但只读高亮用
-    // 主线程 Monarch、运行时从不加载这些 worker → 纯死重。瘦身法(editor.api + 按需
-    // basic-languages/<lang> 逐语言注册,绕开聚合路径)留 7-4 评审正经做 + 浏览器验高亮不挂。
-    monaco = await import('monaco-editor')
+    // 动态 import → 独立 chunk(NFR-4):仅打开文件时才按需下载精简 Monaco
+    // (editor.api + 已映射语言的 Monarch 贡献 + 基础 editor worker;不含
+    // 语言服务 worker 与无关语言)。
+    monaco = (await import('./monacoSetup')).default as unknown as typeof MonacoNS
     return monaco
   } catch {
     monacoFailed.value = true

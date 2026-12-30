@@ -201,7 +201,7 @@ it('creates a Stack service with sorted stack server options and a 20-row templa
   await textInputs[3]!.setValue('p20261228-01')
   await textarea.setValue('services:/n  app:/n    user: <username>\n    replicas: {{ svc_replicas }}\n')
   expect(modal.findAll('input[type="radio"]')).toHaveLength(6)
-  expect(modal.findAll('.deploy-option').map((el) => el.text())).toEqual(expect.arrayContaining(['deploy.sh', 'start.sh/stop.sh', '输入模板', '读取模板', '手动设置', '从项目-应用配置的流水线获取']))
+  expect(modal.findAll('.deploy-option').map((el) => el.text())).toEqual(expect.arrayContaining(['deploy.sh', 'start.sh/stop.sh', '输入模板', '读取模板', '手动输入', '从项目-应用配置的流水线获取']))
   vi.mocked(deployApi.listDeploymentRepositoryFiles).mockResolvedValueOnce({
     ref: 'main',
     commit: 'abc123456',
@@ -238,7 +238,7 @@ it('validates manual TAG and saves pipeline application TAG selection', async ()
   await flushPromises()
   let modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
   expect(modal.text()).toContain('替换env.sh中 TAG= 后的标签变量')
-  expect(modal.findAll('.deploy-option').map((el) => el.text())).toEqual(expect.arrayContaining(['手动设置', '从项目-应用配置的流水线获取']))
+  expect(modal.findAll('.deploy-option').map((el) => el.text())).toEqual(expect.arrayContaining(['手动输入', '从项目-应用配置的流水线获取']))
   const tagInput = modal.get('.tag-input')
   expect(tagInput.attributes('maxlength')).toBe('12')
   expect(tagInput.attributes('placeholder')).toBe('<char>YYYYMMDD-NN')
@@ -271,7 +271,7 @@ it('validates manual TAG and saves pipeline application TAG selection', async ()
   await flushPromises()
   expect(api.createStackService).not.toHaveBeenCalled()
   expect(modal.text()).toContain('请选择从项目-应用配置的流水线获取的应用')
-  await modal.get('.ss-tag-block .app-select__trigger').trigger('click')
+  await modal.get('.ss-tag-values .app-select__trigger').trigger('click')
   await flushPromises()
   const option = new DOMWrapper(document.body).findAll('.app-select__option').find((el) => el.text() === 'commuser-gvnr')
   expect(option).toBeTruthy()
@@ -281,6 +281,91 @@ it('validates manual TAG and saves pipeline application TAG selection', async ()
   await flushPromises()
   expect(api.createStackService).toHaveBeenCalledWith(
     expect.objectContaining({ name: 'pipeline-app', tagMode: 'pipeline', tagValue: '', tagAppId: 'app-1', tagAppLabel: 'commuser-gvnr' }),
+    expect.any(Object),
+  )
+})
+
+it('supports multi-service independent TAG variables for manual and pipeline modes', async () => {
+  const w = view()
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '新增Stack服务')!.trigger('click')
+  await flushPromises()
+  let modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  await modal.findAll('input[type="text"]')[0]!.setValue('multi-tag')
+  await modal.get('textarea').setValue('services:\n  be:\n    image: reg/buzi/gvnr/be:${TAG1}\n    replicas: {{ svc_replicas }}\n  fe:\n    image: reg/buzi/gvnr/fe:${TAG2}\n')
+  await modal.get('.tag-multi-check input').setValue(true)
+  await flushPromises()
+  let rows = modal.findAll('.ss-tag-value-row')
+  expect(rows).toHaveLength(2)
+  expect(rows[0]!.text()).toContain('手动输入 ${TAG1}')
+  expect(rows[1]!.text()).toContain('手动输入 ${TAG2}')
+  // read-template mode still derives variables from the read template content.
+  await modal.findAll('label.deploy-option').find((el) => el.text() === '读取模板')!.get('input').setValue(true)
+  await flushPromises()
+  rows = modal.findAll('.ss-tag-value-row')
+  expect(rows[0]!.text()).toContain('手动输入 ${TAG1}')
+  const tagInputs = modal.findAll('.ss-tag-value-row .tag-input')
+  await tagInputs[0]!.setValue('a20261228-01')
+  await tagInputs[1]!.setValue('b20261228-02')
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createStackService).toHaveBeenCalledWith(
+    expect.objectContaining({
+      name: 'multi-tag',
+      multiTag: true,
+      tagMode: 'manual',
+      tagBindings: [
+        { name: 'TAG1', value: 'a20261228-01', appId: '', appLabel: '' },
+        { name: 'TAG2', value: 'b20261228-02', appId: '', appLabel: '' },
+      ],
+    }),
+    expect.any(Object),
+  )
+
+  vi.mocked(api.createStackService).mockClear()
+  vi.mocked(api.listStackServiceTagApplications).mockResolvedValue([
+    { id: 'app-1', label: 'commuser-gvnr' },
+    { id: 'app-2', label: 'commuser-other' },
+  ])
+  await w.findAll('button').find((b) => b.text() === '新增Stack服务')!.trigger('click')
+  await flushPromises()
+  modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  await modal.findAll('input[type="text"]')[0]!.setValue('multi-pipeline')
+  await modal.get('textarea').setValue('services:\n  be:\n    image: reg/buzi/gvnr/be:${TAG1}\n  fe:\n    image: reg/buzi/gvnr/fe:${TAG2}\n    replicas: {{ svc_replicas }}\n')
+  await modal.get('.tag-multi-check input').setValue(true)
+  await modal.findAll('label.deploy-option').find((el) => el.text() === '从项目-应用配置的流水线获取')!.get('input').setValue(true)
+  await flushPromises()
+  expect(api.listStackServiceTagApplications).toHaveBeenCalledWith('s2', expect.any(Object))
+  rows = modal.findAll('.ss-tag-value-row')
+  expect(rows).toHaveLength(2)
+  expect(rows[0]!.text()).toContain('选择 ${TAG1} 对应的应用')
+  expect(rows[1]!.text()).toContain('选择 ${TAG2} 对应的应用')
+  expect(rows[0]!.findAll('.app-select__trigger')).toHaveLength(1)
+  expect(rows[1]!.findAll('.app-select__trigger')).toHaveLength(1)
+
+  const pickApp = async (index: number, label: string) => {
+    const current = modal.findAll('.ss-tag-value-row')[index]!
+    await current.get('.app-select__trigger').trigger('click')
+    await flushPromises()
+    const option = new DOMWrapper(document.body).findAll('.app-select__option').find((el) => el.text() === label)
+    expect(option).toBeTruthy()
+    await option!.trigger('click')
+    await flushPromises()
+  }
+  await pickApp(0, 'commuser-gvnr')
+  await pickApp(1, 'commuser-other')
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createStackService).toHaveBeenCalledWith(
+    expect.objectContaining({
+      name: 'multi-pipeline',
+      multiTag: true,
+      tagMode: 'pipeline',
+      tagBindings: [
+        { name: 'TAG1', value: '', appId: 'app-1', appLabel: 'commuser-gvnr' },
+        { name: 'TAG2', value: '', appId: 'app-2', appLabel: 'commuser-other' },
+      ],
+    }),
     expect.any(Object),
   )
 })

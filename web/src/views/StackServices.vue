@@ -22,6 +22,7 @@ import {
   type StackServiceScaleInfo,
   type StackServiceScaleNode,
   type StackServiceTagApplication,
+  type StackServiceTagBinding,
   type StackServiceTagMode,
   type StackServiceTemplateMode,
 } from '../api/stackServices'
@@ -198,6 +199,8 @@ const form = ref({
   tagValue: '',
   tagAppId: '',
   tagAppLabel: '',
+  multiTag: false,
+  tagBindings: [] as StackServiceTagBinding[],
 })
 const formErrors = ref({
   name: '',
@@ -208,6 +211,77 @@ const formErrors = ref({
   replicas: '',
   tagValue: '',
   tagAppId: '',
+  tagBindings: '',
+})
+const templateTagVariables = computed(() => {
+  const vars: string[] = []
+  const seen = new Set<string>()
+  const re = /\$\{TAG(\d+)\}/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(form.value.template))) {
+    const name = `TAG${match[1]}`
+    if (!seen.has(name)) {
+      seen.add(name)
+      vars.push(name)
+    }
+  }
+  return vars
+})
+
+function syncMultiTagBindings(): void {
+  const current = form.value.tagBindings
+  const byName = new Map(current.map((item) => [item.name, item]))
+  const next = templateTagVariables.value.map((name) => {
+    const existing = byName.get(name)
+    return existing ? { ...existing, name } : { name, value: '', appId: '', appLabel: '' }
+  })
+  const same =
+    next.length === current.length &&
+    next.every((item, index) => {
+      const old = current[index]
+      return old && old.name === item.name && old.value === item.value && old.appId === item.appId && old.appLabel === item.appLabel
+    })
+  if (!same) form.value.tagBindings = next
+}
+
+function tagBindingVar(name: string): string {
+  return '$' + '{' + name + '}'
+}
+
+function multiTagAppOptions(binding: StackServiceTagBinding) {
+  const options = tagApplications.value.map((item) => ({ value: item.id, label: item.label }))
+  if (binding.appId && !options.some((item) => item.value === binding.appId)) {
+    options.unshift({ value: binding.appId, label: binding.appLabel || binding.appId })
+  }
+  return options
+}
+
+function onMultiTagChanged(): void {
+  formErrors.value.tagBindings = ''
+  if (form.value.multiTag) {
+    syncMultiTagBindings()
+    if (form.value.tagMode === 'pipeline') void loadTagApplications()
+  }
+}
+
+function updateBindingValue(name: string, event: Event): void {
+  const value = (event.target as HTMLInputElement).value
+  const binding = form.value.tagBindings.find((item) => item.name === name)
+  if (binding) binding.value = value
+  formErrors.value.tagBindings = ''
+}
+
+function updateBindingApp(name: string, appId: string): void {
+  const binding = form.value.tagBindings.find((item) => item.name === name)
+  if (!binding) return
+  const option = tagApplications.value.find((item) => item.id === appId)
+  binding.appId = appId
+  binding.appLabel = option?.label ?? ''
+  formErrors.value.tagBindings = ''
+}
+
+watch(templateTagVariables, () => {
+  if (form.value.multiTag) syncMultiTagBindings()
 })
 const tagApplications = ref<StackServiceTagApplication[]>([])
 const tagApplicationsLoading = ref(false)
@@ -260,7 +334,9 @@ async function loadTagApplications(force = false): Promise<void> {
 function onTagModeChanged(): void {
   formErrors.value.tagValue = ''
   formErrors.value.tagAppId = ''
+  formErrors.value.tagBindings = ''
   if (form.value.tagMode === 'pipeline') void loadTagApplications()
+  if (form.value.multiTag) syncMultiTagBindings()
 }
 const deployRepoOptions = computed(() =>
   deployRepos.value.map((repo) => ({
@@ -310,6 +386,11 @@ function onServerChanged(): void {
   form.value.tagAppId = ''
   form.value.tagAppLabel = ''
   formErrors.value.tagAppId = ''
+  formErrors.value.tagBindings = ''
+  for (const binding of form.value.tagBindings) {
+    binding.appId = ''
+    binding.appLabel = ''
+  }
   tagApplications.value = []
   tagApplicationsServerId = ''
   if (form.value.tagMode === 'pipeline') void loadTagApplications(true)
@@ -325,7 +406,17 @@ function onDeployRepoChanged(): void {
 }
 
 function clearErrors(): void {
-  formErrors.value = { name: '', template: '', serverId: '', scriptPaths: '', envScriptPaths: '', replicas: '', tagValue: '', tagAppId: '' }
+  formErrors.value = {
+    name: '',
+    template: '',
+    serverId: '',
+    scriptPaths: '',
+    envScriptPaths: '',
+    replicas: '',
+    tagValue: '',
+    tagAppId: '',
+    tagBindings: '',
+  }
 }
 
 function openAddModal(): void {
@@ -348,6 +439,8 @@ function openAddModal(): void {
     tagValue: '',
     tagAppId: '',
     tagAppLabel: '',
+    multiTag: false,
+    tagBindings: [],
   }
   resetSwarmNodes()
   pickerOpen.value = false
@@ -382,10 +475,13 @@ function openCopyModal(item: StackServiceRecord): void {
     tagValue: item.tagMode === 'manual' ? (item.tagValue ?? '') : '',
     tagAppId: item.tagMode === 'pipeline' ? (item.tagAppId ?? '') : '',
     tagAppLabel: item.tagMode === 'pipeline' ? (item.tagAppLabel ?? '') : '',
+    multiTag: item.multiTag === true,
+    tagBindings: (item.tagBindings ?? []).map((binding) => ({ ...binding })),
   }
   resetSwarmNodes()
   pickerOpen.value = false
   syncDefaultDeployRepo(false)
+  if (form.value.multiTag) syncMultiTagBindings()
   tagApplications.value = []
   tagApplicationsServerId = ''
   tagApplicationsError.value = ''
@@ -421,10 +517,13 @@ function openEditModal(item: StackServiceRecord): void {
     tagValue: item.tagMode === 'manual' ? (item.tagValue ?? '') : '',
     tagAppId: item.tagMode === 'pipeline' ? (item.tagAppId ?? '') : '',
     tagAppLabel: item.tagMode === 'pipeline' ? (item.tagAppLabel ?? '') : '',
+    multiTag: item.multiTag === true,
+    tagBindings: (item.tagBindings ?? []).map((binding) => ({ ...binding })),
   }
   resetSwarmNodes()
   pickerOpen.value = false
   syncDefaultDeployRepo(false)
+  if (form.value.multiTag) syncMultiTagBindings()
   tagApplications.value = []
   tagApplicationsServerId = ''
   tagApplicationsError.value = ''
@@ -500,7 +599,26 @@ function validateForm(): boolean {
     formErrors.value.serverId = t('stackServices.errServerRequired')
     ok = false
   }
-  if (form.value.tagMode === 'manual') {
+  if (form.value.multiTag) {
+    syncMultiTagBindings()
+    if (form.value.tagMode === 'manual') {
+      for (const binding of form.value.tagBindings) {
+        if (!validManualTag((binding.value ?? '').trim())) {
+          formErrors.value.tagBindings = t('stackServices.errTagFormatVar', { var: tagBindingVar(binding.name) })
+          ok = false
+          break
+        }
+      }
+    } else if (form.value.tagMode === 'pipeline') {
+      for (const binding of form.value.tagBindings) {
+        if (!binding.appId) {
+          formErrors.value.tagBindings = t('stackServices.errTagAppVarRequired', { var: tagBindingVar(binding.name) })
+          ok = false
+          break
+        }
+      }
+    }
+  } else if (form.value.tagMode === 'manual') {
     const tag = form.value.tagValue.trim()
     if (!validManualTag(tag)) {
       formErrors.value.tagValue = t('stackServices.errTagFormat')
@@ -533,6 +651,17 @@ function buildStackServiceInput(): StackServiceInput {
   const scriptPaths = form.value.scriptPaths.map((p) => p.trim()).filter(Boolean)
   const tagMode = form.value.tagMode
   const selectedTagApp = tagApplications.value.find((item) => item.id === form.value.tagAppId)
+  const multiTag = form.value.multiTag
+  const tagBindings = multiTag
+    ? templateTagVariables.value.map((name) => {
+        const binding = form.value.tagBindings.find((item) => item.name === name) ?? { name }
+        if (tagMode === 'manual') {
+          return { name, value: (binding.value ?? '').trim(), appId: '', appLabel: '' }
+        }
+        const option = tagApplications.value.find((item) => item.id === (binding.appId ?? ''))
+        return { name, value: '', appId: binding.appId ?? '', appLabel: option?.label ?? binding.appLabel ?? '' }
+      })
+    : []
   return {
     name: form.value.name.trim(),
     purpose: form.value.purpose.trim(),
@@ -548,9 +677,11 @@ function buildStackServiceInput(): StackServiceInput {
     scriptPaths,
     envScriptPaths: form.value.envScriptPaths.map((p) => p.trim()).filter(Boolean),
     tagMode,
-    tagValue: tagMode === 'manual' ? form.value.tagValue.trim() : '',
-    tagAppId: tagMode === 'pipeline' ? form.value.tagAppId : '',
-    tagAppLabel: tagMode === 'pipeline' ? (selectedTagApp?.label ?? form.value.tagAppLabel) : '',
+    tagValue: !multiTag && tagMode === 'manual' ? form.value.tagValue.trim() : '',
+    tagAppId: !multiTag && tagMode === 'pipeline' ? form.value.tagAppId : '',
+    tagAppLabel: !multiTag && tagMode === 'pipeline' ? (selectedTagApp?.label ?? form.value.tagAppLabel) : '',
+    multiTag,
+    tagBindings,
   }
 }
 
@@ -1459,6 +1590,20 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
                     @click="openFilePicker('template')"
                   >{{ t('stackServices.readTemplate') }}</button>
                 </div>
+                <div class="ss-deploy-script-group">
+                  <span class="field-label ss-inline-label">{{ t('stackServices.fieldDeployScript') }}</span>
+                  <div class="deploy-options">
+                    <label
+                      v-for="opt in deployScriptOptions"
+                      :key="opt.value"
+                      class="deploy-option"
+                      :class="{ 'deploy-option--active': form.deployScript === opt.value }"
+                    >
+                      <input v-model="form.deployScript" type="radio" name="deployScript" :value="opt.value" @change="onDeployScriptChanged" />
+                      <span class="mono">{{ opt.label }}</span>
+                    </label>
+                  </div>
+                </div>
               </div>
               <p class="field-hint template-hint">
                 <span>{{ templateHint }}</span>
@@ -1474,21 +1619,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
               <span v-if="formErrors.template" class="field-error">{{ formErrors.template }}</span>
             </div>
 
-            <div class="ss-row ss-row--inline ss-deploy-script-row">
-              <div class="ss-deploy-script-group">
-                <span class="field-label ss-inline-label">{{ t('stackServices.fieldDeployScript') }}</span>
-                <div class="deploy-options">
-                  <label
-                    v-for="opt in deployScriptOptions"
-                    :key="opt.value"
-                    class="deploy-option"
-                    :class="{ 'deploy-option--active': form.deployScript === opt.value }"
-                  >
-                    <input v-model="form.deployScript" type="radio" name="deployScript" :value="opt.value" @change="onDeployScriptChanged" />
-                    <span class="mono">{{ opt.label }}</span>
-                  </label>
-                </div>
-              </div>
+            <div class="ss-tag-row">
               <div class="ss-tag-block">
                 <span class="ss-tag-text">
                   <span class="field-label">{{ t('stackServices.fieldTag') }}</span>
@@ -1499,43 +1630,89 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
                     <input v-model="form.tagMode" type="radio" name="tagMode" value="manual" @change="onTagModeChanged" />
                     <span>{{ t('stackServices.tagModeManual') }}</span>
                   </label>
-                  <template v-if="form.tagMode === 'manual'">
-                    <span class="ss-tag-inline-label">{{ t('stackServices.tagManualInput') }}</span>
+                  <label class="deploy-option" :class="{ 'deploy-option--active': form.tagMode === 'pipeline' }">
+                    <input v-model="form.tagMode" type="radio" name="tagMode" value="pipeline" @change="onTagModeChanged" />
+                    <span>{{ t('stackServices.tagModePipeline') }}</span>
+                  </label>
+                  <label class="tag-multi-check">
+                    <input v-model="form.multiTag" type="checkbox" @change="onMultiTagChanged" />
+                    <span>{{ t('stackServices.tagMultiLabel') }}</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+            <div class="ss-tag-values">
+              <template v-if="!form.multiTag">
+                <div v-if="form.tagMode === 'manual'" class="ss-tag-value-row">
+                  <span class="ss-tag-inline-label">{{ t('stackServices.tagManualInput') }}</span>
+                  <input
+                    v-model="form.tagValue"
+                    class="field-input tag-input"
+                    type="text"
+                    maxlength="12"
+                    :placeholder="t('stackServices.tagManualPlaceholder')"
+                    autocomplete="off"
+                    @input="formErrors.tagValue = ''"
+                  />
+                </div>
+                <div v-else class="ss-tag-value-row">
+                  <span class="ss-tag-inline-label">{{ t('stackServices.tagSelectAppSingle') }}</span>
+                  <div class="tag-app-select-wrap">
+                    <AppSelect
+                      v-model="form.tagAppId"
+                      :options="tagAppOptions"
+                      :placeholder="tagApplicationsLoading ? t('stackServices.tagAppsLoading') : t('stackServices.tagSelectApp')"
+                      min-width="0"
+                      portal
+                      @change="formErrors.tagAppId = ''"
+                    />
+                  </div>
+                  <span
+                    v-if="!tagApplicationsLoading && !tagApplicationsError && tagApplications.length === 0"
+                    class="field-hint tag-apps-empty"
+                  >{{ t('stackServices.tagAppsEmpty') }}</span>
+                </div>
+              </template>
+              <template v-else>
+                <p v-if="templateTagVariables.length === 0" class="field-hint tag-no-vars">{{ t('stackServices.tagNoVars') }}</p>
+                <template v-else-if="form.tagMode === 'manual'">
+                  <div v-for="binding in form.tagBindings" :key="binding.name" class="ss-tag-value-row">
+                    <span class="ss-tag-inline-label">{{ t('stackServices.tagManualInputVar', { var: tagBindingVar(binding.name) }) }}</span>
                     <input
-                      v-model="form.tagValue"
+                      :value="binding.value ?? ''"
                       class="field-input tag-input"
                       type="text"
                       maxlength="12"
                       :placeholder="t('stackServices.tagManualPlaceholder')"
                       autocomplete="off"
-                      @input="formErrors.tagValue = ''"
+                      @input="updateBindingValue(binding.name, $event)"
                     />
-                  </template>
-                  <label class="deploy-option" :class="{ 'deploy-option--active': form.tagMode === 'pipeline' }">
-                    <input v-model="form.tagMode" type="radio" name="tagMode" value="pipeline" @change="onTagModeChanged" />
-                    <span>{{ t('stackServices.tagModePipeline') }}</span>
-                  </label>
-                  <template v-if="form.tagMode === 'pipeline'">
+                  </div>
+                </template>
+                <template v-else>
+                  <div v-for="binding in form.tagBindings" :key="binding.name" class="ss-tag-value-row">
+                    <span class="ss-tag-inline-label">{{ t('stackServices.tagSelectAppVar', { var: tagBindingVar(binding.name) }) }}</span>
                     <div class="tag-app-select-wrap">
                       <AppSelect
-                        v-model="form.tagAppId"
-                        :options="tagAppOptions"
+                        :model-value="binding.appId ?? ''"
+                        :options="multiTagAppOptions(binding)"
                         :placeholder="tagApplicationsLoading ? t('stackServices.tagAppsLoading') : t('stackServices.tagSelectApp')"
                         min-width="0"
                         portal
-                        @change="formErrors.tagAppId = ''"
+                        @update:model-value="updateBindingApp(binding.name, $event)"
                       />
                     </div>
-                    <span
-                      v-if="!tagApplicationsLoading && !tagApplicationsError && tagApplications.length === 0"
-                      class="field-hint tag-apps-empty"
-                    >{{ t('stackServices.tagAppsEmpty') }}</span>
-                  </template>
-                </div>
-              </div>
+                  </div>
+                  <span
+                    v-if="!tagApplicationsLoading && !tagApplicationsError && tagApplications.length === 0"
+                    class="field-hint tag-apps-empty"
+                  >{{ t('stackServices.tagAppsEmpty') }}</span>
+                </template>
+              </template>
             </div>
             <span v-if="formErrors.tagValue" class="field-error">{{ formErrors.tagValue }}</span>
             <span v-if="formErrors.tagAppId" class="field-error">{{ formErrors.tagAppId }}</span>
+            <span v-if="formErrors.tagBindings" class="field-error">{{ formErrors.tagBindings }}</span>
             <span v-if="tagApplicationsError" class="field-error">{{ tagApplicationsError }}</span>
 
             <div class="ss-row ss-row--inline ss-script-row">
@@ -2180,19 +2357,21 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
 .ss-row--inline {
   gap: 10px;
 }
-.ss-deploy-script-row {
-  flex-wrap: nowrap;
-  row-gap: 8px;
-  gap: 18px;
-  align-items: center;
-  overflow-x: auto;
-}
 .ss-deploy-script-group {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
   flex: 0 0 auto;
+}
+.template-mode-row .ss-deploy-script-group {
+  margin-left: auto;
+}
+.ss-tag-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
 }
 .ss-tag-block {
   display: flex;
@@ -2226,6 +2405,35 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   flex: 0 0 auto;
   white-space: nowrap;
   padding: 5px 8px;
+}
+.tag-multi-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-label);
+  color: var(--color-dim);
+  white-space: nowrap;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.tag-multi-check input {
+  margin: 0;
+}
+.ss-tag-values {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.ss-tag-value-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.tag-no-vars {
+  margin: 0;
 }
 .ss-tag-inline-label {
   font-size: var(--text-label);
@@ -2273,7 +2481,8 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 .template-mode-radios {
   display: flex;

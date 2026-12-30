@@ -9,6 +9,13 @@ export interface StackServiceTagApplication {
   label: string
 }
 
+export interface StackServiceTagBinding {
+  name: string
+  value?: string
+  appId?: string
+  appLabel?: string
+}
+
 export interface StackServiceRecord {
   id: string
   name: string
@@ -28,6 +35,8 @@ export interface StackServiceRecord {
   tagValue?: string
   tagAppId?: string
   tagAppLabel?: string
+  multiTag?: boolean
+  tagBindings?: StackServiceTagBinding[]
   createdAt: string
   updatedAt: string
 }
@@ -50,6 +59,8 @@ export interface StackServiceInput {
   tagValue?: string
   tagAppId?: string
   tagAppLabel?: string
+  multiTag?: boolean
+  tagBindings?: StackServiceTagBinding[]
 }
 
 export type StackServiceActionKind = 'push' | 'validate' | 'deploy'

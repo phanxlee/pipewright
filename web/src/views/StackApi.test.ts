@@ -360,9 +360,9 @@ it('groups services by stack name with a single expand control and combined task
   expect(parentRows[0]!.text()).toContain('gvnr_be')
   expect(parentRows[1]!.text()).toContain('gvnr_fe')
   expect(parentRows[2]!.text()).toContain('other_be')
-  expect(parentRows[0]!.get('.stack-expand').exists()).toBe(true)
-  expect(parentRows[1]!.find('.stack-expand').exists()).toBe(false)
-  expect(parentRows[2]!.get('.stack-expand').exists()).toBe(true)
+  expect(parentRows[0]!.element.querySelector('.stack-expand')).not.toBeNull()
+  expect(parentRows[1]!.element.querySelector('.stack-expand')).toBeNull()
+  expect(parentRows[2]!.element.querySelector('.stack-expand')).not.toBeNull()
   expect(table.findAll('.stack-expand')).toHaveLength(2)
   expect(table.find('.stack-table--sub').exists()).toBe(false)
 

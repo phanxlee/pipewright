@@ -697,7 +697,7 @@ func TestStackServiceTagApplicationsAndDeployTagReplacement(t *testing.T) {
 		t.Fatalf("manual deploy failed: %+v %s", out, deployBody)
 	}
 	pipe := dialer.calls[len(dialer.calls)-1][2]
-	if !strings.Contains(pipe, "awk -v tag=") || !strings.Contains(pipe, "a20261228-01") || !strings.Contains(pipe, "/^[[:space:]]*TAG=/") || !strings.Contains(pipe, "/home/buzi/stack/comm/app/deploy.sh start") {
+	if !strings.Contains(pipe, "awk -v name=") || !strings.Contains(pipe, "TAG") || !strings.Contains(pipe, "a20261228-01") || !strings.Contains(pipe, `(export[[:space:]]+)?`) || !strings.Contains(pipe, "/home/buzi/stack/comm/app/deploy.sh start") {
 		t.Fatalf("manual deploy script missing TAG replacement: %s", pipe)
 	}
 
@@ -724,7 +724,78 @@ func TestStackServiceTagApplicationsAndDeployTagReplacement(t *testing.T) {
 		t.Fatalf("pipeline deploy failed: %+v %s", out, pipelineBody)
 	}
 	pipe = dialer.calls[len(dialer.calls)-1][2]
-	if !strings.Contains(pipe, "awk -v tag=") || !strings.Contains(pipe, "p20260102-09") || strings.Contains(pipe, "p20260101-01") {
+	if !strings.Contains(pipe, "awk -v name=") || !strings.Contains(pipe, "p20260102-09") || strings.Contains(pipe, "p20260101-01") {
 		t.Fatalf("pipeline deploy did not use latest check_image tag: %s", pipe)
+	}
+
+	// multi-service independent tags: manual values are persisted per variable in the record row.
+	multiUpdate, _ := json.Marshal(map[string]any{
+		"name": "comm-app", "template": "services:\n  be:\n    image: reg/buzi/gvnr/be:${TAG1}\n  fe:\n    image: reg/buzi/gvnr/fe:${TAG2}\n", "serverId": stackServerID,
+		"deployScript": "deploy.sh", "replicas": "1", "tagMode": "manual", "multiTag": true,
+		"tagBindings": []map[string]any{
+			{"name": "TAG1", "value": "a20261229-01"},
+			{"name": "TAG2", "value": "b20261229-02"},
+		},
+	})
+	resp = doJSON(t, clientHTTP, http.MethodPut, srv.URL+"/api/stack-services/"+rec.ID, csrf, string(multiUpdate))
+	multiRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var multiRec stackServiceRecord
+	_ = json.Unmarshal(multiRaw, &multiRec)
+	if resp.StatusCode != http.StatusOK || !multiRec.MultiTag || len(multiRec.TagBindings) != 2 ||
+		multiRec.TagBindings[0].Name != "TAG1" || multiRec.TagBindings[0].Value != "a20261229-01" ||
+		multiRec.TagBindings[1].Name != "TAG2" || multiRec.TagBindings[1].Value != "b20261229-02" {
+		t.Fatalf("multi manual tag not persisted: status=%d out=%+v raw=%s", resp.StatusCode, multiRec, multiRaw)
+	}
+	dialer.calls = nil
+	resp = doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/"+rec.ID+"/action", csrf, `{"action":"deploy"}`)
+	multiDeployRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	out = stackServiceDefActionDTO{}
+	_ = json.Unmarshal(multiDeployRaw, &out)
+	if !out.OK {
+		t.Fatalf("multi manual deploy failed: %+v %s", out, multiDeployRaw)
+	}
+	pipe = dialer.calls[len(dialer.calls)-1][2]
+	for _, want := range []string{"-v name=", "TAG1", "a20261229-01", "TAG2", "b20261229-02"} {
+		if !strings.Contains(pipe, want) {
+			t.Fatalf("multi manual deploy script missing %q: %s", want, pipe)
+		}
+	}
+
+	// multi pipeline tags: each variable resolves from its own selected application's latest check_image tag.
+	exec(`INSERT INTO pipeline_runs(id,project_id,status,created_at) VALUES('run-other','app-other','success','2026-01-03T00:00:00Z')`)
+	exec(`INSERT INTO run_artifacts(id,run_id,type,name,reference,size_bytes,metadata_json,created_at) VALUES('art-other','run-other','image','be','reg/buzi/other/be:new',0,?,?)`, `{"registryChecked":true,"tag":"q20260103-03"}`, "2026-01-03T00:00:00Z")
+	multiPipeline, _ := json.Marshal(map[string]any{
+		"name": "comm-app", "template": "services:\n  be:\n    image: reg/buzi/gvnr/be:${TAG1}\n  fe:\n    image: reg/buzi/gvnr/fe:${TAG2}\n", "serverId": stackServerID,
+		"deployScript": "deploy.sh", "replicas": "1", "tagMode": "pipeline", "multiTag": true,
+		"tagBindings": []map[string]any{
+			{"name": "TAG1", "appId": "app-gvnr", "appLabel": "stale"},
+			{"name": "TAG2", "appId": "app-other", "appLabel": "stale"},
+		},
+	})
+	resp = doJSON(t, clientHTTP, http.MethodPut, srv.URL+"/api/stack-services/"+rec.ID, csrf, string(multiPipeline))
+	multiPipeRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	multiRec = stackServiceRecord{}
+	_ = json.Unmarshal(multiPipeRaw, &multiRec)
+	if resp.StatusCode != http.StatusOK || len(multiRec.TagBindings) != 2 ||
+		multiRec.TagBindings[0].AppLabel != "buzi-gvnr" || multiRec.TagBindings[1].AppLabel != "buzi-other" {
+		t.Fatalf("multi pipeline tag not canonicalized: status=%d out=%+v raw=%s", resp.StatusCode, multiRec, multiPipeRaw)
+	}
+	dialer.calls = nil
+	resp = doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/"+rec.ID+"/action", csrf, `{"action":"deploy"}`)
+	multiPipeDeployRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	out = stackServiceDefActionDTO{}
+	_ = json.Unmarshal(multiPipeDeployRaw, &out)
+	if !out.OK {
+		t.Fatalf("multi pipeline deploy failed: %+v %s", out, multiPipeDeployRaw)
+	}
+	pipe = dialer.calls[len(dialer.calls)-1][2]
+	for _, want := range []string{"TAG1", "p20260102-09", "TAG2", "q20260103-03"} {
+		if !strings.Contains(pipe, want) {
+			t.Fatalf("multi pipeline deploy script missing %q: %s", want, pipe)
+		}
 	}
 }
