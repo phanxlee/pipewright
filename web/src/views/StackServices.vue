@@ -2130,6 +2130,10 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   color: var(--color-danger, #d4503e);
   border-color: color-mix(in oklch, var(--color-danger, #d4503e) 45%, var(--color-border));
 }
+.btn-primary.btn-danger {
+  color: #ffffff;
+  border-color: var(--color-primary);
+}
 .btn-action--primary {
   color: var(--color-primary);
   border-color: var(--color-primary);

@@ -148,7 +148,16 @@ fi
 
 # =================================== start ===================================
 if [ "$ACTION" = start ]; then
-  log INFO "start: stack=$STACK_NAME tag=$TAG 副本=${app_replicas:-?} 端口=${listenPort:-?} 版本(${appVersion:-无})"
+  TAG_DISPLAY=""
+  if [ "$COMPOSE_TAG_VARS" = "TAG" ] && [ -n "${TAG:-}" ]; then
+    TAG_DISPLAY="${TAG:-}"
+  else
+    for _tag_var in $COMPOSE_TAG_VARS; do
+      _tag_val="${!_tag_var:-}"
+      TAG_DISPLAY="${TAG_DISPLAY:+$TAG_DISPLAY, }${_tag_var}=${_tag_val}"
+    done
+  fi
+  log INFO "start: stack=$STACK_NAME tag=$TAG_DISPLAY 副本=${app_replicas:-?} 端口=${listenPort:-?} 版本(${appVersion:-无})"
 
   # 部署前判"同 tag 重发": 只比 tag, 不在脚本里复制 compose 的镜像仓库路径(仓库名以 compose 为唯一真相)。
   # 注: --filter name= 是前缀匹配; 若将来存在以 ${STACK_NAME}_ 开头的其它 stack, 判定会偏保守(最多多打一条 WARN)。
@@ -161,10 +170,17 @@ if [ "$ACTION" = start ]; then
         log INFO "stack $STACK_NAME 尚无服务, 本次为首次创建"
         ;;
       1)
-        if [ "$pre" = "$TAG" ]; then
-          log WARN "运行中镜像 tag 已是 $TAG: Swarm 视为无变更、不会滚动。需强制重来请 stop 后再 start(会有完整停机窗口)"
+        tag_matches=0
+        for _tag_var in $COMPOSE_TAG_VARS; do
+          if [ "$pre" = "${!_tag_var:-}" ]; then
+            tag_matches=1
+            break
+          fi
+        done
+        if [ "$tag_matches" = 1 ]; then
+          log WARN "运行中镜像 tag 已是 $pre: Swarm 视为无变更、不会滚动。需强制重来请 stop 后再 start(会有完整停机窗口)"
         else
-          log INFO "本次将滚动: 运行中 tag=$pre -> $TAG"
+          log INFO "本次将滚动: 运行中 tag=$pre -> $TAG_DISPLAY"
         fi
         ;;
       *)
@@ -179,7 +195,7 @@ if [ "$ACTION" = start ]; then
   if ! "${DOCKER[@]}" stack config -c "$COMPOSE" 2>>"$LOG_FILE" \
        | "${DOCKER[@]}" stack deploy --with-registry-auth -c - "$STACK_NAME" 2>>"$LOG_FILE" \
        | tee -a "$LOG_FILE" >&2; then
-    die "stack deploy 失败(原因见 $LOG_FILE 末尾): stack=$STACK_NAME tag=$TAG"
+    die "stack deploy 失败(原因见 $LOG_FILE 末尾): stack=$STACK_NAME tag=$TAG_DISPLAY"
   fi
 
   dk_q stack services "$STACK_NAME" 2>>"$LOG_FILE" | tee -a "$LOG_FILE" >&2 || true
