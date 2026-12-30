@@ -253,6 +253,55 @@ function tagBindingVar(name: string): string {
   return '$' + '{' + name + '}'
 }
 
+// 从 compose 模板中建立 `${TAG<n>}` -> compose service 名称映射(用于列表“标签”列展示)。
+function composeServiceTagMap(template: string): Record<string, string> {
+  const map: Record<string, string> = {}
+  const lines = (template || '').replace(/\r\n?/g, '\n').split('\n')
+  let inServices = false
+  let serviceIndent = -1
+  let currentService = ''
+  for (const raw of lines) {
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const indent = raw.length - raw.trimStart().length
+    if (!inServices) {
+      if (indent === 0 && /^services\s*:\s*(#.*)?$/.test(trimmed)) inServices = true
+      continue
+    }
+    if (indent === 0) break
+    if (serviceIndent < 0) serviceIndent = indent
+    if (indent === serviceIndent && /^[A-Za-z0-9_.-]+\s*:\s*(#.*)?$/.test(trimmed)) {
+      currentService = trimmed.replace(/\s*:\s*(#.*)?$/, '')
+      continue
+    }
+    if (!currentService) continue
+    const re = /\$\{TAG(\d+)\}/g
+    let match: RegExpExecArray | null
+    while ((match = re.exec(trimmed))) {
+      const name = `TAG${match[1]}`
+      if (!map[name]) map[name] = currentService
+    }
+  }
+  return map
+}
+
+function stackServiceTagLines(item: StackServiceRecord): Array<{ key: string; text: string }> {
+  if (item.multiTag) {
+    const serviceMap = composeServiceTagMap(item.template)
+    return (item.tagBindings ?? []).map((binding, index) => {
+      const service = serviceMap[binding.name] ?? binding.name
+      const value = binding.value || binding.appLabel || ''
+      return { key: `${binding.name}-${index}`, text: `${service}:${value || '—'}` }
+    })
+  }
+  const value = item.tagMode === 'manual'
+    ? (item.tagValue ?? '')
+    : item.tagMode === 'pipeline'
+      ? (item.tagAppLabel || item.tagAppId || '')
+      : ''
+  return value ? [{ key: 'TAG', text: value }] : []
+}
+
 function multiTagAppOptions(binding: StackServiceTagBinding) {
   const options = tagApplications.value.map((item) => ({ value: item.id, label: item.label }))
   if (binding.appId && !options.some((item) => item.value === binding.appId)) {
@@ -608,7 +657,13 @@ function validateForm(): boolean {
     syncMultiTagBindings()
     if (form.value.tagMode === 'manual') {
       for (const binding of form.value.tagBindings) {
-        if (!validManualTag((binding.value ?? '').trim())) {
+        const value = (binding.value ?? '').trim()
+        if (!value) {
+          formErrors.value.tagBindings = t('stackServices.errTagVarRequired', { var: tagBindingVar(binding.name) })
+          ok = false
+          break
+        }
+        if (!validManualTag(value)) {
           formErrors.value.tagBindings = t('stackServices.errTagFormatVar', { var: tagBindingVar(binding.name) })
           ok = false
           break
@@ -625,7 +680,10 @@ function validateForm(): boolean {
     }
   } else if (form.value.tagMode === 'manual') {
     const tag = form.value.tagValue.trim()
-    if (!validManualTag(tag)) {
+    if (!tag) {
+      formErrors.value.tagValue = t('stackServices.errTagRequired')
+      ok = false
+    } else if (!validManualTag(tag)) {
       formErrors.value.tagValue = t('stackServices.errTagFormat')
       ok = false
     }
@@ -1526,8 +1584,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
               <th>{{ t('stackServices.colName') }}</th>
               <th>{{ t('stackServices.colPurpose') }}</th>
               <th>{{ t('stackServices.colServer') }}</th>
-              <th>{{ t('stackServices.colScriptPackage') }}</th>
-              <th>{{ t('stackServices.colDeployScript') }}</th>
+              <th>{{ t('stackServices.colTag') }}</th>
               <th>{{ t('stackServices.colAction') }}</th>
             </tr>
           </thead>
@@ -1536,8 +1593,12 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
               <td class="mono ss-name">{{ item.name }}</td>
               <td class="ss-purpose">{{ item.purpose }}</td>
               <td>{{ serverLabel(item.serverId) }}</td>
-              <td class="mono">{{ [...(item.scriptPaths ?? []), ...(item.envScriptPaths ?? [])].length ? [...(item.scriptPaths ?? []), ...(item.envScriptPaths ?? [])].join(', ') : item.scriptPackage }}</td>
-              <td class="mono">{{ item.deployScript }}</td>
+              <td class="ss-tags">
+                <div v-if="stackServiceTagLines(item).length" class="ss-tag-list">
+                  <span v-for="line in stackServiceTagLines(item)" :key="line.key" class="ss-table-tag mono">{{ line.text }}</span>
+                </div>
+                <span v-else class="ss-tag-empty">—</span>
+              </td>
               <td class="ss-actions">
                 <button type="button" class="btn-ghost btn-action" data-action="push" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'push')">{{ t('stackServices.actionPush') }}</button>
                 <button type="button" class="btn-ghost btn-action" data-action="validate" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'validate')">{{ t('stackServices.actionValidate') }}</button>
@@ -2219,6 +2280,30 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
 }
 .ss-name {
   font-weight: 600;
+}
+.ss-tags {
+  vertical-align: top;
+}
+.ss-tag-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.ss-table-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: var(--text-micro);
+  line-height: 1.5;
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-line, var(--color-primary));
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.ss-tag-empty {
+  color: var(--color-faint);
 }
 .ss-actions {
   display: flex;

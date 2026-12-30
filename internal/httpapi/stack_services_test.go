@@ -668,9 +668,22 @@ func TestStackServiceTagApplicationsAndDeployTagReplacement(t *testing.T) {
 	// invalid manual tag rejected; invalid project app rejected.
 	if code, _, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
 		"name": "comm-app", "template": "services:/n  app:/n    replicas: {{ svc_replicas }}\n", "serverId": stackServerID,
+		"deployScript": "deploy.sh", "replicas": "1", "tagMode": "manual", "tagValue": "",
+	}); code != http.StatusBadRequest || !strings.Contains(string(raw), "请输入标签") {
+		t.Fatalf("empty manual tag status=%d: %s", code, raw)
+	}
+	if code, _, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "comm-app", "template": "services:/n  app:/n    replicas: {{ svc_replicas }}\n", "serverId": stackServerID,
 		"deployScript": "deploy.sh", "replicas": "1", "tagMode": "manual", "tagValue": "bad-tag",
 	}); code != http.StatusBadRequest {
 		t.Fatalf("invalid manual tag status=%d: %s", code, raw)
+	}
+	if code, _, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "comm-app", "template": "services:\n  be:\n    image: reg:${TAG1}\n  fe:\n    image: reg2:${TAG2}\n    replicas: {{ svc_replicas }}\n", "serverId": stackServerID,
+		"deployScript": "deploy.sh", "replicas": "1", "tagMode": "manual", "multiTag": true,
+		"tagBindings": []map[string]any{{"name": "TAG1", "value": ""}, {"name": "TAG2", "value": "b20261228-02"}},
+	}); code != http.StatusBadRequest || !strings.Contains(string(raw), "请输入标签 TAG1") {
+		t.Fatalf("empty multi tag status=%d: %s", code, raw)
 	}
 	if code, _, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
 		"name": "comm-app", "template": "services:/n  app:/n    replicas: {{ svc_replicas }}\n", "serverId": stackServerID,

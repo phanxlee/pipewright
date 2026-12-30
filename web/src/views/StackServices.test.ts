@@ -162,13 +162,13 @@ it('lists Stack services without showing template and runs row actions', async (
   const w = view()
   await flushPromises()
   const table = w.get('.ss-table')
-  expect(table.findAll('thead th').map((th) => th.text())).toEqual(['Stack 名称', 'Stack 用途', '目标服务器', '脚本包', '部署脚本', 'Action'])
+  expect(table.findAll('thead th').map((th) => th.text())).toEqual(['Stack 名称', 'Stack 用途', '目标服务器', '标签', '执行动作'])
   const row = table.get('tbody tr')
   expect(row.text()).toContain('comm-app')
   expect(row.text()).toContain('订单服务')
   expect(row.text()).toContain('node-2 (192.0.2.2)')
-  expect(row.text()).toContain('deploy.sh')
-  expect(row.text()).toContain('deploy.sh')
+  expect(row.text()).toContain('p20261228-01')
+  expect(row.findAll('.ss-table-tag').map((tag) => tag.text())).toEqual(['p20261228-01'])
   expect(row.text()).not.toContain('<username>')
   const buttonTexts = row.findAll('button').map((b) => b.text())
   expect(buttonTexts).toEqual(expect.arrayContaining(['下发文件到服务控制节点', '校验文件', '部署服务']))
@@ -252,6 +252,10 @@ it('validates manual TAG and saves pipeline application TAG selection', async ()
   expect(tagInput.attributes('placeholder')).toBe('<char>YYYYMMDD-NN')
   await modal.findAll('input[type="text"]')[0]!.setValue('tag-app')
   await modal.get('textarea').setValue('services:\n  app:\n    replicas: {{ svc_replicas }}\n')
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createStackService).not.toHaveBeenCalled()
+  expect(modal.text()).toContain('请输入标签')
   await tagInput.setValue('bad-tag')
   await modal.get('form').trigger('submit')
   await flushPromises()
@@ -313,7 +317,15 @@ it('supports multi-service independent TAG variables for manual and pipeline mod
   rows = modal.findAll('.ss-tag-value-row')
   expect(rows[0]!.text()).toContain('手动输入 ${TAG1}')
   const tagInputs = modal.findAll('.ss-tag-value-row .tag-input')
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createStackService).not.toHaveBeenCalled()
+  expect(modal.text()).toContain('请输入标签 ${TAG1}')
   await tagInputs[0]!.setValue('a20261228-01')
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createStackService).not.toHaveBeenCalled()
+  expect(modal.text()).toContain('请输入标签 ${TAG2}')
   await tagInputs[1]!.setValue('b20261228-02')
   await modal.get('form').trigger('submit')
   await flushPromises()
@@ -376,6 +388,27 @@ it('supports multi-service independent TAG variables for manual and pipeline mod
     }),
     expect.any(Object),
   )
+})
+
+it('renders multi-service tags with service name prefix and one tag per line', async () => {
+  const base = record('svc-multi', 'multi-tag')
+  vi.mocked(api.listStackServices).mockResolvedValueOnce([
+    {
+      ...base,
+      template: 'services:\n  be:\n    image: reg/buzi/gvnr/be:${TAG0}\n    replicas: {{ svc_replicas }}\n  fe:\n    image: reg/buzi/gvnr/fe:${TAG1}\n',
+      multiTag: true,
+      tagMode: 'manual',
+      tagValue: '',
+      tagBindings: [
+        { name: 'TAG0', value: 'p20261228-01' },
+        { name: 'TAG1', value: 'p20261230-01' },
+      ],
+    },
+  ])
+  const w = view()
+  await flushPromises()
+  const tags = w.findAll('.ss-table tbody tr .ss-table-tag').map((el) => el.text())
+  expect(tags).toEqual(['be:p20261228-01', 'fe:p20261230-01'])
 })
 
 it('edits and deletes an existing Stack service', async () => {

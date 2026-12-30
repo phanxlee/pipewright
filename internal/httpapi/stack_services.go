@@ -517,6 +517,9 @@ func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string)
 			seen[b.Name] = true
 			switch in.TagMode {
 			case "manual":
+				if b.Value == "" {
+					return in, "请输入标签 " + b.Name
+				}
 				if !validStackServiceManualTag(b.Value) {
 					return in, "标签 " + b.Name + " 格式非法，应为 <char>YYYYMMDD-NN（一位字母+年月日+两位数字）"
 				}
@@ -551,6 +554,9 @@ func validateStackServiceInput(in stackServiceInput) (stackServiceInput, string)
 			in.TagAppID = ""
 			in.TagAppLabel = ""
 		case "manual":
+			if in.TagValue == "" {
+				return in, "请输入标签"
+			}
 			if !validStackServiceManualTag(in.TagValue) {
 				return in, "标签格式非法，应为 <char>YYYYMMDD-NN（一位字母+年月日+两位数字）"
 			}
