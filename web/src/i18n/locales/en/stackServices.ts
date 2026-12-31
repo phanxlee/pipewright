@@ -70,7 +70,7 @@ export default {
   errTagFormatVar: 'Invalid format for {var}; expected <char>YYYYMMDD-NN (one letter, date, two digits)',
   errTagVarRequired: 'Please enter {var}',
   errTagAppVarRequired: 'Select the application for {var}',
-  fetchSwarmNodes: 'Fetch Docker Swarm Nodes',
+  fetchSwarmNodes: 'Set Service Deployment Instance Node Labels',
   fetchingSwarmNodes: 'Fetching…',
   targetNodesTitle: 'Instance Nodes Set as Service Deployment Targets',
   targetNodesEmpty: 'No instance nodes set as service deployment targets',

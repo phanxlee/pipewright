@@ -15,6 +15,7 @@ package target
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -58,6 +59,10 @@ var (
 	ErrUnreachable = errors.New("target: server unreachable")
 	// ErrInvalidCredential 表示凭据明文不是可用的 SSH 私钥/口令(解析失败)。
 	ErrInvalidCredential = errors.New("target: credential is not a usable ssh key or password")
+	// ErrInvalidHosts 表示 Stack 节点主机列表非法。
+	ErrInvalidHosts = errors.New("target: invalid server hosts")
+	// ErrInvalidPrimaryHost 表示 Stack 节点未选择有效的主操作节点。
+	ErrInvalidPrimaryHost = errors.New("target: invalid primary host")
 )
 
 // DefaultPort 是未显式给定端口时的 SSH 默认端口。
@@ -100,6 +105,8 @@ type Server struct {
 	AppUser string
 	// ShowInStackAPI 是 Docker Stack部署节点在 Stack-API 页默认显示(绿色标签)。
 	ShowInStackAPI bool
+	// Hosts 是 Docker Stack部署节点登记时输入的多个 hostname/IP(按输入顺序去重)。
+	Hosts []string
 	// Managers 是缓存的管理节点状态:host:L|F:R|U,host:L|F:R|U。
 	Managers string
 	// CredentialName 是冗余只读展示名(join credentials),便于列表展示;非持久列。
@@ -118,6 +125,7 @@ type CreateInput struct {
 	Type           string // 为空时默认 vm
 	AppUser        string
 	ShowInStackAPI bool
+	Hosts          []string
 }
 
 // UpdateInput 是更新服务器的入参;指针字段为 nil 表示不修改。
@@ -130,6 +138,7 @@ type UpdateInput struct {
 	Type           *string
 	AppUser        *string
 	ShowInStackAPI *bool
+	Hosts          []string // nil=不修改;非 nil(含空切片)=按传入值更新
 }
 
 // ExecResult 是通用 Exec 的结果(冻结契约;Epic 4/6 消费)。
@@ -189,6 +198,12 @@ type Service interface {
 // 并把 stdin 流式送入远端命令(用于把多个文件写入/目录准备/chmod 合并成一次交互)。
 type StdinExecutor interface {
 	ExecStdin(ctx context.Context, serverID string, cmd []string, stdin io.Reader) (*ExecResult, error)
+}
+
+// HostStdinExecutor 是 target.Service 的可选能力:与 ExecStdin 相同,但使用登记的
+// host(通常为多节点 Stack 中的其它节点)替换 server.Host 作为 SSH 连接地址。
+type HostStdinExecutor interface {
+	ExecStdinHost(ctx context.Context, serverID, host string, cmd []string, stdin io.Reader) (*ExecResult, error)
 }
 
 // Session 是一个双向交互式 SSH/PTY 会话(Story 6.4;FR-18)。
@@ -258,6 +273,110 @@ func New(db *sql.DB, v vault.Vault, dialer SSHDialer) Service {
 
 var reAppUser = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`)
 
+func splitServerHosts(raw []string) ([]string, error) {
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, item := range raw {
+		for _, part := range strings.Split(item, ";") {
+			host := strings.TrimSpace(part)
+			if host == "" {
+				continue
+			}
+			if len(host) > 255 || strings.ContainsAny(host, " \t\r\n") {
+				return nil, ErrInvalidHosts
+			}
+			if !seen[host] {
+				seen[host] = true
+				out = append(out, host)
+			}
+		}
+	}
+	return out, nil
+}
+
+func serverHostContains(hosts []string, host string) bool {
+	for _, item := range hosts {
+		if item == host {
+			return true
+		}
+	}
+	return false
+}
+
+func marshalServerHosts(hosts []string) string {
+	if len(hosts) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(hosts)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func parseServerHosts(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var hosts []string
+	if err := json.Unmarshal([]byte(raw), &hosts); err != nil {
+		return nil
+	}
+	return hosts
+}
+
+func normalizeServerHosts(serverType, host string, rawHosts []string, hostsProvided bool, currentHosts []string) (string, []string, error) {
+	hosts, err := splitServerHosts(rawHosts)
+	if err != nil {
+		return "", nil, err
+	}
+	if serverType != ServerTypeStack {
+		if strings.Contains(host, ";") {
+			return "", nil, ErrInvalidHosts
+		}
+		return host, []string{}, nil
+	}
+	if !hostsProvided {
+		if len(hosts) == 0 && strings.Contains(host, ";") {
+			hosts, err = splitServerHosts([]string{host})
+			if err != nil {
+				return "", nil, err
+			}
+			host = ""
+		} else if len(hosts) == 0 {
+			hosts = append([]string(nil), currentHosts...)
+		}
+		if len(hosts) == 0 {
+			if host == "" {
+				return "", nil, ErrInvalidPrimaryHost
+			}
+			hosts = []string{host}
+		}
+		if host == "" {
+			return "", nil, ErrInvalidPrimaryHost
+		}
+		if !serverHostContains(hosts, host) {
+			if len(hosts) == 1 && len(currentHosts) <= 1 {
+				hosts = []string{host}
+			} else {
+				return "", nil, ErrInvalidPrimaryHost
+			}
+		}
+		return host, hosts, nil
+	}
+	if len(hosts) == 0 {
+		if host == "" {
+			return "", nil, ErrInvalidPrimaryHost
+		}
+		hosts = []string{host}
+	}
+	if host == "" || !serverHostContains(hosts, host) {
+		return "", nil, ErrInvalidPrimaryHost
+	}
+	return host, hosts, nil
+}
+
 // StackManagersUpdater 是目标服务器服务的可选接口:缓存 Stack 服务器所属 Swarm 集群的 manager 状态。
 type StackManagersUpdater interface {
 	SetStackManagers(ctx context.Context, id, managers string) error
@@ -322,6 +441,10 @@ func (s *service) create(ctx context.Context, in CreateInput) (*Server, error) {
 	if serverType != ServerTypeStack {
 		showInStackAPI = false
 	}
+	host, hosts, err := normalizeServerHosts(serverType, in.Host, in.Hosts, in.Hosts != nil, nil)
+	if err != nil {
+		return nil, err
+	}
 
 	id := uuid.NewString()
 	if err := tenancy.CheckNew(ctx, s.db, "server.create", "server", id); err != nil {
@@ -333,10 +456,10 @@ func (s *service) create(ctx context.Context, in CreateInput) (*Server, error) {
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339)
 
-	_, err := configstate.Queryer(ctx, s.db).ExecContext(ctx,
-		`INSERT INTO servers (id, name, host, port, `+store.Identifier(store.DialectOf(s.db), "user")+`, credential_id, server_type, app_user, show_in_stack_api, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, in.Name, in.Host, port, in.User, in.CredentialID, serverType, in.AppUser, showInStackAPI, nowStr, nowStr,
+	_, err = configstate.Queryer(ctx, s.db).ExecContext(ctx,
+		`INSERT INTO servers (id, name, host, hosts, port, `+store.Identifier(store.DialectOf(s.db), "user")+`, credential_id, server_type, app_user, show_in_stack_api, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, in.Name, host, marshalServerHosts(hosts), port, in.User, in.CredentialID, serverType, in.AppUser, showInStackAPI, nowStr, nowStr,
 	)
 	if err != nil {
 		if isForeignKeyErr(err) {
@@ -359,7 +482,7 @@ func (s *service) listAction(ctx context.Context, action string) ([]*Server, err
 		return nil, err
 	}
 	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
-		`SELECT s.id, s.name, s.host, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user, s.show_in_stack_api, s.stack_managers,
+		`SELECT s.id, s.name, s.host, s.hosts, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user, s.show_in_stack_api, s.stack_managers,
 		        COALESCE(c.name, ''), s.created_at, s.updated_at
 		 FROM servers s
 		 LEFT JOIN credentials c ON c.id = s.credential_id
@@ -394,7 +517,7 @@ func (s *service) getAction(ctx context.Context, action, id string) (*Server, er
 	}
 	args := append([]any{id}, predicate.Args...)
 	row := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
-		`SELECT s.id, s.name, s.host, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user, s.show_in_stack_api, s.stack_managers,
+		`SELECT s.id, s.name, s.host, s.hosts, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user, s.show_in_stack_api, s.stack_managers,
 		        COALESCE(c.name, ''), s.created_at, s.updated_at
 		 FROM servers s
 		 LEFT JOIN credentials c ON c.id = s.credential_id
@@ -415,18 +538,20 @@ func (s *service) update(ctx context.Context, id string, in UpdateInput) (*Serve
 		return nil, err
 	}
 	// 先取当前行。
-	var name, host, user, credentialID, serverType, appUser string
+	var name, host, hostsRaw, user, credentialID, serverType, appUser string
 	var port int
 	var showInStackAPI bool
 	err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
-		`SELECT name, host, port, `+store.Identifier(store.DialectOf(s.db), "user")+`, credential_id, server_type, app_user, show_in_stack_api FROM servers WHERE id = ?`, id,
-	).Scan(&name, &host, &port, &user, &credentialID, &serverType, &appUser, &showInStackAPI)
+		`SELECT name, host, hosts, port, `+store.Identifier(store.DialectOf(s.db), "user")+`, credential_id, server_type, app_user, show_in_stack_api FROM servers WHERE id = ?`, id,
+	).Scan(&name, &host, &hostsRaw, &port, &user, &credentialID, &serverType, &appUser, &showInStackAPI)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("target: load: %w", err)
 	}
+	currentHosts := parseServerHosts(hostsRaw)
+	hostUpdated := false
 
 	if in.Name != nil {
 		if *in.Name == "" {
@@ -439,6 +564,7 @@ func (s *service) update(ctx context.Context, id string, in UpdateInput) (*Serve
 			return nil, ErrEmptyHost
 		}
 		host = *in.Host
+		hostUpdated = true
 	}
 	if in.User != nil {
 		if *in.User == "" {
@@ -477,14 +603,22 @@ func (s *service) update(ctx context.Context, id string, in UpdateInput) (*Serve
 	if serverType != ServerTypeStack {
 		showInStackAPI = false
 	}
+	var hosts []string
+	host, hosts, err = normalizeServerHosts(serverType, host, in.Hosts, in.Hosts != nil, currentHosts)
+	if err != nil {
+		return nil, err
+	}
+	if hostUpdated && in.Hosts == nil && serverType == ServerTypeStack && len(currentHosts) > 1 && !serverHostContains(currentHosts, host) {
+		return nil, ErrInvalidPrimaryHost
+	}
 
 	if err := tenancy.Check(ctx, s.db, "credential.use", "credential", credentialID); err != nil {
 		return nil, err
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	_, err = configstate.Queryer(ctx, s.db).ExecContext(ctx,
-		`UPDATE servers SET name = ?, host = ?, port = ?, `+store.Identifier(store.DialectOf(s.db), "user")+` = ?, credential_id = ?, server_type = ?, app_user = ?, show_in_stack_api = ?, updated_at = ? WHERE id = ?`,
-		name, host, port, user, credentialID, serverType, appUser, showInStackAPI, nowStr, id,
+		`UPDATE servers SET name = ?, host = ?, hosts = ?, port = ?, `+store.Identifier(store.DialectOf(s.db), "user")+` = ?, credential_id = ?, server_type = ?, app_user = ?, show_in_stack_api = ?, updated_at = ? WHERE id = ?`,
+		name, host, marshalServerHosts(hosts), port, user, credentialID, serverType, appUser, showInStackAPI, nowStr, id,
 	)
 	if err != nil {
 		if isForeignKeyErr(err) {
@@ -614,6 +748,15 @@ func (s *service) Exec(ctx context.Context, serverID string, cmd []string) (*Exe
 // ExecStdin 与 Exec 相同的凭据取用/清引用纪律,但经 RunWithStdin 流式提供 stdin,
 // 一次性完成远端脚本需要的目录检查、写入与权限设置,避免多次 SSH 握手。
 func (s *service) ExecStdin(ctx context.Context, serverID string, cmd []string, stdin io.Reader) (*ExecResult, error) {
+	return s.execStdinHost(ctx, serverID, "", cmd, stdin)
+}
+
+// ExecStdinHost 与 ExecStdin 相同,但可用 host 覆盖 srv.Host 作为 SSH 连接地址(用于多节点下发)。
+func (s *service) ExecStdinHost(ctx context.Context, serverID, host string, cmd []string, stdin io.Reader) (*ExecResult, error) {
+	return s.execStdinHost(ctx, serverID, host, cmd, stdin)
+}
+
+func (s *service) execStdinHost(ctx context.Context, serverID, host string, cmd []string, stdin io.Reader) (*ExecResult, error) {
 	if err := tenancy.VerifyExecution(ctx); err != nil {
 		return nil, err
 	}
@@ -659,7 +802,11 @@ func (s *service) ExecStdin(ctx context.Context, serverID string, cmd []string, 
 	} else {
 		cfg.Password = secret
 	}
-	addr := fmt.Sprintf("%s:%d", srv.Host, srv.Port)
+	targetHost := srv.Host
+	if strings.TrimSpace(host) != "" {
+		targetHost = strings.TrimSpace(host)
+	}
+	addr := fmt.Sprintf("%s:%d", targetHost, srv.Port)
 	res, runErr := s.dialer.RunWithStdin(ctx, addr, cfg, cmd, stdin)
 	secret = ""
 	cfg.PrivateKey = ""
@@ -915,13 +1062,15 @@ type scanner interface {
 // scanServer 把一行扫描为 Server(永不读任何密文/明文列)。
 func scanServer(sc scanner) (*Server, error) {
 	var srv Server
+	var hostsRaw string
 	var createdStr, updatedStr string
 	if err := sc.Scan(
-		&srv.ID, &srv.Name, &srv.Host, &srv.Port, &srv.User, &srv.CredentialID, &srv.Type, &srv.AppUser, &srv.ShowInStackAPI, &srv.Managers,
+		&srv.ID, &srv.Name, &srv.Host, &hostsRaw, &srv.Port, &srv.User, &srv.CredentialID, &srv.Type, &srv.AppUser, &srv.ShowInStackAPI, &srv.Managers,
 		&srv.CredentialName, &createdStr, &updatedStr,
 	); err != nil {
 		return nil, err
 	}
+	srv.Hosts = parseServerHosts(hostsRaw)
 	created, err := time.Parse(time.RFC3339, createdStr)
 	if err != nil {
 		return nil, fmt.Errorf("target: parse created_at: %w", err)

@@ -40,7 +40,7 @@ import AppSelect from '../components/ui/AppSelect.vue'
 import { getServerStackApiNodes, getServerStackApiServices } from '../api/containers'
 import type { DockerStackNode, DockerStackService } from '../api/containers'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
-import { compareHostnames } from '../utils/hostnameSort'
+import { compareHostnames, shortHostname } from '../utils/hostnameSort'
 
 const { t } = useI18n()
 const session = useSessionStore()
@@ -1354,8 +1354,8 @@ function handleScaleExecute(): void {
     addNodeIds: added.map((node) => node.nodeId),
     removeNodeIds: removed.map((node) => node.nodeId),
     message,
-    addedNodes: added.map((node) => node.hostname || node.nodeId),
-    removedNodes: removed.map((node) => node.hostname || node.nodeId),
+    addedNodes: added.map((node) => shortHostname(node.hostname) || node.nodeId),
+    removedNodes: removed.map((node) => shortHostname(node.hostname) || node.nodeId),
   }
 }
 
@@ -1987,7 +1987,13 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
           </div>
           <div v-if="nodeFetchError" class="banner banner--error" role="alert">{{ nodeFetchError }}</div>
           <div class="field">
-            <span class="field-label">{{ t('stackServices.fieldNodeLabels') }}</span>
+            <div class="node-label-head">
+              <span class="field-label">{{ t('stackServices.fieldNodeLabels') }}</span>
+              <div class="node-label-actions">
+                <button type="button" class="btn-ghost btn-action--primary" :disabled="!canApplyNodeLabels" @click="applyNodeLabels('add')">{{ t('stackServices.setDeployTarget') }}</button>
+                <button type="button" class="btn-ghost" :disabled="!canApplyNodeLabels" @click="applyNodeLabels('remove')">{{ t('stackServices.cancelDeployTarget') }}</button>
+              </div>
+            </div>
             <div v-if="loadingSwarmNodes" class="field-hint">{{ t('stackServices.fetchingSwarmNodes') }}</div>
             <div v-else class="node-select node-select--dialog">
               <div class="node-select-menu node-select-menu--dialog" role="listbox" aria-multiselectable="true">
@@ -2013,10 +2019,6 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
           <div class="node-result-box">
             <span v-if="selectedSwarmNodes.length === 0" class="field-hint">{{ t('stackServices.noNodesSelected') }}</span>
             <span v-for="item in selectedSwarmNodes" :key="item.nodeId" class="selected-node-tag mono">{{ item.hostname }} ({{ item.nodeIp }})</span>
-          </div>
-          <div class="node-label-actions">
-            <button type="button" class="btn-ghost btn-action--primary" :disabled="!canApplyNodeLabels" @click="applyNodeLabels('add')">{{ t('stackServices.setDeployTarget') }}</button>
-            <button type="button" class="btn-ghost" :disabled="!canApplyNodeLabels" @click="applyNodeLabels('remove')">{{ t('stackServices.cancelDeployTarget') }}</button>
           </div>
         </div>
       </div>
@@ -2189,7 +2191,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
                   :disabled="scaleBusy"
                   @click="toggleScaleNode(node)"
                 >
-                  <span class="mono">{{ node.hostname || node.nodeId }}</span>
+                  <span class="mono">{{ shortHostname(node.hostname) || node.nodeId }}</span>
                   <span class="mono scale-node-ip">{{ node.nodeIp }}</span>
                 </button>
               </div>
@@ -3078,10 +3080,18 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   border: 1px solid var(--color-border);
   border-radius: 999px;
 }
+.node-label-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
 .node-label-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-left: auto;
 }
 .modal-actions {
   display: flex;

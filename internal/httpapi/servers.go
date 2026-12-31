@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -13,20 +14,21 @@ import (
 
 // serverDTO 是服务器对外响应体(冻结契约;camelCase;无明文/无私钥/无口令)。
 type serverDTO struct {
-	MetricsAuthorizationState string `json:"metricsAuthorizationState,omitempty"`
-	ID                        string `json:"id"`
-	Name                      string `json:"name"`
-	Type                      string `json:"type"`
-	Host                      string `json:"host"`
-	Port                      int    `json:"port"`
-	User                      string `json:"user"`
-	AppUser                   string `json:"appUser"`
-	ShowInStackAPI            bool   `json:"showInStackApi"`
-	Managers                  string `json:"managers"`
-	CredentialID              string `json:"credentialId"`
-	CredentialName            string `json:"credentialName"`
-	CreatedAt                 string `json:"createdAt"`
-	UpdatedAt                 string `json:"updatedAt"`
+	MetricsAuthorizationState string   `json:"metricsAuthorizationState,omitempty"`
+	ID                        string   `json:"id"`
+	Name                      string   `json:"name"`
+	Type                      string   `json:"type"`
+	Host                      string   `json:"host"`
+	Port                      int      `json:"port"`
+	User                      string   `json:"user"`
+	AppUser                   string   `json:"appUser"`
+	ShowInStackAPI            bool     `json:"showInStackApi"`
+	Hosts                     []string `json:"hosts"`
+	Managers                  string   `json:"managers"`
+	CredentialID              string   `json:"credentialId"`
+	CredentialName            string   `json:"credentialName"`
+	CreatedAt                 string   `json:"createdAt"`
+	UpdatedAt                 string   `json:"updatedAt"`
 }
 
 // toServerDTO 把领域 Server 转为契约 DTO。
@@ -40,6 +42,7 @@ func toServerDTO(s *target.Server) serverDTO {
 		User:           s.User,
 		AppUser:        s.AppUser,
 		ShowInStackAPI: s.ShowInStackAPI,
+		Hosts:          append([]string{}, s.Hosts...),
 		Managers:       s.Managers,
 		CredentialID:   s.CredentialID,
 		CredentialName: s.CredentialName,
@@ -101,6 +104,10 @@ func writeServerError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_server", "服务器类型必须是 vm、container 或 stack 之一")
 	case errors.Is(err, target.ErrInvalidAppUser):
 		writeError(w, http.StatusBadRequest, "invalid_server", "应用用户格式非法")
+	case errors.Is(err, target.ErrInvalidHosts):
+		writeError(w, http.StatusBadRequest, "invalid_server", "主机列表格式非法(使用;分隔多个主机/IP,且单个主机不能包含空白)")
+	case errors.Is(err, target.ErrInvalidPrimaryHost):
+		writeError(w, http.StatusBadRequest, "invalid_server", "请选择主操作节点")
 	default:
 		// 内部错误:不泄漏细节。
 		writeError(w, http.StatusInternalServerError, "internal", "服务器内部错误")
@@ -114,6 +121,40 @@ func firstBoolPtr(vals ...*bool) *bool {
 		}
 	}
 	return nil
+}
+
+// parseServerHostsRequest 解析 create/update 请求中的 hosts 字段,兼容 JSON 字符串数组与
+// 用 ';' 分隔的字符串;nil/缺省表示未提供(更新时不修改)。
+func parseServerHostsRequest(raw json.RawMessage) ([]string, bool, error) {
+	if len(raw) == 0 {
+		return nil, false, nil
+	}
+	if strings.TrimSpace(string(raw)) == "null" {
+		return nil, true, nil
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err == nil {
+		if list == nil {
+			list = []string{}
+		}
+		return list, true, nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return splitServerHostsText(s), true, nil
+	}
+	return nil, false, errors.New("invalid hosts")
+}
+
+func splitServerHostsText(s string) []string {
+	parts := strings.Split(s, ";")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if v := strings.TrimSpace(part); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // makeListServersHandler 返回 GET /api/servers handler → { items: [...] }。
@@ -171,20 +212,41 @@ func makeCreateServerHandler(svc target.Service, cache *stackAPICache) http.Hand
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 		var req struct {
-			Name                  string `json:"name"`
-			Type                  string `json:"type"`
-			Host                  string `json:"host"`
-			Port                  int    `json:"port"`
-			User                  string `json:"user"`
-			CredentialID          string `json:"credentialId"`
-			AppUser               string `json:"appUser"`
-			ShowInStackAPI        *bool  `json:"showInStackApi"`
-			StackApiDefault       *bool  `json:"stackApiDefault"`
-			DefaultShowInStackApi *bool  `json:"defaultShowInStackApi"`
+			Name                  string          `json:"name"`
+			Type                  string          `json:"type"`
+			Host                  string          `json:"host"`
+			Hosts                 json.RawMessage `json:"hosts"`
+			PrimaryHost           string          `json:"primaryHost"`
+			Port                  int             `json:"port"`
+			User                  string          `json:"user"`
+			CredentialID          string          `json:"credentialId"`
+			AppUser               string          `json:"appUser"`
+			ShowInStackAPI        *bool           `json:"showInStackApi"`
+			StackApiDefault       *bool           `json:"stackApiDefault"`
+			DefaultShowInStackApi *bool           `json:"defaultShowInStackApi"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
 			return
+		}
+		hosts, hostsProvided, hostsErr := parseServerHostsRequest(req.Hosts)
+		if hostsErr != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "主机列表格式错误")
+			return
+		}
+		rawHost := strings.TrimSpace(req.Host)
+		if primary := strings.TrimSpace(req.PrimaryHost); primary != "" {
+			if !hostsProvided && strings.Contains(rawHost, ";") {
+				hosts = splitServerHostsText(rawHost)
+				hostsProvided = true
+			}
+			rawHost = primary
+		} else if !hostsProvided && strings.Contains(rawHost, ";") {
+			hosts = splitServerHostsText(rawHost)
+			hostsProvided = true
+		}
+		if !hostsProvided {
+			hosts = nil
 		}
 		showInStackAPI := false
 		if p := firstBoolPtr(req.ShowInStackAPI, req.StackApiDefault, req.DefaultShowInStackApi); p != nil {
@@ -192,7 +254,8 @@ func makeCreateServerHandler(svc target.Service, cache *stackAPICache) http.Hand
 		}
 		s, err := svc.Create(r.Context(), target.CreateInput{
 			Name:           req.Name,
-			Host:           req.Host,
+			Host:           rawHost,
+			Hosts:          hosts,
 			Port:           req.Port,
 			User:           req.User,
 			CredentialID:   req.CredentialID,
@@ -226,24 +289,56 @@ func makeUpdateServerHandler(svc target.Service, cache *stackAPICache) http.Hand
 		id := chi.URLParam(r, "id")
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 		var req struct {
-			Name                  *string `json:"name"`
-			Type                  *string `json:"type"`
-			Host                  *string `json:"host"`
-			Port                  *int    `json:"port"`
-			User                  *string `json:"user"`
-			CredentialID          *string `json:"credentialId"`
-			AppUser               *string `json:"appUser"`
-			ShowInStackAPI        *bool   `json:"showInStackApi"`
-			StackApiDefault       *bool   `json:"stackApiDefault"`
-			DefaultShowInStackApi *bool   `json:"defaultShowInStackApi"`
+			Name                  *string         `json:"name"`
+			Type                  *string         `json:"type"`
+			Host                  *string         `json:"host"`
+			Hosts                 json.RawMessage `json:"hosts"`
+			PrimaryHost           string          `json:"primaryHost"`
+			Port                  *int            `json:"port"`
+			User                  *string         `json:"user"`
+			CredentialID          *string         `json:"credentialId"`
+			AppUser               *string         `json:"appUser"`
+			ShowInStackAPI        *bool           `json:"showInStackApi"`
+			StackApiDefault       *bool           `json:"stackApiDefault"`
+			DefaultShowInStackApi *bool           `json:"defaultShowInStackApi"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
 			return
 		}
+		hosts, hostsProvided, hostsErr := parseServerHostsRequest(req.Hosts)
+		if hostsErr != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "主机列表格式错误")
+			return
+		}
+		host := req.Host
+		rawHost := ""
+		if host != nil {
+			rawHost = strings.TrimSpace(*host)
+			trimmed := rawHost
+			host = &trimmed
+		}
+		if primary := strings.TrimSpace(req.PrimaryHost); primary != "" {
+			if !hostsProvided && strings.Contains(rawHost, ";") {
+				hosts = splitServerHostsText(rawHost)
+				hostsProvided = true
+			}
+			host = &primary
+		} else if !hostsProvided && strings.Contains(rawHost, ";") {
+			hosts = splitServerHostsText(rawHost)
+			hostsProvided = true
+		}
+		var updateHosts []string
+		if hostsProvided {
+			if hosts == nil {
+				hosts = []string{}
+			}
+			updateHosts = hosts
+		}
 		s, err := svc.Update(r.Context(), id, target.UpdateInput{
 			Name:           req.Name,
-			Host:           req.Host,
+			Host:           host,
+			Hosts:          updateHosts,
 			Port:           req.Port,
 			User:           req.User,
 			CredentialID:   req.CredentialID,

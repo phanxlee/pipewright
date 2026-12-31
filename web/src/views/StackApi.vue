@@ -32,6 +32,7 @@ import { usePermissionStore } from '../stores/permissions'
 import { useSessionStore } from '../stores/session'
 import { listServers } from '../api/servers'
 import { forceDeleteStackApiService, getServerStackApiNodes, getServerStackApiServices, stackApiServiceAction, stackApiStackAction } from '../api/containers'
+import { updateStackNodeLabels } from '../api/stackServices'
 import type { PermissionQuery } from '../api/access'
 import { HttpError } from '../api/http'
 import { useToast } from '../composables/useToast'
@@ -43,7 +44,7 @@ import ErrorState from '../components/ui/ErrorState.vue'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { NIcon } from 'naive-ui'
 import Stack2 from "@vicons/tabler/es/Stack2"
-import { compareHostnames } from '../utils/hostnameSort'
+import { compareHostnames, shortHostname } from '../utils/hostnameSort'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -923,6 +924,189 @@ function taskNodeRow(nodeId: string, task: DockerStackTask) {
   return view.byHostname.get(task.node)
 }
 
+// ─── 节点标签设置 ───────────────────────────────────────────────────────────
+
+type NodeLabelColor = 'blue' | 'white'
+
+interface NodeLabelDialogNode extends DockerStackNode {
+  baseColor: NodeLabelColor
+  color: NodeLabelColor
+}
+
+const nodeLabelDialogOpen = ref(false)
+const nodeLabelDialogServer = ref<Server | null>(null)
+const nodeLabelDialogStack = ref('')
+const nodeLabelDialogNodes = ref<NodeLabelDialogNode[]>([])
+const nodeLabelDialogLoading = ref(false)
+const nodeLabelDialogBusy = ref(false)
+const nodeLabelDialogError = ref('')
+
+const nodeLabelDialogStacks = computed(() => {
+  const node = nodeLabelDialogServer.value
+  if (!node) return []
+  const names = new Set<string>()
+  for (const svc of nodeServices(node.id)) {
+    const name = (svc.stackName || stackServiceGroupName(svc) || svc.name || '').trim()
+    if (name) names.add(name)
+  }
+  for (const group of deploymentGroups(node.id)) {
+    if (group.stackName) names.add(group.stackName)
+  }
+  return Array.from(names).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+})
+
+const canApplyNodeLabelAdd = computed(
+  () =>
+    !nodeLabelDialogLoading.value &&
+    !nodeLabelDialogBusy.value &&
+    !!nodeLabelDialogStack.value &&
+    nodeLabelDialogNodes.value.some((node) => node.baseColor === 'white' && node.color === 'blue'),
+)
+
+const canApplyNodeLabelRemove = computed(
+  () =>
+    !nodeLabelDialogLoading.value &&
+    !nodeLabelDialogBusy.value &&
+    !!nodeLabelDialogStack.value &&
+    nodeLabelDialogNodes.value.some((node) => node.baseColor === 'blue' && node.color === 'white'),
+)
+
+function resetNodeLabelDialogColors(): void {
+  const stackName = nodeLabelDialogStack.value
+  nodeLabelDialogNodes.value = nodeLabelDialogNodes.value.map((node) => {
+    const baseColor: NodeLabelColor = (node.labels?.stack ?? '') === stackName ? 'blue' : 'white'
+    return { ...node, baseColor, color: baseColor }
+  })
+}
+
+function toggleNodeLabelDialogNode(node: NodeLabelDialogNode): void {
+  if (nodeLabelDialogLoading.value || nodeLabelDialogBusy.value) return
+  node.color = node.color === 'blue' ? 'white' : 'blue'
+}
+
+function selectNodeLabelStack(stackName: string): void {
+  if (nodeLabelDialogBusy.value) return
+  nodeLabelDialogStack.value = stackName
+  resetNodeLabelDialogColors()
+}
+
+function closeNodeLabelDialog(): void {
+  if (nodeLabelDialogBusy.value) return
+  nodeLabelDialogOpen.value = false
+  nodeLabelDialogServer.value = null
+  nodeLabelDialogStack.value = ''
+  nodeLabelDialogNodes.value = []
+  nodeLabelDialogLoading.value = false
+  nodeLabelDialogError.value = ''
+}
+
+async function fetchNodeLabelDialogNodes(node: Server): Promise<void> {
+  const identity = generation
+  nodeLabelDialogLoading.value = true
+  nodeLabelDialogError.value = ''
+  try {
+    const result: ServerStackApiNodes = await getServerStackApiNodes(node.id, requestOptions(), true)
+    if (identity !== generation) return
+    if (result.error) nodeLabelDialogError.value = result.error
+    const workers = (result.nodes ?? [])
+      .filter((item) => item.role === 'worker')
+      .slice()
+      .sort((a, b) => {
+        const byHost = compareHostnames(a.hostname || '', b.hostname || '')
+        if (byHost !== 0) return byHost
+        const ai = a.nodeId || ''
+        const bi = b.nodeId || ''
+        return ai < bi ? -1 : ai > bi ? 1 : 0
+      })
+    nodeLabelDialogNodes.value = workers.map((item) => ({
+      ...item,
+      baseColor: 'white',
+      color: 'white',
+    }))
+    resetNodeLabelDialogColors()
+  } catch (err) {
+    if (identity !== generation) return
+    nodeLabelDialogError.value =
+      err instanceof HttpError
+        ? err.status === 0
+          ? t('stacks.errConnect')
+          : (err.apiError?.message ?? t('stackApi.errNodesRetry'))
+        : t('stackApi.errNodesRetry')
+  } finally {
+    if (identity === generation) nodeLabelDialogLoading.value = false
+  }
+}
+
+function openNodeLabelDialog(node: Server): void {
+  if (nodeLabelDialogBusy.value) return
+  nodeLabelDialogServer.value = node
+  nodeLabelDialogStack.value = nodeLabelDialogStacks.value[0] ?? ''
+  nodeLabelDialogNodes.value = []
+  nodeLabelDialogError.value = ''
+  nodeLabelDialogLoading.value = false
+  nodeLabelDialogOpen.value = true
+  void fetchNodeLabelDialogNodes(node)
+}
+
+async function applyNodeLabelDialog(action: 'add' | 'remove'): Promise<void> {
+  const node = nodeLabelDialogServer.value
+  const stackName = nodeLabelDialogStack.value
+  if (!node || !stackName || nodeLabelDialogBusy.value || nodeLabelDialogLoading.value) return
+  const targets = nodeLabelDialogNodes.value.filter((item) =>
+    action === 'add'
+      ? item.baseColor === 'white' && item.color === 'blue'
+      : item.baseColor === 'blue' && item.color === 'white',
+  )
+  if (targets.length === 0) return
+  const identity = generation
+  nodeLabelDialogBusy.value = true
+  nodeLabelDialogError.value = ''
+  try {
+    const result = await updateStackNodeLabels(
+      node.id,
+      { action, stackName, nodeIds: targets.map((item) => item.nodeId) },
+      requestOptions(),
+    )
+    if (identity !== generation) return
+    if (result.ok) {
+      const ids = new Set(targets.map((item) => item.nodeId))
+      const updateNode = <T extends DockerStackNode>(item: T): T => {
+        if (!ids.has(item.nodeId)) return item
+        const labels = { ...(item.labels || {}) }
+        if (action === 'add') labels.stack = stackName
+        else delete labels.stack
+        return { ...item, labels }
+      }
+      nodeLabelDialogNodes.value = nodeLabelDialogNodes.value.map(updateNode)
+      resetNodeLabelDialogColors()
+      const current = nodeResults.value[node.id]
+      if (current) {
+        nodeResults.value = {
+          ...nodeResults.value,
+          [node.id]: { ...current, nodes: (current.nodes ?? []).map(updateNode) },
+        }
+      }
+      toast.success(
+        t(action === 'add' ? 'stackApi.setNodeLabelDone' : 'stackApi.removeNodeLabelDone'),
+        { detail: stackName },
+      )
+    } else {
+      toast.error(t('stackApi.labelActionFailed'), { detail: result.error || stackName })
+    }
+  } catch (err) {
+    if (identity !== generation) return
+    const detail =
+      err instanceof HttpError
+        ? err.status === 0
+          ? t('stacks.errConnect')
+          : (err.apiError?.message ?? t('stackApi.labelActionFailed'))
+        : t('stackApi.labelActionFailed')
+    toast.error(t('stackApi.labelActionFailed'), { detail })
+  } finally {
+    if (identity === generation) nodeLabelDialogBusy.value = false
+  }
+}
+
 // 服务部署 TAB 的 NODE 优先来自节点 TAB 缓存关联后的 hostname 字段,
 // 任务停止后无实时节点时回退到停止前保存的节点。
 function deploymentNode(nodeId: string, task: DockerStackTask): string {
@@ -1173,6 +1357,13 @@ watch(
     busyForceDelete.value = ''
     busyStackAction.value = ''
     refreshingServers.value = {}
+    nodeLabelDialogOpen.value = false
+    nodeLabelDialogServer.value = null
+    nodeLabelDialogStack.value = ''
+    nodeLabelDialogNodes.value = []
+    nodeLabelDialogLoading.value = false
+    nodeLabelDialogBusy.value = false
+    nodeLabelDialogError.value = ''
     clearAllRestartPolls()
     refreshing.value = false
     loadError.value = ''
@@ -1263,6 +1454,11 @@ onUnmounted(() => {
             <span v-if="results[node.id]" class="stack-card__count mono">
               {{ t('stacks.serviceCount', { n: nodeServices(node.id).length }) }}
             </span>
+            <PermissionGate :query="operateQuery(node)">
+              <AppButton variant="default" @click="openNodeLabelDialog(node)">
+                {{ t('stackApi.nodeLabelsButton') }}
+              </AppButton>
+            </PermissionGate>
             <PermissionGate :query="terminalQueries(node)">
               <AppButton variant="default" @click="openTerminal(node)">
                 {{ t('stacks.terminal') }}
@@ -1898,6 +2094,81 @@ onUnmounted(() => {
       </article>
     </section>
   </div>
+
+  <Teleport to="body">
+    <div v-if="nodeLabelDialogOpen && nodeLabelDialogServer" class="modal-backdrop">
+      <div class="modal node-label-modal" role="dialog" aria-modal="true" aria-labelledby="stack-api-node-label-title">
+        <div class="node-dialog-head">
+          <h3 id="stack-api-node-label-title" class="modal-title">{{ t('stackApi.nodeLabelDialogTitle') }}</h3>
+          <AppButton variant="ghost" :disabled="nodeLabelDialogBusy" @click="closeNodeLabelDialog">
+            {{ t('stackApi.close') }}
+          </AppButton>
+        </div>
+        <div v-if="nodeLabelDialogError" class="banner banner--error" role="alert">{{ nodeLabelDialogError }}</div>
+        <div class="field">
+          <span id="stack-api-node-label-stack" class="field-label">{{ t('stackApi.fieldStackName') }}</span>
+          <div v-if="nodeLabelDialogStacks.length" class="stack-radio-list" role="radiogroup" aria-labelledby="stack-api-node-label-stack">
+            <label
+              v-for="stack in nodeLabelDialogStacks"
+              :key="stack"
+              class="stack-radio-option"
+              :class="{ 'stack-radio-option--active': nodeLabelDialogStack === stack }"
+            >
+              <input
+                type="radio"
+                name="stack-api-node-label-stack"
+                :value="stack"
+                :checked="nodeLabelDialogStack === stack"
+                :disabled="nodeLabelDialogBusy"
+                @change="selectNodeLabelStack(stack)"
+              />
+              <span class="mono">{{ stack }}</span>
+            </label>
+          </div>
+          <p v-else class="field-hint">{{ t('stackApi.noStacks') }}</p>
+        </div>
+        <div class="field">
+          <div class="node-label-head">
+            <span class="field-label">{{ t('stackApi.fieldNodeLabels') }}</span>
+            <div class="node-label-actions">
+              <AppButton
+                variant="default"
+                :disabled="!canApplyNodeLabelAdd"
+                @click="applyNodeLabelDialog('add')"
+              >
+                {{ t('stackApi.setDeployTarget') }}
+              </AppButton>
+              <AppButton
+                variant="default"
+                :disabled="!canApplyNodeLabelRemove"
+                @click="applyNodeLabelDialog('remove')"
+              >
+                {{ t('stackApi.cancelDeployTarget') }}
+              </AppButton>
+            </div>
+          </div>
+          <div v-if="nodeLabelDialogLoading" class="field-hint">{{ t('stackApi.fetchingNodes') }}</div>
+          <div v-else-if="nodeLabelDialogNodes.length === 0" class="field-hint">{{ t('stackApi.noWorkerNodes') }}</div>
+          <div v-else class="scale-node-grid">
+            <button
+              v-for="item in nodeLabelDialogNodes"
+              :key="item.nodeId"
+              type="button"
+              class="scale-node-btn"
+              :class="`scale-node-btn--${item.color}`"
+              :data-node-id="item.nodeId"
+              :data-color="item.color"
+              :disabled="nodeLabelDialogBusy"
+              @click="toggleNodeLabelDialogNode(item)"
+            >
+              <span class="mono">{{ shortHostname(item.hostname) || item.nodeId }}</span>
+              <span class="mono scale-node-ip">{{ item.nodeIp }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -2388,5 +2659,147 @@ onUnmounted(() => {
 }
 .mono {
   font-family: var(--font-mono);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in oklch, var(--color-text) 40%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  z-index: 100;
+}
+.node-label-modal {
+  width: 100%;
+  max-width: min(720px, 94vw);
+  max-height: 92vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 24px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--rounded-lg, 12px);
+  box-shadow: var(--shadow-lg, 0 24px 60px rgba(0, 0, 0, 0.24));
+}
+.node-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.modal-title {
+  margin: 0;
+  font-size: var(--text-h3, 1.1rem);
+  font-weight: 700;
+  color: var(--color-text);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.field-label {
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--color-dim);
+}
+.field-hint {
+  margin: 0;
+  font-size: var(--text-label);
+  color: var(--color-faint);
+}
+.banner--error {
+  padding: 8px 12px;
+  font-size: var(--text-label);
+  color: var(--color-danger, #d4503e);
+  border: 1px solid color-mix(in oklch, var(--color-danger, #d4503e) 32%, transparent);
+  border-radius: var(--rounded-md);
+}
+.stack-radio-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.stack-radio-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: var(--text-label);
+  color: var(--color-dim);
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--rounded-md);
+  cursor: pointer;
+  transition: border-color var(--duration-fast), background var(--duration-fast);
+}
+.stack-radio-option:hover {
+  border-color: var(--color-border-strong);
+}
+.stack-radio-option--active {
+  color: var(--color-text);
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+.stack-radio-option input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--color-primary);
+}
+.node-label-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+.node-label-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+.scale-node-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.scale-node-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 12px;
+  font-size: var(--text-label);
+  color: var(--color-text);
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--rounded-sm, 6px);
+  cursor: pointer;
+  line-height: 1.3;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.scale-node-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+.scale-node-btn--blue {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+.scale-node-btn--white {
+  border-color: var(--color-border);
+  background: var(--color-card);
+}
+.scale-node-ip {
+  font-size: var(--text-micro);
+  color: var(--color-faint);
 }
 </style>

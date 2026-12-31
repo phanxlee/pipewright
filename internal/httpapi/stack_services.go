@@ -907,6 +907,28 @@ func stackServiceBinDir(srv *target.Server) string {
 	return "/home/" + srv.AppUser + "/bin"
 }
 
+// stackServicePushHosts 返回当前 Stack 服务器下发的全部节点(主操作节点优先,其余节点按登记顺序去重)。
+func stackServicePushHosts(srv *target.Server) []string {
+	if srv == nil {
+		return nil
+	}
+	out := make([]string, 0, 1+len(srv.Hosts))
+	seen := make(map[string]bool, 1+len(srv.Hosts))
+	add := func(host string) {
+		host = strings.TrimSpace(host)
+		if host == "" || seen[host] {
+			return
+		}
+		seen[host] = true
+		out = append(out, host)
+	}
+	add(srv.Host)
+	for _, host := range srv.Hosts {
+		add(host)
+	}
+	return out
+}
+
 func stackServiceScriptRelPath(rec stackServiceRecord, basename string) string {
 	for _, p := range rec.ScriptPaths {
 		if path.Base(p) == basename {
@@ -1151,20 +1173,18 @@ func resolveStackServiceDeployTags(ctx context.Context, store *stackServiceStore
 	}
 }
 
-// buildStackServiceDeployScript 生成部署动作脚本:需要时先替换 env.sh 中对应标签变量的值,再执行部署命令。
-func buildStackServiceDeployScript(dir, command string, tags []stackServiceTagUpdate) string {
-	var b strings.Builder
-	b.WriteString("cd ")
-	b.WriteString(dir)
-	b.WriteString(" || exit 1\nset -e\n")
-	if len(tags) > 0 {
-		b.WriteString("if [ ! -f env.sh ]; then echo 'env.sh 不存在' >&2; exit 1; fi\n")
-		for _, item := range tags {
-			b.WriteString("awk -v name=")
-			b.WriteString(stackAPIShellQuote(item.Name))
-			b.WriteString(" -v tag=")
-			b.WriteString(stackAPIShellQuote(item.Value))
-			b.WriteString(` '
+// writeStackServiceTagReplacements 在当前 Stack 部署目录中按标签配置替换 env.sh 的 TAG 值。
+func writeStackServiceTagReplacements(b *strings.Builder, tags []stackServiceTagUpdate) {
+	if len(tags) == 0 {
+		return
+	}
+	b.WriteString("if [ ! -f env.sh ]; then echo 'env.sh 不存在' >&2; exit 1; fi\n")
+	for _, item := range tags {
+		b.WriteString("awk -v name=")
+		b.WriteString(stackAPIShellQuote(item.Name))
+		b.WriteString(" -v tag=")
+		b.WriteString(stackAPIShellQuote(item.Value))
+		b.WriteString(` '
   $0 ~ ("^[[:space:]]*(export[[:space:]]+)?" name "=") {
     i = index($0, "=")
     $0 = substr($0, 1, i) tag
@@ -1173,11 +1193,19 @@ func buildStackServiceDeployScript(dir, command string, tags []stackServiceTagUp
   { print }
   END { if (!found) exit 1 }
 ' env.sh > env.sh.tmp || { rm -f env.sh.tmp; echo 'env.sh 中未找到对应的标签变量行: `)
-			b.WriteString(item.Name)
-			b.WriteString("' >&2; exit 1; }\n")
-			b.WriteString("cat env.sh.tmp > env.sh\nrm -f env.sh.tmp\n")
-		}
+		b.WriteString(item.Name)
+		b.WriteString("' >&2; exit 1; }\n")
+		b.WriteString("cat env.sh.tmp > env.sh\nrm -f env.sh.tmp\n")
 	}
+}
+
+// buildStackServiceDeployScript 生成部署动作脚本:需要时先替换 env.sh 中对应标签变量的值,再执行部署命令。
+func buildStackServiceDeployScript(dir, command string, tags []stackServiceTagUpdate) string {
+	var b strings.Builder
+	b.WriteString("cd ")
+	b.WriteString(dir)
+	b.WriteString(" || exit 1\nset -e\n")
+	writeStackServiceTagReplacements(&b, tags)
 	b.WriteString(command)
 	b.WriteString("\n")
 	return b.String()
@@ -1247,7 +1275,7 @@ func stackServicePathChain(home, dir string) []string {
 	return chain
 }
 
-func buildStackServicePushScript(srv *target.Server, dir, binDir string, files, binFiles []stackPushFile, scriptNames, binScriptNames []string) string {
+func buildStackServicePushScript(srv *target.Server, dir, binDir string, files, binFiles []stackPushFile, scriptNames, binScriptNames []string, tags []stackServiceTagUpdate) string {
 	home := "/home/" + srv.AppUser
 	var b strings.Builder
 	b.WriteString("set -e\n")
@@ -1288,6 +1316,10 @@ func buildStackServicePushScript(srv *target.Server, dir, binDir string, files, 
 			b.WriteString(" && chmod 755 " + strings.Join(binScriptNames, " "))
 		}
 		b.WriteString("\n")
+	}
+	if len(tags) > 0 {
+		b.WriteString("cd " + dir + "\n")
+		writeStackServiceTagReplacements(&b, tags)
 	}
 	return b.String()
 }
@@ -1362,7 +1394,8 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 		switch req.Action {
 		case "push":
 			execStdin, supportsStdin := actSvc.(target.StdinExecutor)
-			if !supportsStdin {
+			hostExec, supportsHostStdin := actSvc.(target.HostStdinExecutor)
+			if !supportsStdin && !supportsHostStdin {
 				fail("当前服务器连接不支持批量下发")
 				return
 			}
@@ -1437,37 +1470,77 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 					}
 				}
 			}
+			deployTags, tagErr := resolveStackServiceDeployTags(cctx, store, rec)
+			if tagErr != nil {
+				fail(tagErr.Error())
+				return
+			}
 			// 一次 SSH 连接内完成主目录检查、bin/stack 目录创建/权限链修正、全部文件写入和 chown/chmod。
-			scriptText := buildStackServicePushScript(srv, dir, binDir, files, binFiles, scriptNames, binScriptNames)
-			res, runErr := execStdin.ExecStdin(cctx, srv.ID, []string{"sh", "-s"}, strings.NewReader(scriptText))
-			if runErr != nil {
-				execFailure(runErr)
-				return
-			}
-			if res == nil {
-				fail("下发文件失败: 空响应")
-				return
-			}
-			if res.ExitCode != 0 {
-				combined := res.Stdout + "\n" + res.Stderr
-				homeDir := "/home/" + srv.AppUser
-				if strings.Contains(combined, stackAPIHomeMissingMarker) {
-					serverName := srv.Name
-					if strings.TrimSpace(serverName) == "" {
-						serverName = srv.Host
+			scriptText := buildStackServicePushScript(srv, dir, binDir, files, binFiles, scriptNames, binScriptNames, deployTags)
+			pushHosts := stackServicePushHosts(srv)
+			failures := make([]string, 0)
+			for _, host := range pushHosts {
+				var res *target.ExecResult
+				var runErr error
+				switch {
+				case supportsStdin && (host == srv.Host || !supportsHostStdin):
+					res, runErr = execStdin.ExecStdin(cctx, srv.ID, []string{"sh", "-s"}, strings.NewReader(scriptText))
+				case supportsHostStdin:
+					res, runErr = hostExec.ExecStdinHost(cctx, srv.ID, host, []string{"sh", "-s"}, strings.NewReader(scriptText))
+				default:
+					runErr = errors.New("当前服务器连接不支持批量下发")
+				}
+				prefix := ""
+				if len(pushHosts) > 1 {
+					prefix = "节点 " + host + " "
+				}
+				if runErr != nil {
+					if len(pushHosts) == 1 {
+						execFailure(runErr)
+						return
 					}
-					fail(fmt.Sprintf("目标服务器 %s ， 应用用户 %s 的主目录 %s 不存在", serverName, srv.AppUser, homeDir))
-					return
+					failures = append(failures, prefix+humanServiceError(runErr))
+					continue
 				}
-				detail := strings.TrimSpace(res.Stderr)
-				if detail == "" {
-					detail = strings.TrimSpace(res.Stdout)
+				if res == nil {
+					if len(pushHosts) == 1 {
+						fail("下发文件失败: 空响应")
+						return
+					}
+					failures = append(failures, prefix+"下发文件失败: 空响应")
+					continue
 				}
-				if detail != "" {
-					fail("下发文件失败:" + detail)
-				} else {
-					fail("下发文件失败")
+				if res.ExitCode != 0 {
+					combined := res.Stdout + "\n" + res.Stderr
+					homeDir := "/home/" + srv.AppUser
+					msg := ""
+					if strings.Contains(combined, stackAPIHomeMissingMarker) {
+						serverName := srv.Name
+						if strings.TrimSpace(serverName) == "" {
+							serverName = srv.Host
+						}
+						msg = fmt.Sprintf("目标服务器 %s ， 应用用户 %s 的主目录 %s 不存在", serverName, srv.AppUser, homeDir)
+					} else {
+						detail := strings.TrimSpace(res.Stderr)
+						if detail == "" {
+							detail = strings.TrimSpace(res.Stdout)
+						}
+						if detail != "" {
+							msg = "下发文件失败:" + detail
+						} else {
+							msg = "下发文件失败"
+						}
+					}
+					if len(pushHosts) == 1 {
+						fail(msg)
+						return
+					}
+					failures = append(failures, prefix+msg)
+					continue
 				}
+			}
+			if len(failures) > 0 {
+				fail("部分节点下发失败:" + strings.Join(failures, "; "))
 				return
 			}
 			uploaded := make([]string, 0, len(files)+len(binFiles))
@@ -1478,7 +1551,11 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 				uploaded = append(uploaded, binDir+"/"+file.name)
 			}
 			out.OK = true
-			out.Output = truncateLog("已生成 "+strings.Join(uploaded, ", "), 4096)
+			output := "已生成 " + strings.Join(uploaded, ", ")
+			if len(pushHosts) > 1 {
+				output += "（节点: " + strings.Join(pushHosts, ", ") + "）"
+			}
+			out.Output = truncateLog(output, 4096)
 		case "validate":
 			requiredFiles := []string{composePath}
 			seenFiles := map[string]bool{composePath: true}

@@ -173,6 +173,80 @@ func TestServerCRUDAndNoLeak(t *testing.T) {
 	}
 }
 
+// TestServerStackHostsListAndPrimaryHost 验证多节点 Stack 服务器的 hosts 单独字段持久化与主操作节点校验。
+func TestServerStackHostsListAndPrimaryHost(t *testing.T) {
+	withFakeStackAPIEngine(t, &fakeStackAPIEngine{}, "")
+	srv, client, csrf := setupServerAPI(t, stubDialer{})
+	credID := newSSHCredAPI(t, client, srv.URL, csrf, "pw")
+
+	post := func(body string) (int, map[string]any) {
+		t.Helper()
+		resp := doJSON(t, client, http.MethodPost, srv.URL+"/api/servers", csrf, body)
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		var out map[string]any
+		_ = json.Unmarshal(raw, &out)
+		return resp.StatusCode, out
+	}
+	status, created := post(`{"name":"multi","type":"stack","host":"1.1.1.2","hosts":["1.1.1.1","1.1.1.2","1.1.1.3"],"port":22,"user":"deploy","appUser":"commuser","credentialId":"` + credID + `"}`)
+	if status != http.StatusCreated || created["host"] != "1.1.1.2" {
+		t.Fatalf("create multi-host stack server status=%d body=%v", status, created)
+	}
+	id, _ := created["id"].(string)
+	hosts, ok := created["hosts"].([]any)
+	if id == "" || !ok || len(hosts) != 3 || hosts[0] != "1.1.1.1" || hosts[2] != "1.1.1.3" {
+		t.Fatalf("created hosts = %v body=%v", created["hosts"], created)
+	}
+
+	get := func() map[string]any {
+		t.Helper()
+		resp, err := client.Get(srv.URL + "/api/servers/" + id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("get status=%d: %s", resp.StatusCode, raw)
+		}
+		var out map[string]any
+		_ = json.Unmarshal(raw, &out)
+		return out
+	}
+	got := get()
+	if got["host"] != "1.1.1.2" {
+		t.Fatalf("persisted host = %v, want 1.1.1.2", got["host"])
+	}
+	if hosts, ok := got["hosts"].([]any); !ok || len(hosts) != 3 {
+		t.Fatalf("persisted hosts = %v", got["hosts"])
+	}
+
+	// 未选择主操作节点时拒绝。
+	resp := doJSON(t, client, http.MethodPost, srv.URL+"/api/servers", csrf,
+		`{"name":"bad","type":"stack","host":"2.2.2.2;2.2.2.3","hosts":["2.2.2.2","2.2.2.3"],"port":22,"user":"deploy","credentialId":"`+credID+`"}`)
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), "请选择主操作节点") {
+		t.Fatalf("missing primary host should fail: status=%d body=%s", resp.StatusCode, raw)
+	}
+
+	// 修改主操作节点与节点列表。
+	resp = doJSON(t, client, http.MethodPut, srv.URL+"/api/servers/"+id, csrf,
+		`{"host":"1.1.1.3","hosts":["1.1.1.1","1.1.1.3"]}`)
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update hosts status=%d: %s", resp.StatusCode, raw)
+	}
+	got = get()
+	if got["host"] != "1.1.1.3" {
+		t.Fatalf("updated host = %v, want 1.1.1.3", got["host"])
+	}
+	if hosts, ok := got["hosts"].([]any); !ok || len(hosts) != 2 || hosts[1] != "1.1.1.3" {
+		t.Fatalf("updated hosts = %v", got["hosts"])
+	}
+}
+
 // TestServerTypeValidationAndDefault 验证类型默认 vm、非法值 400 且不改数据。
 func TestServerTypeValidationAndDefault(t *testing.T) {
 	srv, client, csrf := setupServerAPI(t, stubDialer{})

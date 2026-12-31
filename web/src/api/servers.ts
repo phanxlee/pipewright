@@ -32,6 +32,8 @@ export interface Server {
   appUser?: string
   /** Docker Stack node is shown on the Stack-API page by default (green tag). */
   showInStackApi?: boolean
+  /** All hostnames/IPs entered for a Stack server; host keeps the selected primary host. */
+  hosts?: string[]
   /** Cached Swarm manager statuses: host:L|F:R|U,... */
   managers?: string
   /** Reference to a ssh_key credential — never the key material itself. */
@@ -51,6 +53,7 @@ export interface CreateServerInput {
   user: string
   appUser?: string
   showInStackApi?: boolean
+  hosts?: string[]
   credentialId: string
 }
 
@@ -62,6 +65,7 @@ export interface UpdateServerInput {
   user?: string
   appUser?: string
   showInStackApi?: boolean
+  hosts?: string[]
   credentialId?: string
 }
 

@@ -99,6 +99,7 @@ const form = ref({
   name: '',
   type: 'vm' as ServerType,
   host: '',
+  primaryHost: '',
   port: 22,
   user: '',
   appUser: '',
@@ -116,6 +117,52 @@ function normalizeServerType(type: string | undefined): ServerType {
   return type === 'container' || type === 'stack' ? type : 'vm'
 }
 
+function parseServerHosts(raw: string): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const part of raw.split(';')) {
+    const host = part.trim()
+    if (!host || seen.has(host)) continue
+    seen.add(host)
+    out.push(host)
+  }
+  return out
+}
+
+const parsedHosts = computed(() => parseServerHosts(form.value.host))
+const showPrimaryHostOptions = computed(() => form.value.type === 'stack' && parsedHosts.value.length > 1)
+
+function syncPrimaryHost(): void {
+  if (form.value.type !== 'stack') return
+  const hosts = parsedHosts.value
+  if (hosts.length <= 1) {
+    form.value.primaryHost = hosts[0] ?? ''
+    return
+  }
+  if (!hosts.includes(form.value.primaryHost)) form.value.primaryHost = ''
+}
+
+watch(() => form.value.host, () => syncPrimaryHost())
+
+function onServerTypeChange(): void {
+  if (form.value.type === 'stack') {
+    syncPrimaryHost()
+    return
+  }
+  const hosts = parsedHosts.value
+  if (hosts.length > 1) form.value.host = form.value.primaryHost || hosts[0] || ''
+  form.value.primaryHost = ''
+}
+
+function submittedHostFields(): { host: string; hosts: string[] } {
+  const hosts = parsedHosts.value
+  if (form.value.type !== 'stack') {
+    return { host: form.value.host.trim(), hosts: [] }
+  }
+  const primary = hosts.length > 1 ? form.value.primaryHost : (hosts[0] ?? '')
+  return { host: primary, hosts }
+}
+
 function serverTypeLabel(type: string | undefined): string {
   return t(serverTypeOptions.find((opt) => opt.value === normalizeServerType(type))!.labelKey)
 }
@@ -123,6 +170,7 @@ function serverTypeLabel(type: string | undefined): string {
 const formErrors = ref({
   name: '',
   host: '',
+  primaryHost: '',
   port: '',
   user: '',
   appUser: '',
@@ -261,6 +309,7 @@ function openAddModal(): void {
     name: '',
     type: 'vm',
     host: '',
+    primaryHost: '',
     port: 22,
     user: '',
     appUser: '',
@@ -276,16 +325,20 @@ function openEditModal(s: Server): void {
  if(!permits("server.edit",s.id))return
   modalMode.value = 'edit'
   editingId.value = s.id
+  const type = normalizeServerType(s.type)
+  const savedHosts = s.hosts && s.hosts.length ? s.hosts : [s.host]
   form.value = {
     name: s.name,
-    type: normalizeServerType(s.type),
-    host: s.host,
+    type,
+    host: type === 'stack' ? savedHosts.join(';') : s.host,
+    primaryHost: type === 'stack' ? s.host : '',
     port: s.port,
     user: s.user,
     appUser: s.appUser ?? '',
     showInStackApi: s.showInStackApi === true,
     credentialId: s.credentialId,
   }
+  syncPrimaryHost()
   clearFormErrors()
   formBanner.value = ''
   modalOpen.value = true
@@ -299,7 +352,7 @@ function closeModal(): void {
 // ─── form validation ─────────────────────────────────────────────────────────
 
 function clearFormErrors(): void {
-  formErrors.value = { name: '', host: '', port: '', user: '', appUser: '', credentialId: '' }
+  formErrors.value = { name: '', host: '', primaryHost: '', port: '', user: '', appUser: '', credentialId: '' }
 }
 
 function validateForm(): boolean {
@@ -311,6 +364,10 @@ function validateForm(): boolean {
   }
   if (!form.value.host.trim()) {
     formErrors.value.host = t('settingsServers.errHostRequired')
+    ok = false
+  }
+  if (showPrimaryHostOptions.value && !parsedHosts.value.includes(form.value.primaryHost)) {
+    formErrors.value.primaryHost = t('settingsServers.errPrimaryHostRequired')
     ok = false
   }
   if (!form.value.user.trim()) {
@@ -344,7 +401,7 @@ async function handleFormSubmit(): Promise<void> {
       const payload: CreateServerInput = {
         name: form.value.name.trim(),
         type: form.value.type,
-        host: form.value.host.trim(),
+        ...submittedHostFields(),
         port: form.value.port,
         user: form.value.user.trim(),
         appUser: form.value.appUser.trim(),
@@ -359,7 +416,7 @@ async function handleFormSubmit(): Promise<void> {
       const payload: UpdateServerInput = {
         name: form.value.name.trim(),
         type: form.value.type,
-        host: form.value.host.trim(),
+        ...submittedHostFields(),
         port: form.value.port,
         user: form.value.user.trim(),
         appUser: form.value.appUser.trim(),
@@ -761,6 +818,31 @@ async function handleEngineApiTest(s: Server): Promise<void> {
         <div v-if="formBanner" class="banner banner--error" role="alert">{{ formBanner }}</div>
 
         <form @submit.prevent="handleFormSubmit">
+          <div class="field type-field">
+            <span id="server-type-label" class="field-label">{{ t('settingsServers.fieldType') }}</span>
+            <div class="type-options" role="radiogroup" aria-labelledby="server-type-label">
+              <label
+                v-for="opt in serverTypeOptions"
+                :key="opt.value"
+                class="type-option"
+                :class="{ 'type-option--active': form.type === opt.value }"
+              >
+                <input
+                  v-model="form.type"
+                  class="type-option__input"
+                  type="radio"
+                  name="server-type"
+                  :value="opt.value"
+                  @change="onServerTypeChange"
+                />
+                <NIcon :size="15" class="type-option__icon" aria-hidden="true">
+                  <component :is="opt.icon" />
+                </NIcon>
+                <span>{{ t(opt.labelKey) }}</span>
+              </label>
+            </div>
+          </div>
+
           <label class="field">
             <span class="field-label">{{ t('settingsServers.fieldName') }}</span>
             <input v-model="form.name" class="field-input" type="text" placeholder="web-prod-1" autocomplete="off" />
@@ -780,6 +862,28 @@ async function handleEngineApiTest(s: Server): Promise<void> {
             </label>
           </div>
 
+          <div v-if="showPrimaryHostOptions" class="field primary-host-field">
+            <span id="server-primary-host-label" class="field-label">{{ t('settingsServers.fieldPrimaryHost') }}</span>
+            <div class="primary-host-options" role="radiogroup" aria-labelledby="server-primary-host-label">
+              <label
+                v-for="host in parsedHosts"
+                :key="host"
+                class="primary-host-option"
+                :class="{ 'primary-host-option--active': form.primaryHost === host }"
+              >
+                <input
+                  v-model="form.primaryHost"
+                  type="radio"
+                  name="server-primary-host"
+                  :value="host"
+                  @change="formErrors.primaryHost = ''"
+                />
+                <span class="mono">{{ host }}</span>
+              </label>
+            </div>
+            <span v-if="formErrors.primaryHost" class="field-error">{{ formErrors.primaryHost }}</span>
+          </div>
+
           <label class="field">
             <span class="field-label">{{ t('settingsServers.fieldUser') }}</span>
             <input v-model="form.user" class="field-input" type="text" placeholder="deploy" autocomplete="off" />
@@ -797,24 +901,6 @@ async function handleEngineApiTest(s: Server): Promise<void> {
             <input v-model="form.appUser" class="field-input" type="text" placeholder="deploy" autocomplete="off" />
             <span v-if="formErrors.appUser" class="field-error">{{ formErrors.appUser }}</span>
           </label>
-
-          <div class="field type-field">
-            <span id="server-type-label" class="field-label">{{ t('settingsServers.fieldType') }}</span>
-            <div class="type-options" role="radiogroup" aria-labelledby="server-type-label">
-              <label
-                v-for="opt in serverTypeOptions"
-                :key="opt.value"
-                class="type-option"
-                :class="{ 'type-option--active': form.type === opt.value }"
-              >
-                <input v-model="form.type" class="type-option__input" type="radio" name="server-type" :value="opt.value" />
-                <NIcon :size="15" class="type-option__icon" aria-hidden="true">
-                  <component :is="opt.icon" />
-                </NIcon>
-                <span>{{ t(opt.labelKey) }}</span>
-              </label>
-            </div>
-          </div>
 
           <label v-if="form.type === 'stack'" class="field-check show-in-stack-api">
             <input v-model="form.showInStackApi" type="checkbox" />
@@ -1330,6 +1416,43 @@ async function handleEngineApiTest(s: Server): Promise<void> {
 }
 .type-option__icon {
   display: inline-flex;
+}
+.primary-host-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.primary-host-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: var(--settings-label-size);
+  color: var(--color-dim);
+  background: var(--color-inset);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition:
+    color var(--duration-fast),
+    border-color var(--duration-fast),
+    background var(--duration-fast);
+}
+.primary-host-option:hover {
+  color: var(--color-text);
+  border-color: var(--color-border-strong);
+}
+.primary-host-option--active {
+  color: var(--color-text);
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+.primary-host-option input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--color-primary);
 }
 
 @media (max-width: 480px) {

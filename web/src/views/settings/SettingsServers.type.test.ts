@@ -135,6 +135,86 @@ it('defaults new servers to vm and submits the selected type', async () => {
   )
 })
 
+it('renders server type above name in the add modal', async () => {
+  const w = view()
+  await flushPromises()
+  await button(w, '登记服务器')!.trigger('click')
+  await flushPromises()
+  const form = dialog()
+  const labels = form.findAll('.field-label').map((el) => el.text())
+  expect(labels.indexOf('服务器类型')).toBeGreaterThanOrEqual(0)
+  expect(labels.indexOf('服务器类型')).toBeLessThan(labels.indexOf('名称'))
+  expect(form.findAll('.type-option').map((o) => o.text())).toEqual(['应用VM', 'Docker容器', 'Docker Stack部署节点'])
+})
+
+it('shows primary operation node radios for multiple stack hosts and submits the selected primary and full list', async () => {
+  const w = view()
+  await flushPromises()
+  await button(w, '登记服务器')!.trigger('click')
+  await flushPromises()
+  const form = dialog()
+  const fields = form.findAll('input:not([type="radio"])')
+  await fields[0]!.setValue('Multi Stack')
+  await fields[1]!.setValue('1.1.1.1;1.1.1.2;1.1.1.3')
+  await fields[3]!.setValue('deploy')
+  await form.findAll('input[type="radio"]')[2]!.setValue(true)
+  await flushPromises()
+  expect(form.findAll('.primary-host-option').map((el) => el.text())).toEqual(['1.1.1.1', '1.1.1.2', '1.1.1.3'])
+  expect(form.findAll('.primary-host-option input')).toHaveLength(3)
+
+  await form.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createServer).not.toHaveBeenCalled()
+  expect(form.text()).toContain('请选择主操作节点')
+
+  await form.findAll('.primary-host-option input')[1]!.setValue(true)
+  await form.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.createServer).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      name: 'Multi Stack',
+      type: 'stack',
+      host: '1.1.1.2',
+      hosts: ['1.1.1.1', '1.1.1.2', '1.1.1.3'],
+    }),
+    expect.any(Object),
+  )
+})
+
+it('prefills all hosts and the selected primary node when editing and allows changing the primary node', async () => {
+  vi.mocked(api.listServers).mockResolvedValue([
+    {
+      ...server,
+      id: 's-multi',
+      name: 'Multi Stack',
+      type: 'stack',
+      host: '1.1.1.2',
+      hosts: ['1.1.1.1', '1.1.1.2', '1.1.1.3'],
+    },
+  ])
+  const w = view()
+  await flushPromises()
+  await button(w, '编辑')!.trigger('click')
+  await flushPromises()
+  const form = dialog()
+  const fields = form.findAll('input:not([type="radio"])')
+  expect((fields[1]!.element as HTMLInputElement).value).toBe('1.1.1.1;1.1.1.2;1.1.1.3')
+  const radios = form.findAll('.primary-host-option input')
+  expect(radios).toHaveLength(3)
+  expect((radios[1]!.element as HTMLInputElement).checked).toBe(true)
+  await radios[2]!.setValue(true)
+  await form.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.updateServer).toHaveBeenCalledExactlyOnceWith(
+    's-multi',
+    expect.objectContaining({
+      host: '1.1.1.3',
+      hosts: ['1.1.1.1', '1.1.1.2', '1.1.1.3'],
+    }),
+    expect.any(Object),
+  )
+})
+
 it('prefills and updates the server type when editing', async () => {
   vi.mocked(api.listServers).mockResolvedValue([{ ...server, type: 'stack' }])
   const w = view()

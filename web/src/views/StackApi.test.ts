@@ -1,9 +1,10 @@
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import StackApi from './StackApi.vue'
 import { forceDeleteStackApiService, getServerStackApiNodes, getServerStackApiServices, stackApiServiceAction, stackApiStackAction, type ServerStackServices } from '../api/containers'
+import { updateStackNodeLabels } from '../api/stackServices'
 import { listServers, type Server } from '../api/servers'
 import { HttpError } from '../api/http'
 import { useToast } from '../composables/useToast'
@@ -17,6 +18,7 @@ const { resolve } = vi.hoisted(() => ({ resolve: vi.fn() }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ resolve }) }))
 vi.mock('../api/servers', () => ({ listServers: vi.fn() }))
 vi.mock('../api/containers', () => ({ forceDeleteStackApiService: vi.fn(), getServerStackApiNodes: vi.fn(), getServerStackApiServices: vi.fn(), stackApiServiceAction: vi.fn(), stackApiStackAction: vi.fn() }))
+vi.mock('../api/stackServices', () => ({ updateStackNodeLabels: vi.fn() }))
 vi.mock('../api/access', () => ({ access: { decisions: vi.fn() } }))
 
 const node = (id: string, type: Server['type'] = 'stack'): Server => ({
@@ -1703,6 +1705,95 @@ it('refreshes and fetches Stack-API data only for green tagged nodes', async () 
   expect(getServerStackApiNodes).toHaveBeenCalledTimes(1)
   expect(getServerStackApiNodes).toHaveBeenCalledWith('s1', expect.any(Object), false)
   expect(vi.mocked(getServerStackApiServices).mock.calls.some((call) => call[0] === 's2')).toBe(false)
+})
+
+it('sets and removes stack node labels from the Stack-API server card', async () => {
+  vi.mocked(listServers).mockResolvedValue([node('s1')])
+  vi.mocked(getServerStackApiServices).mockResolvedValue(
+    result('s1', [
+      {
+        id: 'svc-a',
+        name: 'alpha_app',
+        stackName: 'alpha',
+        mode: 'replicated',
+        replicas: '1/1',
+        image: 'img:a',
+        ports: '',
+        tasks: [],
+      },
+      {
+        id: 'svc-b',
+        name: 'beta_app',
+        stackName: 'beta',
+        mode: 'replicated',
+        replicas: '1/1',
+        image: 'img:b',
+        ports: '',
+        tasks: [],
+      },
+    ]),
+  )
+  vi.mocked(getServerStackApiNodes).mockResolvedValue({
+    serverId: 's1',
+    serverIp: '192.0.2.10',
+    collectedAt: '',
+    nodes: [
+      {
+        serverIp: '192.0.2.10', nodeId: 'n1', role: 'worker', nodeIp: '10.0.0.21', hostname: 'worker1.foo.com',
+        labels: { stack: 'alpha' }, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1',
+      },
+      {
+        serverIp: '192.0.2.10', nodeId: 'n2', role: 'worker', nodeIp: '10.0.0.22', hostname: 'worker2.bar.com',
+        labels: {}, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1',
+      },
+      {
+        serverIp: '192.0.2.10', nodeId: 'mgr', role: 'manager', nodeIp: '10.0.0.1', hostname: 'manager1.foo.com',
+        labels: {}, status: 'Ready', availability: 'Active', managerStatus: 'Leader', engineVersion: '27.1.1',
+      },
+    ],
+  })
+  vi.mocked(updateStackNodeLabels).mockResolvedValue({ ok: true, updated: 1, error: '' })
+  const w = view()
+  await flushPromises()
+  await flushPromises()
+  const buttons = w.findAll('button')
+  const labelBtn = buttons.find((b) => b.text() === '设定服务部署的实例节点标签')
+  expect(labelBtn).toBeTruthy()
+  await labelBtn!.trigger('click')
+  await flushPromises()
+  const dialog = new DOMWrapper(document.body).get('[aria-labelledby="stack-api-node-label-title"]')
+  const stackRadios = dialog.findAll('.stack-radio-option')
+  expect(stackRadios.map((el) => el.text())).toEqual(['alpha', 'beta'])
+  let nodes = dialog.findAll('.scale-node-btn')
+  expect(nodes.map((el) => el.attributes('data-node-id'))).toEqual(['n1', 'n2'])
+  expect(nodes.map((el) => el.text())).toEqual(['worker110.0.0.21', 'worker210.0.0.22'])
+  expect(dialog.text()).not.toContain('.foo.com')
+  expect(dialog.text()).not.toContain('.bar.com')
+  expect(nodes[0]!.attributes('data-color')).toBe('blue')
+  expect(nodes[1]!.attributes('data-color')).toBe('white')
+
+  await stackRadios[1]!.get('input').setValue(true)
+  await flushPromises()
+  nodes = dialog.findAll('.scale-node-btn')
+  expect(nodes[0]!.attributes('data-color')).toBe('white')
+  expect(nodes[1]!.attributes('data-color')).toBe('white')
+  await nodes[1]!.trigger('click')
+  expect(dialog.findAll('.scale-node-btn')[1]!.attributes('data-color')).toBe('blue')
+  await dialog.findAll('button').find((b) => b.text() === '设为服务部署的实例节点')!.trigger('click')
+  await flushPromises()
+  expect(updateStackNodeLabels).toHaveBeenCalledExactlyOnceWith(
+    's1',
+    { action: 'add', stackName: 'beta', nodeIds: ['n2'] },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+  await dialog.findAll('.scale-node-btn')[1]!.trigger('click')
+  await dialog.findAll('button').find((b) => b.text() === '取消作为服务部署的实例节点')!.trigger('click')
+  await flushPromises()
+  expect(updateStackNodeLabels).toHaveBeenLastCalledWith(
+    's1',
+    { action: 'remove', stackName: 'beta', nodeIds: ['n2'] },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
 })
 
 it('skips full-page refresh for nodes hidden by tag toggle until they are shown again', async () => {

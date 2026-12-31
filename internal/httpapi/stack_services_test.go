@@ -25,6 +25,7 @@ type stackServiceUpload struct {
 
 type stackServiceDialer struct {
 	calls          [][]string
+	stdinAddrs     []string
 	uploads        []stackServiceUpload
 	uploadPath     string
 	uploadBody     string
@@ -53,8 +54,9 @@ func (d *stackServiceDialer) RunInteractive(_ context.Context, _ string, _ targe
 	return nil, errors.New("not supported")
 }
 
-func (d *stackServiceDialer) RunWithStdin(_ context.Context, _ string, _ target.SSHConfig, cmd []string, stdin io.Reader) (*target.ExecResult, error) {
+func (d *stackServiceDialer) RunWithStdin(_ context.Context, addr string, _ target.SSHConfig, cmd []string, stdin io.Reader) (*target.ExecResult, error) {
 	d.calls = append(d.calls, append([]string(nil), cmd...))
+	d.stdinAddrs = append(d.stdinAddrs, addr)
 	raw, _ := io.ReadAll(stdin)
 	d.uploadBody = string(raw)
 	if len(cmd) > 0 {
@@ -623,6 +625,68 @@ func TestStackServicePushUploadsStartStopPairIntoSharedBin(t *testing.T) {
 		strings.Contains(out.Output, "/home/commuser/stack/comm/app/start.sh") ||
 		strings.Contains(out.Output, "/home/commuser/stack/comm/app/stop.sh") {
 		t.Fatalf("start/stop scripts should be pushed under /home/commuser/bin: out=%+v script=%s", out, script)
+	}
+}
+
+func TestStackServicePushFansOutToAllHostsAndReplacesTags(t *testing.T) {
+	withFakeStackAPIEngine(t, &fakeStackAPIEngine{}, "")
+	dialer := &stackServiceDialer{}
+	srv, clientHTTP, csrf := setupServerAPI(t, dialer)
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+
+	serverBody, _ := json.Marshal(map[string]any{
+		"name": "multi-stack", "type": "stack",
+		"host": "1.1.1.2", "hosts": []string{"1.1.1.1", "1.1.1.2", "1.1.1.3"},
+		"port": 22, "user": "deploy", "appUser": "commuser", "credentialId": credID,
+	})
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers", csrf, string(serverBody))
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create multi-host server status=%d: %s", resp.StatusCode, raw)
+	}
+	var createdServer map[string]any
+	_ = json.Unmarshal(raw, &createdServer)
+	serverID, _ := createdServer["id"].(string)
+	if serverID == "" {
+		t.Fatalf("missing server id: %s", raw)
+	}
+	if hosts, ok := createdServer["hosts"].([]any); !ok || len(hosts) != 3 {
+		t.Fatalf("created server hosts = %v, want 3 hosts: %s", createdServer["hosts"], raw)
+	}
+
+	code, rec, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "comm-app", "template": "services:\n  app:\n    image: nginx:${TAG}\n",
+		"serverId": serverID, "deployScript": "deploy.sh", "replicas": "1",
+		"tagMode": "manual", "tagValue": "a20261228-01",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create stack service status=%d: %s", code, raw)
+	}
+	resp = doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/"+rec.ID+"/action", csrf, `{"action":"push"}`)
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var out stackServiceDefActionDTO
+	_ = json.Unmarshal(raw, &out)
+	if !out.OK || out.Error != "" {
+		t.Fatalf("multi-host push failed: %+v raw=%s", out, raw)
+	}
+	wantAddrs := []string{"1.1.1.2:22", "1.1.1.1:22", "1.1.1.3:22"}
+	if !reflect.DeepEqual(dialer.stdinAddrs, wantAddrs) {
+		t.Fatalf("push target addrs = %v, want %v", dialer.stdinAddrs, wantAddrs)
+	}
+	if len(dialer.uploads) != 3 {
+		t.Fatalf("push uploads = %d, want 3", len(dialer.uploads))
+	}
+	for i, up := range dialer.uploads {
+		if !strings.Contains(up.body, "awk -v name=") || !strings.Contains(up.body, "a20261228-01") || !strings.Contains(up.body, "> compose.yaml") {
+			t.Fatalf("push script %d missing tag replacement or compose upload: %s", i, up.body)
+		}
+	}
+	for _, host := range []string{"1.1.1.1", "1.1.1.2", "1.1.1.3"} {
+		if !strings.Contains(out.Output, host) {
+			t.Fatalf("push output missing host %s: %s", host, out.Output)
+		}
 	}
 }
 

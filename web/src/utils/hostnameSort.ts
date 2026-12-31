@@ -4,6 +4,13 @@ export interface HostnameSortParts {
   full: string
 }
 
+// 仅保留 hostname (去掉 FQDN 的域名后缀), 用于紧凑节点标签显示。
+export function shortHostname(hostname: string): string {
+  const value = (hostname || '').trim()
+  const dot = value.indexOf('.')
+  return dot > 0 ? value.slice(0, dot) : value
+}
+
 // hostname 排序规则:
 //   - FQDN 取 '.' 分隔第一段作为 hostname;
 //   - 若最后一个 '-' 前的部分一致, 则对 '-' 后的部分做自然排序(字母+数字时数字按数值比较,

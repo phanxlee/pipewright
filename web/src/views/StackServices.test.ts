@@ -86,12 +86,12 @@ const scaleInfoFixture = (): api.StackServiceScaleInfo => ({
     ],
   },
   nodes: [
-    { nodeId: 'n1', role: 'worker', hostname: 'node-dev1', nodeIp: '10.0.0.1', labels: { stack: 'comm-app' }, status: 'Ready', availability: 'Active' },
-    { nodeId: 'n2', role: 'worker', hostname: 'node-dev2', nodeIp: '10.0.0.2', labels: { stack: 'comm-app' }, status: 'Ready', availability: 'Active' },
-    { nodeId: 'n3', role: 'worker', hostname: 'node-dev3', nodeIp: '10.0.0.3', labels: {}, status: 'Ready', availability: 'Active' },
-    { nodeId: 'n4', role: 'worker', hostname: 'node-dev4', nodeIp: '10.0.0.4', labels: {}, status: 'Ready', availability: 'Active' },
-    { nodeId: 'n5', role: 'worker', hostname: 'node-dev5', nodeIp: '10.0.0.5', labels: { stack: 'comm-app' }, status: 'Ready', availability: 'Active' },
-    { nodeId: 'mgr', role: 'manager', hostname: 'node-mgr', nodeIp: '10.0.0.9', labels: {}, status: 'Ready', availability: 'Active' },
+    { nodeId: 'n1', role: 'worker', hostname: 'node-dev1.foo.com', nodeIp: '10.0.0.1', labels: { stack: 'comm-app' }, status: 'Ready', availability: 'Active' },
+    { nodeId: 'n2', role: 'worker', hostname: 'node-dev2.foo.com', nodeIp: '10.0.0.2', labels: { stack: 'comm-app' }, status: 'Ready', availability: 'Active' },
+    { nodeId: 'n3', role: 'worker', hostname: 'node-dev3.foo.com', nodeIp: '10.0.0.3', labels: {}, status: 'Ready', availability: 'Active' },
+    { nodeId: 'n4', role: 'worker', hostname: 'node-dev4.foo.com', nodeIp: '10.0.0.4', labels: {}, status: 'Ready', availability: 'Active' },
+    { nodeId: 'n5', role: 'worker', hostname: 'node-dev5.foo.com', nodeIp: '10.0.0.5', labels: { stack: 'comm-app' }, status: 'Ready', availability: 'Active' },
+    { nodeId: 'mgr', role: 'manager', hostname: 'node-mgr.foo.com', nodeIp: '10.0.0.9', labels: {}, status: 'Ready', availability: 'Active' },
   ],
 })
 
@@ -518,7 +518,7 @@ it('shows labeled target nodes and skips redundant add/remove label API calls', 
   await modal.get('.fetch-nodes-btn').trigger('click')
   await flushPromises()
   expect(getServerStackApiNodes).toHaveBeenCalledWith('s2', expect.objectContaining({ signal: expect.any(AbortSignal) }), true)
-  expect(modal.get('.target-row .fetch-nodes-btn').text()).toBe('获取Docker Swarm节点')
+  expect(modal.get('.target-row .fetch-nodes-btn').text()).toBe('设定服务部署的实例节点标签')
   const dialog = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-node-dialog-title"]')
   expect(dialog.find('.node-select').exists()).toBe(true)
   expect(dialog.text()).toContain('选择服务部署的实例节点')
@@ -888,6 +888,8 @@ it('opens dynamic scaling dialog, toggles node colors and validates rules before
   expect(modal.findAll('.scale-node-btn').map((b) => b.attributes('data-color'))).toEqual([
     'green', 'red', 'white', 'white', 'blue',
   ])
+  expect(node('n1').text()).toContain('node-dev1')
+  expect(node('n1').text()).not.toContain('.foo.com')
   await node('n1').trigger('click')
   expect(node('n1').attributes('data-color')).toBe('gray')
   await node('n1').trigger('click')

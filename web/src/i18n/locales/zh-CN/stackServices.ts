@@ -70,7 +70,7 @@ export default {
   errTagFormatVar: '标签 {var} 格式非法，应为 <char>YYYYMMDD-NN（一位字母+年月日+两位数字）',
   errTagVarRequired: '请输入标签 {var}',
   errTagAppVarRequired: '请选择 {var} 对应的应用',
-  fetchSwarmNodes: '获取Docker Swarm节点',
+  fetchSwarmNodes: '设定服务部署的实例节点标签',
   fetchingSwarmNodes: '获取中…',
   targetNodesTitle: '已设置为服务部署的实例节点',
   targetNodesEmpty: '暂无已设置为服务部署的实例节点',

@@ -86,6 +86,18 @@ func (s *actionService) ExecStdin(ctx context.Context, id string, cmd []string, 
 	}
 	return nil, errors.New("target: stdin execution unsupported")
 }
+func (s *actionService) ExecStdinHost(ctx context.Context, id, host string, cmd []string, stdin io.Reader) (*ExecResult, error) {
+	if err := s.authorize(ctx, id); err != nil {
+		return nil, err
+	}
+	if executor, ok := s.Service.(HostStdinExecutor); ok {
+		return executor.ExecStdinHost(s.bind(ctx, id), id, host, cmd, stdin)
+	}
+	if executor, ok := s.Service.(StdinExecutor); ok && host == "" {
+		return executor.ExecStdin(s.bind(ctx, id), id, cmd, stdin)
+	}
+	return nil, errors.New("target: multi-host stdin execution unsupported")
+}
 func (s *actionService) ExecInteractive(ctx context.Context, id string, cmd []string) (Session, error) {
 	if s.action != "container.terminal" || !validContainerTerminal(cmd) {
 		return nil, tenancy.ErrForbidden
