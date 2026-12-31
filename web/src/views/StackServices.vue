@@ -829,7 +829,7 @@ const pickerFilteredFiles = computed(() => {
   const list = pickerFiles.value.slice().sort((a, b) => a.path.localeCompare(b.path))
   const nameOf = (file: DeploymentRepositoryFile) => file.name || fileBaseName(file.path)
   if (pickerMode.value === 'template') return list.filter((file) => /\.(yaml|yml)$/i.test(nameOf(file)))
-  if (pickerMode.value === 'env') return list
+  if (pickerMode.value === 'env') return list.filter((file) => /^env.*\.sh$/i.test(nameOf(file)))
   if (form.value.deployScript === 'deploy.sh') return list.filter((file) => nameOf(file) === 'deploy.sh')
   return list.filter((file) => nameOf(file) === 'start.sh' || nameOf(file) === 'stop.sh')
 })
@@ -921,10 +921,11 @@ async function selectTemplateFile(path: string): Promise<void> {
       pickerError.value = t('stackServices.errTemplateBinary')
       return
     }
-    form.value.template = blob.content
+    form.value.template = blob.content ?? ''
     form.value.templateMode = 'read'
     form.value.templatePath = path
     form.value.templateCommit = blob.commit || pickerCommit.value
+    formErrors.value.template = ''
     pickerOpen.value = false
   } catch (err) {
     if (identity !== generation) return

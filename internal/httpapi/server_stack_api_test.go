@@ -1158,13 +1158,13 @@ func TestStackAPIStackActionUsesConfiguredDeployScript(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("start calls = %#v, want 1", calls)
 	}
-	checkCall(calls[0], "bash deploy.sh start")
+	checkCall(calls[0], "bash /home/commuser/bin/deploy.sh start")
 
 	post("stop")
 	if len(calls) != 2 {
 		t.Fatalf("stop calls = %#v, want 2 total", calls)
 	}
-	checkCall(calls[1], "bash deploy.sh stop")
+	checkCall(calls[1], "bash /home/commuser/bin/deploy.sh stop")
 	if len(fake.removedServices) != 0 {
 		t.Fatalf("stop with deploy.sh must not call ServiceRemove: %v", fake.removedServices)
 	}
@@ -1173,8 +1173,8 @@ func TestStackAPIStackActionUsesConfiguredDeployScript(t *testing.T) {
 	if len(calls) != 4 {
 		t.Fatalf("restart calls = %#v, want 2 more (stop+start)", calls)
 	}
-	checkCall(calls[2], "bash deploy.sh stop")
-	checkCall(calls[3], "bash deploy.sh start")
+	checkCall(calls[2], "bash /home/commuser/bin/deploy.sh stop")
+	checkCall(calls[3], "bash /home/commuser/bin/deploy.sh start")
 	if len(fake.removedServices) != 0 {
 		t.Fatalf("restart with deploy.sh must not call ServiceRemove: %v", fake.removedServices)
 	}
@@ -1192,9 +1192,9 @@ func TestStackAPIStackActionUsesConfiguredDeployScript(t *testing.T) {
 		t.Fatalf("update stack service status=%d: %s", resp.StatusCode, updateRaw)
 	}
 	post("start")
-	checkCall(calls[4], "bash start.sh")
+	checkCall(calls[4], "bash /home/commuser/bin/start.sh")
 	post("stop")
-	checkCall(calls[5], "bash stop.sh")
+	checkCall(calls[5], "bash /home/commuser/bin/stop.sh")
 	if len(fake.removedServices) != 0 {
 		t.Fatalf("stop with start.sh/stop.sh must not call ServiceRemove: %v", fake.removedServices)
 	}

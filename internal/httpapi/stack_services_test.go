@@ -221,7 +221,7 @@ func TestStackServicesPushValidateDeployActions(t *testing.T) {
 	}
 	wantValidate := [][]string{
 		{"test", "-f", wantPath},
-		{"test", "-f", "/home/commuser/stack/comm/app/deploy.sh"},
+		{"test", "-f", "/home/commuser/bin/deploy.sh"},
 		{"test", "-f", "/home/commuser/stack/comm/app/env.sh"},
 	}
 	if !reflect.DeepEqual(dialer.calls, wantValidate) {
@@ -248,7 +248,7 @@ func TestStackServicesPushValidateDeployActions(t *testing.T) {
 	for _, part := range []string{
 		"cd /home/commuser/stack/comm/app || exit 1",
 		"set -e",
-		"/home/commuser/stack/comm/app/deploy.sh start",
+		"bash /home/commuser/bin/deploy.sh start",
 		"| sudo -n -i -u commuser -- sh -s",
 	} {
 		if !strings.Contains(pipe, part) {
@@ -273,7 +273,7 @@ func TestStackServicesPushValidateDeployActions(t *testing.T) {
 	if !out.OK {
 		t.Fatalf("deploy start.sh wrong: %+v", out)
 	}
-	if len(dialer.calls) != 1 || len(dialer.calls[0]) != 3 || !strings.Contains(dialer.calls[0][2], "/home/commuser/stack/comm/app/start.sh") || strings.Contains(dialer.calls[0][2], "deploy.sh start") {
+	if len(dialer.calls) != 1 || len(dialer.calls[0]) != 3 || !strings.Contains(dialer.calls[0][2], "bash /home/commuser/bin/start.sh") || strings.Contains(dialer.calls[0][2], "deploy.sh start") {
 		t.Fatalf("deploy start.sh command wrong: %#v", dialer.calls)
 	}
 
@@ -444,6 +444,9 @@ func TestStackServicesPushChecksHomeAndCreatesDirectory(t *testing.T) {
 			"if [ ! -d /home/commuser/stack/comm/app ]; then",
 			"mkdir -p /home/commuser/stack/comm/app",
 			"chown commuser:commuser /home/commuser/stack /home/commuser/stack/comm /home/commuser/stack/comm/app",
+			"if [ ! -d /home/commuser/bin ]; then",
+			"mkdir -p /home/commuser/bin",
+			"chown commuser:commuser /home/commuser/bin",
 			"cd /home/commuser/stack/comm/app",
 			"> compose.yaml",
 			"chown commuser:commuser compose.yaml",
@@ -534,22 +537,92 @@ func TestStackServicePushUploadsStartStopAndEnvScripts(t *testing.T) {
 	}
 	script := dialer.uploadBody
 	for _, want := range []string{
-		"cd /home/commuser/stack/comm/app",
+		"if [ ! -d /home/commuser/bin ]; then",
+		"mkdir -p /home/commuser/bin",
+		"chown commuser:commuser /home/commuser/bin",
+		"cd /home/commuser/stack/comm/app\n",
 		"image: nginx:1",
 		" > compose.yaml",
-		"> deploy.sh",
 		"> prod.env",
-		"chown commuser:commuser compose.yaml deploy.sh prod.env && chmod 755 deploy.sh prod.env",
+		"chown commuser:commuser compose.yaml prod.env && chmod 755 prod.env",
+		"cd /home/commuser/bin\n",
+		"> deploy.sh",
+		"chown commuser:commuser deploy.sh && chmod 755 deploy.sh",
 	} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("push script missing %q: %s", want, script)
 		}
+	}
+	if !strings.Contains(out.Output, "/home/commuser/bin/deploy.sh") || strings.Contains(out.Output, "/home/commuser/stack/comm/app/deploy.sh") {
+		t.Fatalf("push output should point scripts to /home/commuser/bin: %+v script=%s", out, script)
 	}
 	if len(dialer.uploads) != 1 {
 		t.Fatalf("push should upload once as a single script, got %#v", dialer.uploads)
 	}
 	if len(dialer.calls) != 1 || len(dialer.calls[0]) != 2 || dialer.calls[0][0] != "sh" || dialer.calls[0][1] != "-s" {
 		t.Fatalf("push should use one SSH stdin connection: %#v", dialer.calls)
+	}
+}
+
+func TestStackServicePushUploadsStartStopPairIntoSharedBin(t *testing.T) {
+	repoURL := makeBareSourceRepo(t, map[string]string{
+		"scripts/start.sh": "#!/bin/bash\necho start\n",
+		"scripts/stop.sh":  "#!/bin/bash\necho stop\n",
+		"envs/env.sh":      "APP_ENV=prod\n",
+	})
+	withFakeStackAPIEngine(t, &fakeStackAPIEngine{}, "127.0.0.1:2375")
+	dialer := &stackServiceDialer{}
+	srv, clientHTTP, csrf := setupServerAPI(t, dialer)
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	serverID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+	repoBody, _ := json.Marshal(map[string]any{
+		"name": "ops-repo", "repoUrl": repoURL, "credentialId": credID,
+		"appUser": "commuser", "defaultBranch": "main",
+	})
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/deployment-repositories", csrf, string(repoBody))
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create repo status=%d: %s", resp.StatusCode, raw)
+	}
+	var repo deploymentRepoRecord
+	_ = json.Unmarshal(raw, &repo)
+	code, rec, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "comm-app", "template": "services:/n  app:/n    image: nginx:1\n",
+		"serverId": serverID, "deployScript": "start.sh/stop.sh", "replicas": "1",
+		"deployRepoId": repo.ID, "scriptPaths": []string{"scripts/start.sh", "scripts/stop.sh"},
+		"envScriptPaths": []string{"envs/env.sh"},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create stack service status=%d: %s", code, raw)
+	}
+	outResp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/"+rec.ID+"/action", csrf, `{"action":"push"}`)
+	outRaw, _ := io.ReadAll(outResp.Body)
+	outResp.Body.Close()
+	var out stackServiceDefActionDTO
+	_ = json.Unmarshal(outRaw, &out)
+	if !out.OK || out.Error != "" {
+		t.Fatalf("push failed: %+v raw=%s", out, outRaw)
+	}
+	script := dialer.uploadBody
+	for _, want := range []string{
+		" > compose.yaml",
+		" > env.sh",
+		"chown commuser:commuser compose.yaml env.sh && chmod 755 env.sh",
+		"cd /home/commuser/bin\n",
+		" > start.sh",
+		" > stop.sh",
+		"chown commuser:commuser start.sh stop.sh && chmod 755 start.sh stop.sh",
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("push script missing %q: %s", want, script)
+		}
+	}
+	if !strings.Contains(out.Output, "/home/commuser/bin/start.sh") ||
+		!strings.Contains(out.Output, "/home/commuser/bin/stop.sh") ||
+		strings.Contains(out.Output, "/home/commuser/stack/comm/app/start.sh") ||
+		strings.Contains(out.Output, "/home/commuser/stack/comm/app/stop.sh") {
+		t.Fatalf("start/stop scripts should be pushed under /home/commuser/bin: out=%+v script=%s", out, script)
 	}
 }
 
@@ -710,7 +783,7 @@ func TestStackServiceTagApplicationsAndDeployTagReplacement(t *testing.T) {
 		t.Fatalf("manual deploy failed: %+v %s", out, deployBody)
 	}
 	pipe := dialer.calls[len(dialer.calls)-1][2]
-	if !strings.Contains(pipe, "awk -v name=") || !strings.Contains(pipe, "TAG") || !strings.Contains(pipe, "a20261228-01") || !strings.Contains(pipe, `(export[[:space:]]+)?`) || !strings.Contains(pipe, "/home/buzi/stack/comm/app/deploy.sh start") {
+	if !strings.Contains(pipe, "awk -v name=") || !strings.Contains(pipe, "TAG") || !strings.Contains(pipe, "a20261228-01") || !strings.Contains(pipe, `(export[[:space:]]+)?`) || !strings.Contains(pipe, "bash /home/buzi/bin/deploy.sh start") {
 		t.Fatalf("manual deploy script missing TAG replacement: %s", pipe)
 	}
 
@@ -862,7 +935,7 @@ func TestStackServiceDeployRemovesExistingStackViaEngineBeforeStart(t *testing.T
 	if len(fake.services) != 1 || fake.services[0].ID != "svc-other" {
 		t.Fatalf("unrelated stack service was modified: %+v", fake.services)
 	}
-	if len(dialer.calls) != 1 || !strings.Contains(dialer.calls[0][2], "/home/commuser/stack/comm/app/deploy.sh start") {
+	if len(dialer.calls) != 1 || !strings.Contains(dialer.calls[0][2], "bash /home/commuser/bin/deploy.sh start") {
 		t.Fatalf("deploy.sh start not executed after stack removal: %#v", dialer.calls)
 	}
 }

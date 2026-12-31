@@ -899,6 +899,14 @@ func stackServicePaths(srv *target.Server, rec stackServiceRecord) (string, stri
 	return dir, dir + "/compose.yaml", nil
 }
 
+// stackServiceBinDir 返回应用用户共享启停脚本目录 /home/<appUser>/bin。
+func stackServiceBinDir(srv *target.Server) string {
+	if srv == nil {
+		return ""
+	}
+	return "/home/" + srv.AppUser + "/bin"
+}
+
 func stackServiceScriptRelPath(rec stackServiceRecord, basename string) string {
 	for _, p := range rec.ScriptPaths {
 		if path.Base(p) == basename {
@@ -908,12 +916,12 @@ func stackServiceScriptRelPath(rec stackServiceRecord, basename string) string {
 	return basename
 }
 
-func stackServiceStartCommand(rec stackServiceRecord, dir string) (string, error) {
+func stackServiceStartCommand(rec stackServiceRecord, binDir string) (string, error) {
 	switch rec.DeployScript {
 	case "deploy.sh":
-		return dir + "/" + stackServiceScriptRelPath(rec, "deploy.sh") + " start", nil
+		return "bash " + binDir + "/" + stackServiceScriptRelPath(rec, "deploy.sh") + " start", nil
 	case "start.sh/stop.sh":
-		return dir + "/" + stackServiceScriptRelPath(rec, "start.sh"), nil
+		return "bash " + binDir + "/" + stackServiceScriptRelPath(rec, "start.sh"), nil
 	default:
 		return "", errors.New("部署脚本配置非法")
 	}
@@ -1163,11 +1171,11 @@ func buildStackServiceDeployScript(dir, command string, tags []stackServiceTagUp
 	return b.String()
 }
 
-// stackServiceScriptCommand 生成 Stack-API 动作在 Stack 部署目录中执行的脚本命令。
-func stackServiceScriptCommand(rec stackServiceRecord, op string) (string, error) {
+// stackServiceScriptCommand 生成 Stack-API 动作在 Stack 部署目录中执行的共享脚本命令。
+func stackServiceScriptCommand(rec stackServiceRecord, binDir, op string) (string, error) {
 	switch rec.DeployScript {
 	case "deploy.sh":
-		script := stackServiceScriptRelPath(rec, "deploy.sh")
+		script := binDir + "/" + stackServiceScriptRelPath(rec, "deploy.sh")
 		switch op {
 		case "start":
 			return "bash " + script + " start", nil
@@ -1177,9 +1185,9 @@ func stackServiceScriptCommand(rec stackServiceRecord, op string) (string, error
 	case "start.sh/stop.sh":
 		switch op {
 		case "start":
-			return "bash " + stackServiceScriptRelPath(rec, "start.sh"), nil
+			return "bash " + binDir + "/" + stackServiceScriptRelPath(rec, "start.sh"), nil
 		case "stop":
-			return "bash " + stackServiceScriptRelPath(rec, "stop.sh"), nil
+			return "bash " + binDir + "/" + stackServiceScriptRelPath(rec, "stop.sh"), nil
 		}
 	}
 	return "", errors.New("部署脚本配置非法")
@@ -1190,7 +1198,7 @@ func lookupStackServiceForServerStack(ctx context.Context, store *stackServiceSt
 	return store.findByServerStack(ctx, serverID, stackName)
 }
 
-// runStackServiceScriptOp 以应用用户身份在部署目录执行配置脚本(start/stop),
+// runStackServiceScriptOp 以应用用户身份在部署目录执行共享启停脚本(start/stop),
 // 与 Stack 部署流水线一致通过 sudo -n -i -u <appUser> -- sh -s 传入脚本。
 func runStackServiceScriptOp(ctx context.Context, svc target.Service, srv *target.Server, dir, command string) (bool, string, string, error) {
 	startup := "cd " + dir + " || exit 1\nset -e\n" + command + "\n"
@@ -1227,13 +1235,17 @@ func stackServicePathChain(home, dir string) []string {
 	return chain
 }
 
-func buildStackServicePushScript(srv *target.Server, dir string, files []stackPushFile, scriptNames []string) string {
+func buildStackServicePushScript(srv *target.Server, dir, binDir string, files, binFiles []stackPushFile, scriptNames, binScriptNames []string) string {
 	home := "/home/" + srv.AppUser
 	var b strings.Builder
 	b.WriteString("set -e\n")
 	b.WriteString("if [ ! -d " + home + " ]; then\n")
 	b.WriteString("  printf '%s\\n' " + stackAPIHomeMissingMarker + "\n")
 	b.WriteString("  exit 42\n")
+	b.WriteString("fi\n")
+	b.WriteString("if [ ! -d " + binDir + " ]; then\n")
+	b.WriteString("  mkdir -p " + binDir + "\n")
+	b.WriteString("  chown " + srv.AppUser + ":" + srv.AppUser + " " + binDir + "\n")
 	b.WriteString("fi\n")
 	b.WriteString("if [ ! -d " + dir + " ]; then\n")
 	b.WriteString("  mkdir -p " + dir + "\n")
@@ -1249,6 +1261,19 @@ func buildStackServicePushScript(srv *target.Server, dir string, files []stackPu
 		b.WriteString("chown " + srv.AppUser + ":" + srv.AppUser + " " + strings.Join(fileNames, " "))
 		if len(scriptNames) > 0 {
 			b.WriteString(" && chmod 755 " + strings.Join(scriptNames, " "))
+		}
+		b.WriteString("\n")
+	}
+	if len(binFiles) > 0 {
+		b.WriteString("cd " + binDir + "\n")
+		binFileNames := make([]string, 0, len(binFiles))
+		for _, file := range binFiles {
+			binFileNames = append(binFileNames, file.name)
+			b.WriteString("printf '%s' " + stackAPIShellQuote(file.content) + " > " + file.name + "\n")
+		}
+		b.WriteString("chown " + srv.AppUser + ":" + srv.AppUser + " " + strings.Join(binFileNames, " "))
+		if len(binScriptNames) > 0 {
+			b.WriteString(" && chmod 755 " + strings.Join(binScriptNames, " "))
 		}
 		b.WriteString("\n")
 	}
@@ -1318,6 +1343,7 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 			fail(err.Error())
 			return
 		}
+		binDir := stackServiceBinDir(srv)
 		cctx, cancel := context.WithTimeout(r.Context(), stackAPIActionTimeout)
 		defer cancel()
 
@@ -1342,10 +1368,16 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 			}
 			files := []stackPushFile{{name: "compose.yaml", content: content}}
 			scriptNames := []string{}
+			binFiles := []stackPushFile{}
+			binScriptNames := []string{}
 			if strings.TrimSpace(rec.DeployRepoID) != "" && (len(rec.ScriptPaths) > 0 || len(rec.EnvScriptPaths) > 0) {
 				selectedScripts := make([]string, 0, len(rec.ScriptPaths)+len(rec.EnvScriptPaths))
 				selectedScripts = append(selectedScripts, rec.ScriptPaths...)
 				selectedScripts = append(selectedScripts, rec.EnvScriptPaths...)
+				binPathSet := make(map[string]bool, len(rec.ScriptPaths))
+				for _, rel := range rec.ScriptPaths {
+					binPathSet[rel] = true
+				}
 				blobs, fetchErr := readDeploymentRepoFilesContent(cctx, deployRepos, v, reader, rec.DeployRepoID, selectedScripts)
 				if fetchErr != nil {
 					var readErr *deploymentRepoFileReadError
@@ -1384,12 +1416,17 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 						return
 					}
 					seenNames[fileName] = true
-					files = append(files, stackPushFile{name: fileName, content: blob.Content})
-					scriptNames = append(scriptNames, fileName)
+					if binPathSet[relPath] {
+						binFiles = append(binFiles, stackPushFile{name: fileName, content: blob.Content})
+						binScriptNames = append(binScriptNames, fileName)
+					} else {
+						files = append(files, stackPushFile{name: fileName, content: blob.Content})
+						scriptNames = append(scriptNames, fileName)
+					}
 				}
 			}
-			// 一次 SSH 连接内完成主目录检查、目录创建/权限链修正、全部文件写入和 chown/chmod。
-			scriptText := buildStackServicePushScript(srv, dir, files, scriptNames)
+			// 一次 SSH 连接内完成主目录检查、bin/stack 目录创建/权限链修正、全部文件写入和 chown/chmod。
+			scriptText := buildStackServicePushScript(srv, dir, binDir, files, binFiles, scriptNames, binScriptNames)
 			res, runErr := execStdin.ExecStdin(cctx, srv.ID, []string{"sh", "-s"}, strings.NewReader(scriptText))
 			if runErr != nil {
 				execFailure(runErr)
@@ -1421,9 +1458,12 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 				}
 				return
 			}
-			uploaded := make([]string, 0, len(files))
+			uploaded := make([]string, 0, len(files)+len(binFiles))
 			for _, file := range files {
 				uploaded = append(uploaded, dir+"/"+file.name)
+			}
+			for _, file := range binFiles {
+				uploaded = append(uploaded, binDir+"/"+file.name)
 			}
 			out.OK = true
 			out.Output = truncateLog("已生成 "+strings.Join(uploaded, ", "), 4096)
@@ -1439,15 +1479,15 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 			}
 			if len(rec.ScriptPaths) > 0 {
 				for _, rel := range rec.ScriptPaths {
-					addFile(dir + "/" + path.Base(rel))
+					addFile(binDir + "/" + path.Base(rel))
 				}
 			} else {
 				switch rec.DeployScript {
 				case "deploy.sh":
-					addFile(dir + "/deploy.sh")
+					addFile(binDir + "/deploy.sh")
 				case "start.sh/stop.sh":
-					addFile(dir + "/start.sh")
-					addFile(dir + "/stop.sh")
+					addFile(binDir + "/start.sh")
+					addFile(binDir + "/stop.sh")
 				}
 			}
 			if len(rec.EnvScriptPaths) > 0 {
@@ -1475,7 +1515,7 @@ func makeStackServiceDefActionHandler(store *stackServiceStore, svc target.Servi
 			out.OK = true
 			out.Output = truncateLog("文件存在: "+strings.Join(requiredFiles, ", "), 4096)
 		case "deploy":
-			command, err := stackServiceStartCommand(rec, dir)
+			command, err := stackServiceStartCommand(rec, binDir)
 			if err != nil {
 				fail(err.Error())
 				return

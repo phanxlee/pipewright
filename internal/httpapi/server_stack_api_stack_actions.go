@@ -17,8 +17,9 @@ import (
 )
 
 // Stack-API 页面「服务部署」TAB 的 stack 级动作:
-//   - 若该服务器下存在同名「Stack服务」定义:Start/Stop/Restart 使用配置的部署脚本
-//     (deploy.sh -> bash deploy.sh start|stop;start.sh/stop.sh -> bash start.sh|stop.sh),
+//   - 若该服务器下存在同名「Stack 服务」定义:Start/Stop/Restart 使用配置的部署脚本
+//     (deploy.sh -> bash /home/<appUser>/bin/deploy.sh start|stop;
+//     start.sh/stop.sh -> bash /home/<appUser>/bin/start.sh|stop.sh), 执行前 cd 到 stack 目录。
 //     Restart = Stop + Start。
 //   - 否则沿用原有行为:Start 经 SSH 以应用用户身份执行 /home/<appUser>/stack/<stack path>/start.sh;
 //     Stop 通过 Docker Engine API 对 stack 下每个 service 执行 ServiceRemove;Restart = Stop + Start。
@@ -198,6 +199,7 @@ func makeStackAPIStackActionHandler(svc target.Service, cache *stackAPICache, st
 		}
 		var scriptRec *stackServiceRecord
 		var scriptDir string
+		var scriptBinDir string
 		if hasConfig {
 			dir, _, err := stackServicePaths(srv, rec)
 			if err != nil {
@@ -206,9 +208,10 @@ func makeStackAPIStackActionHandler(svc target.Service, cache *stackAPICache, st
 			}
 			scriptRec = &rec
 			scriptDir = dir
+			scriptBinDir = stackServiceBinDir(srv)
 		}
 		runScriptCommand := func(op string) (string, bool) {
-			command, err := stackServiceScriptCommand(*scriptRec, op)
+			command, err := stackServiceScriptCommand(*scriptRec, scriptBinDir, op)
 			if err != nil {
 				fail(err.Error())
 				return "", false

@@ -586,6 +586,7 @@ it('reads a yaml template from deployment repo and shows commit on template hint
   await readMode.get('input').setValue(true)
   const readBtn = modal.findAll('button').find((b) => b.text() === '读取')!
   expect(readBtn.attributes('disabled')).toBeUndefined()
+  await modal.get('textarea').setValue('old template content')
   await readBtn.trigger('click')
   await flushPromises()
   const picker = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-picker-title"]')
@@ -593,9 +594,73 @@ it('reads a yaml template from deployment repo and shows commit on template hint
   await picker.findAll('.picker-file')[0]!.trigger('click')
   await flushPromises()
   expect(deployApi.readDeploymentRepositoryFile).toHaveBeenCalledWith('repo-1', 'templates/app.yaml', expect.any(Object))
-  expect((modal.get('textarea').element as HTMLTextAreaElement).value).toContain('nginx:1.25')
+  expect((modal.get('textarea').element as HTMLTextAreaElement).value).toBe('services:/n  app:/n    image: nginx:1.25\n')
   expect(modal.get('.template-hint').text()).toContain('/home/commuser/stack/comm/app/compose.yaml')
   expect(modal.get('.template-hint').text()).toContain('deadbeef12345678')
+})
+
+it('reads and overwrites the template textarea when reading a template in the edit dialog', async () => {
+  vi.mocked(deployApi.listDeploymentRepositoryFiles).mockResolvedValueOnce({
+    ref: 'main',
+    commit: 'feedface12345678',
+    files: [
+      { path: 'templates/compose.yaml', name: 'compose.yaml', size: 20 },
+      { path: 'env.sh', name: 'env.sh', size: 5 },
+    ],
+  })
+  vi.mocked(deployApi.readDeploymentRepositoryFile).mockResolvedValueOnce({
+    ref: 'main',
+    path: 'templates/compose.yaml',
+    size: 20,
+    binary: false,
+    truncated: false,
+    content: 'services:\n  app:\n    image: nginx:1.27\n',
+    commit: 'feedface12345678',
+  })
+  const w = view()
+  await flushPromises()
+  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '编辑')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  expect((modal.get('textarea').element as HTMLTextAreaElement).value).not.toContain('nginx:1.27')
+  await modal.findAll('label.deploy-option').find((el) => el.text() === '读取模板')!.get('input').setValue(true)
+  await modal.findAll('button').find((b) => b.text() === '读取')!.trigger('click')
+  await flushPromises()
+  const picker = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-picker-title"]')
+  expect(picker.findAll('.picker-file').map((el) => el.text())).toEqual(['templates/compose.yaml'])
+  await picker.findAll('.picker-file')[0]!.trigger('click')
+  await flushPromises()
+  expect(deployApi.readDeploymentRepositoryFile).toHaveBeenCalledWith('repo-1', 'templates/compose.yaml', expect.any(Object))
+  expect((modal.get('textarea').element as HTMLTextAreaElement).value).toBe('services:\n  app:\n    image: nginx:1.27\n')
+})
+
+it('filters environment script picker files to env*.sh only', async () => {
+  vi.mocked(deployApi.listDeploymentRepositoryFiles).mockResolvedValueOnce({
+    ref: 'main',
+    commit: 'c1',
+    files: [
+      { path: 'env.sh', name: 'env.sh', size: 5 },
+      { path: 'env-prod.sh', name: 'env-prod.sh', size: 5 },
+      { path: 'env.prod.sh', name: 'env.prod.sh', size: 5 },
+      { path: 'templates/compose.yaml', name: 'compose.yaml', size: 20 },
+      { path: 'templates/other.yml', name: 'other.yml', size: 20 },
+      { path: 'scripts/deploy.sh', name: 'deploy.sh', size: 5 },
+      { path: 'env.txt', name: 'env.txt', size: 5 },
+    ],
+  })
+  const w = view()
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '新增Stack服务')!.trigger('click')
+  await flushPromises()
+  const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
+  await modal.findAll('button').find((b) => b.text() === '指定环境脚本')!.trigger('click')
+  await flushPromises()
+  const picker = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-picker-title"]')
+  expect(picker.findAll('.picker-file').map((el) => el.text())).toEqual([
+    'env-prod.sh',
+    'env.prod.sh',
+    'env.sh',
+  ])
 })
 
 it('selects one start.sh and one stop.sh from deployment repo script picker', async () => {
@@ -667,7 +732,7 @@ it('allows optional scripts and selects environment scripts with full relative p
     ref: 'main',
     commit: 'c2',
     files: [
-      { path: 'env/prod/app.env', name: 'app.env', size: 12 },
+      { path: 'env/prod/env.sh', name: 'env.sh', size: 12 },
       { path: 'scripts/deploy.sh', name: 'deploy.sh', size: 20 },
     ],
   })
@@ -692,7 +757,7 @@ it('allows optional scripts and selects environment scripts with full relative p
     ref: 'main',
     commit: 'c2',
     files: [
-      { path: 'env/prod/app.env', name: 'app.env', size: 12 },
+      { path: 'env/prod/env.sh', name: 'env.sh', size: 12 },
       { path: 'scripts/deploy.sh', name: 'deploy.sh', size: 20 },
     ],
   })
@@ -709,11 +774,11 @@ it('allows optional scripts and selects environment scripts with full relative p
   await flushPromises()
   const picker = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-picker-title"]')
   const labels = picker.findAll('.picker-file')
-  expect(labels.map((el) => el.text())).toEqual(['env/prod/app.env', 'scripts/deploy.sh'])
+  expect(labels.map((el) => el.text())).toEqual(['env/prod/env.sh'])
   await labels[0]!.get('input').setValue(true)
   await picker.findAll('button').find((b) => b.text() === '确定')!.trigger('click')
   await flushPromises()
-  expect(modal2.findAll('.selected-env-script-tag').map((el) => el.text())).toEqual(['env/prod/app.env'])
+  expect(modal2.findAll('.selected-env-script-tag').map((el) => el.text())).toEqual(['env/prod/env.sh'])
 })
 
 it('saves and pushes in one action from the form', async () => {

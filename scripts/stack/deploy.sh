@@ -3,16 +3,18 @@
 # deploy.sh -- 发版唯一入口 (Docker Swarm, 只保留 start/stop 两个动作)
 #
 # 用法(发版平台按此调用, 建议用 bash 而不是 ./):
-#   cd <app目录> && bash deploy.sh start            # 部署/滚动到 $TAG
-#   cd <app目录> && bash deploy.sh start --dry-run   # 只渲染 compose 并打印, 不部署
-#   cd <app目录> && bash deploy.sh stop              # 删除 stack 并等任务清干净
+#   cd /home/<username>/stack/<stack path> && bash /home/<username>/bin/deploy.sh start
+#   cd /home/<username>/stack/<stack path> && bash /home/<username>/bin/deploy.sh start --dry-run
+#   cd /home/<username>/stack/<stack path> && bash /home/<username>/bin/deploy.sh stop
 #
 # 三条硬约定(改脚本前先读):
-#   1) 本脚本必须与 env.sh / compose.yaml 同目录(app 目录)。stack 名取路径中 /stack/ 之后
+#   1) 本脚本放在应用用户共享目录 /home/<username>/bin/, 执行时必须先 cd 到当前 stack
+#      的部署目录(该目录只需 compose.yaml / env.sh)。stack 名取当前工作目录 /stack/ 之后
 #      的部分并将 '/' 替换为 '-': .../stack/<name> -> <name>, .../stack/<module>/<app> ->
 #      <module>-<app>(与 env.sh 的 stack_name 及平台从 Stack 名称到部署路径的规则一致)。
-#      身份来自目录路径, 所以不能把本脚本挪到公共目录复用 —— 那样 stack 名会算错(例如变成 bin),
-#      且会"静默部署成功": compose 的 node.labels.stack 约束命中不到任何节点, 副本永远 0/1 但 exit 0。
+#      身份来自当前工作目录, 所以不能直接在 bin 目录或其它目录执行, 否则 stack 名会算错
+#      (例如变成 bin), 且会"静默部署成功": compose 的 node.labels.stack 约束命中不到任何节点,
+#      副本永远 0/1 但 exit 0。
 #   2) TAG/TAG1/TAG2... 由发版平台写入 env.sh, 是镜像 tag 的唯一来源。set -u 管不到
 #      compose.yaml 里的 ${TAG...}(缺值时 Compose 只往 stderr 打 WARN 并替换成空串
 #      -> 非法镜像引用), 所以这里显式断言 compose 引用的每个 TAG 变量都非空。
@@ -27,15 +29,14 @@
 # =============================================================================
 
 if [ -z "${BASH_VERSION:-}" ]; then
-  echo "[deploy][ERROR] 必须用 bash 执行: bash deploy.sh {start|stop} [--dry-run]" >&2
+  echo "[deploy][ERROR] 必须用 bash 执行: cd <stack目录> && bash /home/<username>/bin/deploy.sh {start|stop} [--dry-run]" >&2
   exit 1
 fi
 
 set -Eeuo pipefail
 export LC_ALL=C
 
-# ------------------------------ 定位(路径即身份) ------------------------------
-cd "$(dirname "$0")"
+# ------------------------------ 定位(当前工作目录即身份) ------------------------------
 APP_DIR="$(pwd)"
 LOG_FILE="$APP_DIR/deploy.log"
 COMPOSE="compose.yaml"      # 期望态唯一来源, 部署前由 docker stack config 渲染(不落临时文件)
@@ -65,7 +66,7 @@ stack_present(){ printf '%s\n' "$STACK_LIST" | grep -Fxq -- "$STACK_NAME"; }
 ACTION="${1:-}"
 case "$ACTION" in
   start|stop) ;;
-  *) die "用法: bash deploy.sh {start|stop} [--dry-run]" ;;
+  *) die "用法: cd <stack目录> && bash /home/<username>/bin/deploy.sh {start|stop} [--dry-run]" ;;
 esac
 DRY_RUN=0
 shift
@@ -73,7 +74,7 @@ shift
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
-    *) die "未知参数: $1 (用法: bash deploy.sh {start|stop} [--dry-run])" ;;
+    *) die "未知参数: $1 (用法: cd <stack目录> && bash /home/<username>/bin/deploy.sh {start|stop} [--dry-run])" ;;
   esac
   shift
 done
