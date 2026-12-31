@@ -259,9 +259,45 @@ func makeStackAPIStackActionHandler(svc target.Service, cache *stackAPICache, st
 			return strings.Join(removed, ", "), true
 		}
 
+		// 服务部署 TAB 的启动/重新部署采用与「部署服务」一致的流程:
+		// 先按标签配置替换 env.sh 中的 TAG, 再删除同名 Stack, 最后执行共享启停脚本。
+		runConfiguredStart := func() (string, bool) {
+			command, err := stackServiceScriptCommand(*scriptRec, scriptBinDir, "start")
+			if err != nil {
+				fail(err.Error())
+				return "", false
+			}
+			deployTags, tagErr := resolveStackServiceDeployTags(cctx, store, *scriptRec)
+			if tagErr != nil {
+				fail(tagErr.Error())
+				return "", false
+			}
+			startup := buildStackServiceDeployScript(scriptDir, command, deployTags)
+			removedServices, removeErr := removeExistingStackViaEngine(cctx, srv, req.StackName)
+			if removeErr != nil {
+				fail(removeErr.Error())
+				return "", false
+			}
+			runAs := strings.Join(stackAPIAsAppUser(srv, srv.AppUser, []string{"sh", "-s"}), " ")
+			pipeCmd := "printf '%s' " + stackAPIShellQuote(startup) + " | " + runAs
+			ok, stdout, errText, err := stackActionCmdResult(cctx, svc, id, []string{"sh", "-c", pipeCmd})
+			if err != nil {
+				execFailure(err)
+				return "", false
+			}
+			if !ok {
+				fail(errText)
+				return "", false
+			}
+			if len(removedServices) > 0 {
+				stdout = "已删除已存在的 Stack 服务: " + strings.Join(removedServices, ", ") + "\n" + stdout
+			}
+			return stdout, true
+		}
+
 		runStart := func() (string, bool) {
 			if scriptRec != nil {
-				return runScriptCommand("start")
+				return runConfiguredStart()
 			}
 			script, err := stackAPIStartScriptPath(srv.AppUser, req.StackName)
 			if err != nil {

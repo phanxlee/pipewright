@@ -1159,13 +1159,17 @@ func TestStackAPIStackActionUsesConfiguredDeployScript(t *testing.T) {
 		t.Fatalf("start calls = %#v, want 1", calls)
 	}
 	checkCall(calls[0], "bash /home/commuser/bin/deploy.sh start")
+	if !reflect.DeepEqual(fake.removedServices, []string{"svc-1"}) {
+		t.Fatalf("start should remove existing stack services before deploy: %v", fake.removedServices)
+	}
+	removedAfterStart := len(fake.removedServices)
 
 	post("stop")
 	if len(calls) != 2 {
 		t.Fatalf("stop calls = %#v, want 2 total", calls)
 	}
 	checkCall(calls[1], "bash /home/commuser/bin/deploy.sh stop")
-	if len(fake.removedServices) != 0 {
+	if len(fake.removedServices) != removedAfterStart {
 		t.Fatalf("stop with deploy.sh must not call ServiceRemove: %v", fake.removedServices)
 	}
 
@@ -1175,7 +1179,7 @@ func TestStackAPIStackActionUsesConfiguredDeployScript(t *testing.T) {
 	}
 	checkCall(calls[2], "bash /home/commuser/bin/deploy.sh stop")
 	checkCall(calls[3], "bash /home/commuser/bin/deploy.sh start")
-	if len(fake.removedServices) != 0 {
+	if len(fake.removedServices) != removedAfterStart {
 		t.Fatalf("restart with deploy.sh must not call ServiceRemove: %v", fake.removedServices)
 	}
 
@@ -1195,8 +1199,97 @@ func TestStackAPIStackActionUsesConfiguredDeployScript(t *testing.T) {
 	checkCall(calls[4], "bash /home/commuser/bin/start.sh")
 	post("stop")
 	checkCall(calls[5], "bash /home/commuser/bin/stop.sh")
-	if len(fake.removedServices) != 0 {
+	if len(fake.removedServices) != removedAfterStart {
 		t.Fatalf("stop with start.sh/stop.sh must not call ServiceRemove: %v", fake.removedServices)
+	}
+}
+
+func TestStackAPIStackActionStartAndRestartApplyDeployTags(t *testing.T) {
+	var calls [][]string
+	dialer := cmdDialer{fn: func(cmd []string) (*target.ExecResult, error) {
+		calls = append(calls, append([]string(nil), cmd...))
+		return &target.ExecResult{Stdout: "ok", ExitCode: 0}, nil
+	}}
+	fake := &fakeStackAPIEngine{
+		services: []swarm.Service{{
+			ID: "svc-existing",
+			Spec: swarm.ServiceSpec{
+				Annotations:  swarm.Annotations{Name: "comm-app_app", Labels: map[string]string{"com.docker.stack.namespace": "comm-app"}},
+				TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:1"}},
+			},
+		}},
+	}
+	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
+	srv, clientHTTP, csrf := setupServerAPI(t, dialer)
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	id := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+
+	code, _, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+		"name": "comm-app", "template": "services: {}", "serverId": id,
+		"deployScript": "deploy.sh", "replicas": "1",
+		"tagMode": "manual", "tagValue": "a20261228-01",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create stack service status=%d: %s", code, raw)
+	}
+
+	post := func(action string) stackAPIStackActionDTO {
+		t.Helper()
+		resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/servers/"+id+"/stack-api/stack-action", csrf,
+			`{"action":"`+action+`","stackName":"comm-app"}`)
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s status=%d: %s", action, resp.StatusCode, body)
+		}
+		var out stackAPIStackActionDTO
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatalf("unmarshal %s: %v: %s", action, err, body)
+		}
+		if !out.OK || out.Error != "" {
+			t.Fatalf("%s result wrong: %+v", action, out)
+		}
+		return out
+	}
+
+	post("start")
+	if len(calls) != 1 {
+		t.Fatalf("start calls = %#v, want 1", calls)
+	}
+	startPipe := calls[0][2]
+	for _, want := range []string{
+		"cd /home/commuser/stack/comm/app || exit 1",
+		"awk -v name=",
+		"a20261228-01",
+		`(export[[:space:]]+)?`,
+		"bash /home/commuser/bin/deploy.sh start",
+		"| sudo -n -i -u commuser -- sh -s",
+	} {
+		if !strings.Contains(startPipe, want) {
+			t.Fatalf("stack start command missing %q: %s", want, startPipe)
+		}
+	}
+	if !reflect.DeepEqual(fake.removedServices, []string{"svc-existing"}) {
+		t.Fatalf("stack start should remove existing services before deploy: %v", fake.removedServices)
+	}
+
+	post("restart")
+	if len(calls) != 3 {
+		t.Fatalf("restart calls = %#v, want 3 total (start + stop + start)", calls)
+	}
+	stopPipe := calls[1][2]
+	if !strings.Contains(stopPipe, "bash /home/commuser/bin/deploy.sh stop") || strings.Contains(stopPipe, "awk -v name=") {
+		t.Fatalf("restart stop phase should run stop script without TAG replacement: %s", stopPipe)
+	}
+	restartStartPipe := calls[2][2]
+	for _, want := range []string{
+		"awk -v name=",
+		"a20261228-01",
+		"bash /home/commuser/bin/deploy.sh start",
+	} {
+		if !strings.Contains(restartStartPipe, want) {
+			t.Fatalf("restart start phase missing %q: %s", want, restartStartPipe)
+		}
 	}
 }
 

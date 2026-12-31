@@ -3006,7 +3006,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   margin-left: auto;
 }
 .scale-confirm-modal {
-  max-width: min(560px, 94vw);
+  max-width: min(1120px, 94vw);
 }
 .scale-stats {
   white-space: nowrap;
