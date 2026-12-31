@@ -887,11 +887,20 @@ func TestStackServiceTagApplicationsAndDeployTagReplacement(t *testing.T) {
 }
 
 func TestStackServiceDeployRemovesExistingStackViaEngineBeforeStart(t *testing.T) {
-	fake := &fakeStackAPIEngine{services: []swarm.Service{
-		{ID: "svc-be", Spec: swarm.ServiceSpec{Annotations: swarm.Annotations{Name: "comm-app_be", Labels: map[string]string{"com.docker.stack.namespace": "comm-app"}}}},
-		{ID: "svc-fe", Spec: swarm.ServiceSpec{Annotations: swarm.Annotations{Name: "comm-app_fe", Labels: map[string]string{"com.docker.stack.namespace": "comm-app"}}}},
-		{ID: "svc-other", Spec: swarm.ServiceSpec{Annotations: swarm.Annotations{Name: "other_be", Labels: map[string]string{"com.docker.stack.namespace": "other"}}}},
-	}}
+	fake := &fakeStackAPIEngine{
+		services: []swarm.Service{
+			{ID: "svc-be", Spec: swarm.ServiceSpec{Annotations: swarm.Annotations{Name: "comm-app_be", Labels: map[string]string{"com.docker.stack.namespace": "comm-app"}}}},
+			{ID: "svc-fe", Spec: swarm.ServiceSpec{Annotations: swarm.Annotations{Name: "comm-app_fe", Labels: map[string]string{"com.docker.stack.namespace": "comm-app"}}}},
+			{ID: "svc-other", Spec: swarm.ServiceSpec{Annotations: swarm.Annotations{Name: "other_be", Labels: map[string]string{"com.docker.stack.namespace": "other"}}}},
+		},
+		tasks: []swarm.Task{{
+			ID: "task-be-1", ServiceID: "svc-be", Slot: 1, NodeID: "node-1",
+			DesiredState: swarm.TaskStateRunning,
+			Status:       swarm.TaskStatus{State: swarm.TaskStateRunning},
+			Spec:         swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{Image: "img:be"}},
+		}},
+		nodes: []swarm.Node{{ID: "node-1", Description: swarm.NodeDescription{Hostname: "node-a"}}},
+	}
 	withFakeStackAPIEngine(t, fake, "127.0.0.1:2375")
 	dialer := &stackServiceDialer{}
 	srv, clientHTTP, csrf := setupServerAPI(t, dialer)
@@ -920,6 +929,12 @@ func TestStackServiceDeployRemovesExistingStackViaEngineBeforeStart(t *testing.T
 	}
 	if preview.Error != "" || preview.StackName != "comm-app" || !reflect.DeepEqual(preview.Services, []string{"comm-app_be", "comm-app_fe"}) {
 		t.Fatalf("deploy preview = %+v raw=%s", preview, previewRaw)
+	}
+	if len(preview.ServiceDetails) != 2 || preview.ServiceDetails[0].Name != "comm-app_be" {
+		t.Fatalf("deploy preview service details = %+v raw=%s", preview.ServiceDetails, previewRaw)
+	}
+	if tasks := preview.ServiceDetails[0].Tasks; len(tasks) != 1 || tasks[0].ID != "task-be-1" || tasks[0].Name != "comm-app_be.1" || tasks[0].Node != "node-a" || tasks[0].Image != "img:be" || tasks[0].DesiredState != "Running" || tasks[0].CurrentState != "Running" {
+		t.Fatalf("deploy preview service tasks = %+v raw=%s", tasks, previewRaw)
 	}
 	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/"+rec.ID+"/action", csrf, `{"action":"deploy"}`)
 	body, _ := io.ReadAll(resp.Body)

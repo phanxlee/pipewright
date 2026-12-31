@@ -38,7 +38,7 @@ import { useToast } from '../composables/useToast'
 import { useStackNodeRefreshPolling } from '../composables/useStackNodeRefreshPolling'
 import AppSelect from '../components/ui/AppSelect.vue'
 import { getServerStackApiNodes, getServerStackApiServices } from '../api/containers'
-import type { DockerStackNode } from '../api/containers'
+import type { DockerStackNode, DockerStackService } from '../api/containers'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { compareHostnames } from '../utils/hostnameSort'
 
@@ -1491,19 +1491,26 @@ async function confirmDelete(): Promise<void> {
 const actionBusy = ref('')
 const deployConfirmOpen = ref(false)
 const deployConfirmTarget = ref<StackServiceRecord | null>(null)
-const deployConfirmServices = ref<string[]>([])
+const deployConfirmServices = ref<Array<string | DockerStackService>>([])
 const deployConfirmBusy = ref(false)
+const deployConfirmDetails = computed(() =>
+  deployConfirmServices.value.filter(
+    (item): item is DockerStackService => typeof item === 'object' && item !== null,
+  ),
+)
+const deployConfirmNames = computed(() =>
+  deployConfirmServices.value
+    .map((item) => (typeof item === 'string' ? item : item.name))
+    .filter(Boolean),
+)
 const deployConfirmMessage = computed(() => {
   const target = deployConfirmTarget.value
   if (!target) return ''
   const stack = target.name
-  if (deployConfirmServices.value.length === 0) {
+  if (deployConfirmNames.value.length === 0) {
     return t('stackServices.deployConfirmNoServices', { stack })
   }
-  return t('stackServices.deployConfirmWithServices', {
-    stack,
-    services: deployConfirmServices.value.join(', '),
-  })
+  return t('stackServices.deployConfirmUpdate', { stack })
 })
 
 function closeDeployConfirm(): void {
@@ -1526,7 +1533,18 @@ async function openDeployConfirm(item: StackServiceRecord): Promise<void> {
       return
     }
     deployConfirmTarget.value = item
-    deployConfirmServices.value = preview.services ?? []
+    const rawServices = preview.services ?? []
+    const details = preview.serviceDetails?.length
+      ? preview.serviceDetails
+      : preview.runningServices?.length
+        ? preview.runningServices
+        : rawServices.filter(
+            (svc): svc is DockerStackService => typeof svc === 'object' && svc !== null,
+          )
+    deployConfirmServices.value =
+      details.length > 0
+        ? details
+        : rawServices.filter((svc): svc is string => typeof svc === 'string')
     deployConfirmOpen.value = true
   } catch (err) {
     if (identity !== generation) return
@@ -1998,9 +2016,55 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
       </div>
 
       <div v-if="deployConfirmOpen && deployConfirmTarget" class="modal-backdrop">
-        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="stack-service-deploy-confirm-title">
+        <div class="modal deploy-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="stack-service-deploy-confirm-title">
           <h3 id="stack-service-deploy-confirm-title" class="modal-title">{{ t('stackServices.deployConfirmTitle') }}</h3>
           <p class="modal-text">{{ deployConfirmMessage }}</p>
+          <div v-if="deployConfirmDetails.length" class="deploy-confirm-services">
+            <div
+              v-for="svc in deployConfirmDetails"
+              :key="svc.id || svc.name"
+              class="deploy-confirm-service"
+            >
+              <div class="deploy-confirm-service__head">
+                <span class="field-label mono">{{ svc.name }}</span>
+                <span class="field-hint">{{ svc.mode }} · {{ svc.replicas }}</span>
+              </div>
+              <p v-if="svc.image" class="field-hint mono deploy-confirm-service__image">{{ svc.image }}</p>
+              <p v-if="svc.tasksError" class="field-error">{{ svc.tasksError }}</p>
+              <div class="deploy-confirm-table-wrap">
+                <table class="deploy-confirm-table">
+                  <thead>
+                    <tr>
+                      <th>{{ t('stackServices.deployConfirmTaskId') }}</th>
+                      <th>{{ t('stackServices.deployConfirmTaskName') }}</th>
+                      <th>{{ t('stackServices.deployConfirmTaskImage') }}</th>
+                      <th>{{ t('stackServices.deployConfirmTaskNode') }}</th>
+                      <th>{{ t('stackServices.deployConfirmTaskDesiredState') }}</th>
+                      <th>{{ t('stackServices.deployConfirmTaskCurrentState') }}</th>
+                      <th>{{ t('stackServices.deployConfirmTaskError') }}</th>
+                      <th>{{ t('stackServices.deployConfirmTaskPorts') }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="task in svc.tasks ?? []" :key="task.id || task.name">
+                      <td class="mono">{{ shortId(task.id) }}</td>
+                      <td class="mono">{{ task.name }}</td>
+                      <td class="mono" :title="task.image">{{ task.image }}</td>
+                      <td class="mono">{{ task.node || '—' }}</td>
+                      <td>{{ task.desiredState || '—' }}</td>
+                      <td>{{ task.currentState || '—' }}</td>
+                      <td class="mono">{{ task.error || '—' }}</td>
+                      <td class="mono">{{ task.ports || '—' }}</td>
+                    </tr>
+                    <tr v-if="!(svc.tasks ?? []).length">
+                      <td colspan="8" class="field-hint">{{ t('stackServices.deployConfirmNoTasks') }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <p v-else-if="deployConfirmNames.length" class="modal-text mono">{{ deployConfirmNames.join(', ') }}</p>
           <div class="modal-actions">
             <button type="button" class="btn-ghost" :disabled="deployConfirmBusy" @click="closeDeployConfirm">{{ t('stackServices.cancel') }}</button>
             <button type="button" class="btn-primary btn-danger" :disabled="deployConfirmBusy" @click="confirmDeploy">
@@ -2385,6 +2449,54 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
 }
 .modal--wide {
   max-width: min(1440px, 96vw);
+}
+.deploy-confirm-modal {
+  max-width: min(1120px, 94vw);
+}
+.deploy-confirm-services {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.deploy-confirm-service {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+.deploy-confirm-service__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.deploy-confirm-service__image {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.deploy-confirm-table-wrap {
+  overflow-x: auto;
+}
+.deploy-confirm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-label);
+}
+.deploy-confirm-table th,
+.deploy-confirm-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  white-space: nowrap;
+}
+.deploy-confirm-table th {
+  color: var(--color-dim);
+  font-weight: 600;
 }
 .modal-title {
   margin: 0;

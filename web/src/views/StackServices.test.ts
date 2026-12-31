@@ -119,7 +119,43 @@ beforeEach(() => {
   vi.mocked(api.updateStackService).mockResolvedValue(record('svc-1', 'comm-app'))
   vi.mocked(api.deleteStackService).mockResolvedValue(undefined)
   vi.mocked(api.stackServiceAction).mockResolvedValue({ ok: true, output: 'done', error: '' })
-  vi.mocked(api.getStackServiceDeployPreview).mockResolvedValue({ stackName: 'comm-app', services: ['comm-app_be', 'comm-app_fe'] })
+  vi.mocked(api.getStackServiceDeployPreview).mockResolvedValue({
+    stackName: 'comm-app',
+    services: ['comm-app_be', 'comm-app_fe'],
+    serviceDetails: [
+      {
+        id: 'svc-be',
+        name: 'comm-app_be',
+        stackName: 'comm-app',
+        mode: 'replicated',
+        replicas: '1/1',
+        image: 'registry.example.com/app/be:1.0',
+        ports: '8080->80/tcp',
+        tasks: [
+          {
+            id: 'taskbe000001',
+            name: 'comm-app_be.1',
+            image: 'registry.example.com/app/be:1.0',
+            node: 'node-dev1',
+            desiredState: 'Running',
+            currentState: 'Running 1 minute ago',
+            error: '',
+            ports: '8080->80/tcp',
+          },
+        ],
+      },
+      {
+        id: 'svc-fe',
+        name: 'comm-app_fe',
+        stackName: 'comm-app',
+        mode: 'replicated',
+        replicas: '1/1',
+        image: 'registry.example.com/app/fe:1.0',
+        ports: '80->80/tcp',
+        tasks: [],
+      },
+    ],
+  })
   vi.mocked(api.updateStackNodeLabels).mockResolvedValue({ ok: true, updated: 2, error: '' })
   vi.mocked(api.getStackServiceScaleInfo).mockResolvedValue(scaleInfoFixture())
   vi.mocked(getServerStackApiServices).mockResolvedValue({ serverId: 's2', reachable: true, runtime: 'docker', error: '', services: [], collectedAt: '' })
@@ -190,7 +226,13 @@ it('lists Stack services without showing template and runs row actions', async (
   expect(api.getStackServiceDeployPreview).toHaveBeenCalledWith('svc-1', expect.any(Object))
   expect(api.stackServiceAction).not.toHaveBeenCalledWith('svc-1', 'deploy', expect.any(Object))
   const deployConfirm = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-deploy-confirm-title"]')
-  expect(deployConfirm.text()).toContain('部署时，会删除该 stack - comm-app，包含服务 comm-app_be, comm-app_fe，确认执行?')
+  expect(deployConfirm.text()).toContain('发现 stack - comm-app 当前运行的服务，确认是否更新部署?')
+  expect(deployConfirm.text()).toContain('comm-app_be')
+  expect(deployConfirm.text()).toContain('comm-app_be.1')
+  expect(deployConfirm.text()).toContain('taskbe000001')
+  expect(deployConfirm.text()).toContain('node-dev1')
+  expect(deployConfirm.text()).toContain('Running 1 minute ago')
+  expect(deployConfirm.text()).toContain('暂无实例信息')
   await deployConfirm.findAll('button').find((b) => b.text() === '确认执行')!.trigger('click')
   await flushPromises()
   expect(api.stackServiceAction).toHaveBeenCalledWith('svc-1', 'deploy', expect.any(Object))

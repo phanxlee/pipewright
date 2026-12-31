@@ -949,9 +949,10 @@ func listExistingStackServiceNamesViaEngine(ctx context.Context, srv *target.Ser
 }
 
 type stackServiceDeployPreviewDTO struct {
-	StackName string   `json:"stackName"`
-	Services  []string `json:"services"`
-	Error     string   `json:"error,omitempty"`
+	StackName      string             `json:"stackName"`
+	Services       []string           `json:"services"`
+	ServiceDetails []dockerServiceDTO `json:"serviceDetails"`
+	Error          string             `json:"error,omitempty"`
 }
 
 func makeStackServiceDeployPreviewHandler(store *stackServiceStore, svc target.Service) http.HandlerFunc {
@@ -975,7 +976,7 @@ func makeStackServiceDeployPreviewHandler(store *stackServiceStore, svc target.S
 			writeServerError(w, err)
 			return
 		}
-		out := stackServiceDeployPreviewDTO{StackName: rec.Name, Services: []string{}}
+		out := stackServiceDeployPreviewDTO{StackName: rec.Name, Services: []string{}, ServiceDetails: []dockerServiceDTO{}}
 		fail := func(msg string) {
 			out.Error = truncateLog(msg, 1024)
 			writeJSON(w, http.StatusOK, out)
@@ -986,12 +987,23 @@ func makeStackServiceDeployPreviewHandler(store *stackServiceStore, svc target.S
 		}
 		cctx, cancel := context.WithTimeout(r.Context(), stackAPIActionTimeout)
 		defer cancel()
-		names, err := listExistingStackServiceNamesViaEngine(cctx, srv, rec.Name)
-		if err != nil {
-			fail(err.Error())
+		snap := collectServerStackAPIServices(cctx, srv)
+		if snap.Error != "" {
+			fail(snap.Error)
 			return
 		}
+		names := make([]string, 0)
+		details := make([]dockerServiceDTO, 0)
+		for _, item := range snap.Services {
+			if item.StackName != rec.Name && !strings.HasPrefix(item.Name, rec.Name+"_") {
+				continue
+			}
+			names = append(names, item.Name)
+			details = append(details, item)
+		}
+		sort.Strings(names)
 		out.Services = names
+		out.ServiceDetails = details
 		writeJSON(w, http.StatusOK, out)
 	}
 }

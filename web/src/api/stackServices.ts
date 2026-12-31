@@ -1,4 +1,5 @@
 import { http, type HttpOptions } from './http'
+import type { DockerStackService } from './containers'
 
 export type StackServiceDeployScript = 'deploy.sh' | 'start.sh/stop.sh'
 export type StackServiceTemplateMode = 'input' | 'read'
@@ -67,7 +68,9 @@ export type StackServiceActionKind = 'push' | 'validate' | 'deploy'
 
 export interface StackServiceDeployPreview {
   stackName: string
-  services: string[]
+  services?: Array<string | DockerStackService>
+  serviceDetails?: DockerStackService[]
+  runningServices?: DockerStackService[]
   error?: string
 }
 
