@@ -940,6 +940,38 @@ const nodeLabelDialogNodes = ref<NodeLabelDialogNode[]>([])
 const nodeLabelDialogLoading = ref(false)
 const nodeLabelDialogBusy = ref(false)
 const nodeLabelDialogError = ref('')
+const nodeLabelDialogWidth = ref<number | null>(null)
+let nodeLabelDialogObserver: ResizeObserver | null = null
+let nodeLabelDialogAnchor: HTMLElement | null = null
+
+function stopNodeLabelDialogWidthWatch(): void {
+  if (nodeLabelDialogObserver) {
+    nodeLabelDialogObserver.disconnect()
+    nodeLabelDialogObserver = null
+  }
+  nodeLabelDialogAnchor = null
+}
+
+function syncNodeLabelDialogWidth(): void {
+  if (!nodeLabelDialogAnchor) return
+  const width = Math.floor(nodeLabelDialogAnchor.getBoundingClientRect().width)
+  nodeLabelDialogWidth.value = width > 0 ? width : null
+}
+
+function watchNodeLabelDialogWidth(): void {
+  stopNodeLabelDialogWidthWatch()
+  nodeLabelDialogWidth.value = null
+  const anchor =
+    document.querySelector<HTMLElement>('.stack-card .stack-table') ??
+    document.querySelector<HTMLElement>('.stack-card')
+  if (!anchor) return
+  nodeLabelDialogAnchor = anchor
+  syncNodeLabelDialogWidth()
+  if (typeof ResizeObserver !== 'undefined') {
+    nodeLabelDialogObserver = new ResizeObserver(syncNodeLabelDialogWidth)
+    nodeLabelDialogObserver.observe(anchor)
+  }
+}
 
 const nodeLabelDialogStacks = computed(() => {
   const node = nodeLabelDialogServer.value
@@ -992,6 +1024,8 @@ function selectNodeLabelStack(stackName: string): void {
 
 function closeNodeLabelDialog(): void {
   if (nodeLabelDialogBusy.value) return
+  stopNodeLabelDialogWidthWatch()
+  nodeLabelDialogWidth.value = null
   nodeLabelDialogOpen.value = false
   nodeLabelDialogServer.value = null
   nodeLabelDialogStack.value = ''
@@ -1045,6 +1079,7 @@ function openNodeLabelDialog(node: Server): void {
   nodeLabelDialogError.value = ''
   nodeLabelDialogLoading.value = false
   nodeLabelDialogOpen.value = true
+  watchNodeLabelDialogWidth()
   void fetchNodeLabelDialogNodes(node)
 }
 
@@ -1358,6 +1393,8 @@ watch(
     busyStackAction.value = ''
     refreshingServers.value = {}
     nodeLabelDialogOpen.value = false
+    stopNodeLabelDialogWidthWatch()
+    nodeLabelDialogWidth.value = null
     nodeLabelDialogServer.value = null
     nodeLabelDialogStack.value = ''
     nodeLabelDialogNodes.value = []
@@ -1379,6 +1416,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  stopNodeLabelDialogWidthWatch()
   clearAllRestartPolls()
   controller.abort()
   generation++
@@ -2097,7 +2135,13 @@ onUnmounted(() => {
 
   <Teleport to="body">
     <div v-if="nodeLabelDialogOpen && nodeLabelDialogServer" class="modal-backdrop">
-      <div class="modal node-label-modal" role="dialog" aria-modal="true" aria-labelledby="stack-api-node-label-title">
+      <div
+        class="modal node-label-modal"
+        :style="nodeLabelDialogWidth ? { width: `${nodeLabelDialogWidth}px` } : undefined"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="stack-api-node-label-title"
+      >
         <div class="node-dialog-head">
           <h3 id="stack-api-node-label-title" class="modal-title">{{ t('stackApi.nodeLabelDialogTitle') }}</h3>
           <AppButton variant="ghost" :disabled="nodeLabelDialogBusy" @click="closeNodeLabelDialog">
@@ -2672,8 +2716,8 @@ onUnmounted(() => {
   z-index: 100;
 }
 .node-label-modal {
-  width: 100%;
-  max-width: min(720px, 94vw);
+  width: calc(100vw - var(--rail-width) - 2 * var(--main-pad));
+  max-width: calc(var(--content-max) - 2 * var(--main-pad));
   max-height: 92vh;
   overflow-y: auto;
   display: flex;
