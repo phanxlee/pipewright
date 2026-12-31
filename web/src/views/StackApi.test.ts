@@ -1739,15 +1739,19 @@ it('sets and removes stack node labels from the Stack-API server card', async ()
     collectedAt: '',
     nodes: [
       {
-        serverIp: '192.0.2.10', nodeId: 'n1', role: 'worker', nodeIp: '10.0.0.21', hostname: 'worker1.foo.com',
+        serverIp: '192.0.2.10', nodeId: 'n1', role: 'worker', nodeIp: '10.0.0.21', hostname: 'node-dev1.foo.com',
         labels: { stack: 'alpha' }, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1',
       },
       {
-        serverIp: '192.0.2.10', nodeId: 'n2', role: 'worker', nodeIp: '10.0.0.22', hostname: 'worker2.bar.com',
+        serverIp: '192.0.2.10', nodeId: 'n2', role: 'worker', nodeIp: '10.0.0.22', hostname: 'node-dev2.bar.com',
         labels: {}, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1',
       },
       {
-        serverIp: '192.0.2.10', nodeId: 'mgr', role: 'manager', nodeIp: '10.0.0.1', hostname: 'manager1.foo.com',
+        serverIp: '192.0.2.10', nodeId: 'n3', role: 'worker', nodeIp: '10.0.0.23', hostname: 'worker-edge1.foo.com',
+        labels: {}, status: 'Ready', availability: 'Active', managerStatus: '', engineVersion: '27.1.1',
+      },
+      {
+        serverIp: '192.0.2.10', nodeId: 'mgr', role: 'manager', nodeIp: '10.0.0.1', hostname: 'node-mgr.foo.com',
         labels: {}, status: 'Ready', availability: 'Active', managerStatus: 'Leader', engineVersion: '27.1.1',
       },
     ],
@@ -1764,23 +1768,30 @@ it('sets and removes stack node labels from the Stack-API server card', async ()
   const dialog = new DOMWrapper(document.body).get('[aria-labelledby="stack-api-node-label-title"]')
   const stackRadios = dialog.findAll('.stack-radio-option')
   expect(stackRadios.map((el) => el.text())).toEqual(['alpha', 'beta'])
+  expect(dialog.findAll('.node-label-group__title').map((el) => el.text())).toEqual(['node', 'worker'])
   let nodes = dialog.findAll('.scale-node-btn')
-  expect(nodes.map((el) => el.attributes('data-node-id'))).toEqual(['n1', 'n2'])
-  expect(nodes.map((el) => el.text())).toEqual(['worker110.0.0.21', 'worker210.0.0.22'])
+  expect(nodes.map((el) => el.attributes('data-node-id'))).toEqual(['n1', 'n2', 'n3'])
+  expect(nodes.map((el) => el.findAll('span').map((span) => span.text()))).toEqual([
+    ['dev1', 'alpha'],
+    ['dev2', '—'],
+    ['edge1', '—'],
+  ])
+  expect(nodes.map((el) => el.attributes('title'))).toEqual(['10.0.0.21', '10.0.0.22', '10.0.0.23'])
   expect(dialog.text()).not.toContain('.foo.com')
   expect(dialog.text()).not.toContain('.bar.com')
   expect(nodes[0]!.attributes('data-color')).toBe('blue')
   expect(nodes[1]!.attributes('data-color')).toBe('white')
   const search = dialog.get('.node-label-search')
   expect(search.attributes('placeholder')).toBe('搜索 hostname 或 IP')
-  await search.setValue('worker2')
+  await search.setValue('dev2')
   expect(dialog.findAll('.scale-node-btn').map((el) => el.attributes('data-node-id'))).toEqual(['n2'])
+  expect(dialog.findAll('.node-label-group__title').map((el) => el.text())).toEqual(['node'])
   await search.setValue('10.0.0.21')
   expect(dialog.findAll('.scale-node-btn').map((el) => el.attributes('data-node-id'))).toEqual(['n1'])
   await search.setValue('no-such-node')
   expect(dialog.text()).toContain('没有匹配的节点')
   await search.setValue('')
-  expect(dialog.findAll('.scale-node-btn').map((el) => el.attributes('data-node-id'))).toEqual(['n1', 'n2'])
+  expect(dialog.findAll('.scale-node-btn').map((el) => el.attributes('data-node-id'))).toEqual(['n1', 'n2', 'n3'])
 
   await stackRadios[1]!.get('input').setValue(true)
   await flushPromises()
@@ -1796,6 +1807,7 @@ it('sets and removes stack node labels from the Stack-API server card', async ()
     { action: 'add', stackName: 'beta', nodeIds: ['n2'] },
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   )
+  expect(dialog.findAll('.scale-node-btn')[1]!.findAll('span').map((span) => span.text())).toEqual(['dev2', 'beta'])
   await dialog.findAll('.scale-node-btn')[1]!.trigger('click')
   await dialog.findAll('button').find((b) => b.text() === '取消作为服务部署的实例节点')!.trigger('click')
   await flushPromises()

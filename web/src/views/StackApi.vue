@@ -1014,6 +1014,30 @@ const filteredNodeLabelDialogNodes = computed(() => {
   )
 })
 
+function parseNodeHostnameParts(hostname: string): { prefix: string; number: string } {
+  const short = shortHostname(hostname) || (hostname || '').trim()
+  const idx = short.lastIndexOf('-')
+  if (idx > 0 && idx < short.length - 1) {
+    return { prefix: short.slice(0, idx), number: short.slice(idx + 1) }
+  }
+  return { prefix: '', number: short }
+}
+
+const nodeLabelDialogGroups = computed(() => {
+  const groups = new Map<string, NodeLabelDialogNode[]>()
+  for (const node of filteredNodeLabelDialogNodes.value) {
+    const { prefix } = parseNodeHostnameParts(node.hostname)
+    const bucket = groups.get(prefix)
+    if (bucket) bucket.push(node)
+    else groups.set(prefix, [node])
+  }
+  return Array.from(groups, ([prefix, nodes]) => ({ prefix, nodes }))
+})
+
+function nodeLabelDialogNodeNumber(node: DockerStackNode): string {
+  return parseNodeHostnameParts(node.hostname).number || node.nodeId
+}
+
 function resetNodeLabelDialogColors(): void {
   const stackName = nodeLabelDialogStack.value
   nodeLabelDialogNodes.value = nodeLabelDialogNodes.value.map((node) => {
@@ -2216,21 +2240,31 @@ onUnmounted(() => {
           <div v-if="nodeLabelDialogLoading" class="field-hint">{{ t('stackApi.fetchingNodes') }}</div>
           <div v-else-if="nodeLabelDialogNodes.length === 0" class="field-hint">{{ t('stackApi.noWorkerNodes') }}</div>
           <div v-else-if="filteredNodeLabelDialogNodes.length === 0" class="field-hint">{{ t('stackApi.noMatchingNodes') }}</div>
-          <div v-else class="scale-node-grid">
-            <button
-              v-for="item in filteredNodeLabelDialogNodes"
-              :key="item.nodeId"
-              type="button"
-              class="scale-node-btn"
-              :class="`scale-node-btn--${item.color}`"
-              :data-node-id="item.nodeId"
-              :data-color="item.color"
-              :disabled="nodeLabelDialogBusy"
-              @click="toggleNodeLabelDialogNode(item)"
+          <div v-else class="node-label-groups">
+            <div
+              v-for="group in nodeLabelDialogGroups"
+              :key="group.prefix || '__ungrouped'"
+              class="node-label-group"
             >
-              <span class="mono">{{ shortHostname(item.hostname) || item.nodeId }}</span>
-              <span class="mono scale-node-ip">{{ item.nodeIp }}</span>
-            </button>
+              <div v-if="group.prefix" class="node-label-group__title mono">{{ group.prefix }}</div>
+              <div class="scale-node-grid">
+                <button
+                  v-for="item in group.nodes"
+                  :key="item.nodeId"
+                  type="button"
+                  class="scale-node-btn"
+                  :class="`scale-node-btn--${item.color}`"
+                  :data-node-id="item.nodeId"
+                  :data-color="item.color"
+                  :title="item.nodeIp"
+                  :disabled="nodeLabelDialogBusy"
+                  @click="toggleNodeLabelDialogNode(item)"
+                >
+                  <span class="mono">{{ nodeLabelDialogNodeNumber(item) }}</span>
+                  <span class="mono scale-node-ip">{{ item.labels?.stack || '—' }}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -2856,6 +2890,21 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+.node-label-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.node-label-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.node-label-group__title {
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--color-dim);
 }
 .scale-node-btn {
   display: inline-flex;
