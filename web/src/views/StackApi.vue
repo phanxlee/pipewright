@@ -44,7 +44,7 @@ import ErrorState from '../components/ui/ErrorState.vue'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { NIcon } from 'naive-ui'
 import Stack2 from "@vicons/tabler/es/Stack2"
-import { compareHostnames, shortHostname } from '../utils/hostnameSort'
+import { compareHostnames, nodeHostnameParts, shortHostname } from '../utils/hostnameSort'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -1015,12 +1015,8 @@ const filteredNodeLabelDialogNodes = computed(() => {
 })
 
 function parseNodeHostnameParts(hostname: string): { prefix: string; number: string } {
-  const short = shortHostname(hostname) || (hostname || '').trim()
-  const idx = short.lastIndexOf('-')
-  if (idx > 0 && idx < short.length - 1) {
-    return { prefix: short.slice(0, idx), number: short.slice(idx + 1) }
-  }
-  return { prefix: '', number: short }
+  const parts = nodeHostnameParts(hostname)
+  return { prefix: parts.prefix, number: parts.number }
 }
 
 const nodeLabelDialogGroups = computed(() => {

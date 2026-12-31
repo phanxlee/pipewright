@@ -40,7 +40,7 @@ import AppSelect from '../components/ui/AppSelect.vue'
 import { getServerStackApiNodes, getServerStackApiServices } from '../api/containers'
 import type { DockerStackNode, DockerStackService } from '../api/containers'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
-import { compareHostnames, shortHostname } from '../utils/hostnameSort'
+import { compareHostnames, nodeHostnameParts, shortHostname } from '../utils/hostnameSort'
 
 const { t } = useI18n()
 const session = useSessionStore()
@@ -1132,6 +1132,20 @@ const scaleInfo = ref<StackServiceScaleInfo | null>(null)
 const scaleReplicas = ref('')
 const scaleReplicasError = ref('')
 const scaleNodes = ref<ScaleNodeState[]>([])
+const scaleNodeGroups = computed(() => {
+  const groups = new Map<string, ScaleNodeState[]>()
+  for (const node of scaleNodes.value) {
+    const { prefix } = nodeHostnameParts(node.hostname)
+    const bucket = groups.get(prefix)
+    if (bucket) bucket.push(node)
+    else groups.set(prefix, [node])
+  }
+  return Array.from(groups, ([prefix, nodes]) => ({ prefix, nodes }))
+})
+
+function scaleNodeNumber(node: ScaleNodeState): string {
+  return nodeHostnameParts(node.hostname).number || node.nodeId
+}
 const scaleMessage = ref('')
 const scaleConfirm = ref<{
   targetReplicas: number
@@ -2179,21 +2193,31 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
             <div class="field">
               <span class="field-label">{{ t('stackServices.scaleNodesTitle') }}</span>
               <div v-if="scaleNodes.length === 0" class="field-hint">{{ t('stackServices.noWorkerNodes') }}</div>
-              <div v-else class="scale-node-grid">
-                <button
-                  v-for="node in scaleNodes"
-                  :key="node.nodeId"
-                  type="button"
-                  class="scale-node-btn"
-                  :class="`scale-node-btn--${node.color}`"
-                  :data-node-id="node.nodeId"
-                  :data-color="node.color"
-                  :disabled="scaleBusy"
-                  @click="toggleScaleNode(node)"
+              <div v-else class="scale-node-groups">
+                <div
+                  v-for="group in scaleNodeGroups"
+                  :key="group.prefix || '__ungrouped'"
+                  class="scale-node-group"
                 >
-                  <span class="mono">{{ shortHostname(node.hostname) || node.nodeId }}</span>
-                  <span class="mono scale-node-ip">{{ node.nodeIp }}</span>
-                </button>
+                  <div v-if="group.prefix" class="scale-node-group__title mono">{{ group.prefix }}</div>
+                  <div class="scale-node-grid">
+                    <button
+                      v-for="node in group.nodes"
+                      :key="node.nodeId"
+                      type="button"
+                      class="scale-node-btn"
+                      :class="`scale-node-btn--${node.color}`"
+                      :data-node-id="node.nodeId"
+                      :data-color="node.color"
+                      :title="node.nodeIp"
+                      :disabled="scaleBusy"
+                      @click="toggleScaleNode(node)"
+                    >
+                      <span class="mono">{{ scaleNodeNumber(node) }}</span>
+                      <span class="mono scale-node-ip">{{ node.labels?.stack || '—' }}</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
             <div v-if="scaleMessage" class="banner banner--error" role="alert">{{ scaleMessage }}</div>
@@ -3188,6 +3212,21 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+.scale-node-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.scale-node-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.scale-node-group__title {
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--color-dim);
 }
 .scale-node-btn {
   display: inline-flex;

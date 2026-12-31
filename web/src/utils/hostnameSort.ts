@@ -11,6 +11,16 @@ export function shortHostname(hostname: string): string {
   return dot > 0 ? value.slice(0, dot) : value
 }
 
+// 解析短 hostname: 从左到右最后一个 '-' 左边为前缀、右边为节点编号。
+export function nodeHostnameParts(hostname: string): { short: string; prefix: string; number: string } {
+  const short = shortHostname(hostname) || (hostname || '').trim()
+  const idx = short.lastIndexOf('-')
+  if (idx > 0 && idx < short.length - 1) {
+    return { short, prefix: short.slice(0, idx), number: short.slice(idx + 1) }
+  }
+  return { short, prefix: '', number: short }
+}
+
 // hostname 排序规则:
 //   - FQDN 取 '.' 分隔第一段作为 hostname;
 //   - 若最后一个 '-' 前的部分一致, 则对 '-' 后的部分做自然排序(字母+数字时数字按数值比较,

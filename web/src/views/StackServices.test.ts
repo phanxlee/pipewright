@@ -888,8 +888,11 @@ it('opens dynamic scaling dialog, toggles node colors and validates rules before
   expect(modal.findAll('.scale-node-btn').map((b) => b.attributes('data-color'))).toEqual([
     'green', 'red', 'white', 'white', 'blue',
   ])
-  expect(node('n1').text()).toContain('node-dev1')
-  expect(node('n1').text()).not.toContain('.foo.com')
+  expect(modal.findAll('.scale-node-group__title').map((el) => el.text())).toEqual(['node'])
+  expect(node('n1').findAll('span').map((el) => el.text())).toEqual(['dev1', 'comm-app'])
+  expect(node('n3').findAll('span').map((el) => el.text())).toEqual(['dev3', '—'])
+  expect(node('n1').attributes('title')).toBe('10.0.0.1')
+  expect(modal.text()).not.toContain('.foo.com')
   await node('n1').trigger('click')
   expect(node('n1').attributes('data-color')).toBe('gray')
   await node('n1').trigger('click')
