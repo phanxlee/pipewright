@@ -43,6 +43,8 @@ export default {
   setDeployTarget: '设为服务部署的实例节点',
   cancelDeployTarget: '取消作为服务部署的实例节点',
   noWorkerNodes: '没有 Role=worker 的节点',
+  nodeSearchPlaceholder: '搜索 hostname 或 IP',
+  noMatchingNodes: '没有匹配的节点',
   fetchingNodes: '正在获取节点信息…',
   noStacks: '该服务器暂无已配置的 Stack',
   close: '关闭',

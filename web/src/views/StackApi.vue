@@ -940,6 +940,7 @@ const nodeLabelDialogNodes = ref<NodeLabelDialogNode[]>([])
 const nodeLabelDialogLoading = ref(false)
 const nodeLabelDialogBusy = ref(false)
 const nodeLabelDialogError = ref('')
+const nodeLabelDialogQuery = ref('')
 const nodeLabelDialogWidth = ref<number | null>(null)
 let nodeLabelDialogObserver: ResizeObserver | null = null
 let nodeLabelDialogAnchor: HTMLElement | null = null
@@ -1003,6 +1004,16 @@ const canApplyNodeLabelRemove = computed(
     nodeLabelDialogNodes.value.some((node) => node.baseColor === 'blue' && node.color === 'white'),
 )
 
+const filteredNodeLabelDialogNodes = computed(() => {
+  const query = nodeLabelDialogQuery.value.trim().toLowerCase()
+  if (!query) return nodeLabelDialogNodes.value
+  return nodeLabelDialogNodes.value.filter(
+    (item) =>
+      (item.hostname || '').toLowerCase().includes(query) ||
+      (item.nodeIp || '').toLowerCase().includes(query),
+  )
+})
+
 function resetNodeLabelDialogColors(): void {
   const stackName = nodeLabelDialogStack.value
   nodeLabelDialogNodes.value = nodeLabelDialogNodes.value.map((node) => {
@@ -1030,6 +1041,7 @@ function closeNodeLabelDialog(): void {
   nodeLabelDialogServer.value = null
   nodeLabelDialogStack.value = ''
   nodeLabelDialogNodes.value = []
+  nodeLabelDialogQuery.value = ''
   nodeLabelDialogLoading.value = false
   nodeLabelDialogError.value = ''
 }
@@ -1076,6 +1088,7 @@ function openNodeLabelDialog(node: Server): void {
   nodeLabelDialogServer.value = node
   nodeLabelDialogStack.value = nodeLabelDialogStacks.value[0] ?? ''
   nodeLabelDialogNodes.value = []
+  nodeLabelDialogQuery.value = ''
   nodeLabelDialogError.value = ''
   nodeLabelDialogLoading.value = false
   nodeLabelDialogOpen.value = true
@@ -1398,6 +1411,7 @@ watch(
     nodeLabelDialogServer.value = null
     nodeLabelDialogStack.value = ''
     nodeLabelDialogNodes.value = []
+    nodeLabelDialogQuery.value = ''
     nodeLabelDialogLoading.value = false
     nodeLabelDialogBusy.value = false
     nodeLabelDialogError.value = ''
@@ -2174,6 +2188,14 @@ onUnmounted(() => {
         <div class="field">
           <div class="node-label-head">
             <span class="field-label">{{ t('stackApi.fieldNodeLabels') }}</span>
+            <input
+              v-model="nodeLabelDialogQuery"
+              type="search"
+              class="node-search-input node-label-search"
+              :placeholder="t('stackApi.nodeSearchPlaceholder')"
+              :aria-label="t('stackApi.nodeSearchPlaceholder')"
+              autocomplete="off"
+            />
             <div class="node-label-actions">
               <AppButton
                 variant="default"
@@ -2193,9 +2215,10 @@ onUnmounted(() => {
           </div>
           <div v-if="nodeLabelDialogLoading" class="field-hint">{{ t('stackApi.fetchingNodes') }}</div>
           <div v-else-if="nodeLabelDialogNodes.length === 0" class="field-hint">{{ t('stackApi.noWorkerNodes') }}</div>
+          <div v-else-if="filteredNodeLabelDialogNodes.length === 0" class="field-hint">{{ t('stackApi.noMatchingNodes') }}</div>
           <div v-else class="scale-node-grid">
             <button
-              v-for="item in nodeLabelDialogNodes"
+              v-for="item in filteredNodeLabelDialogNodes"
               :key="item.nodeId"
               type="button"
               class="scale-node-btn"
@@ -2808,6 +2831,26 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 8px;
   margin-left: auto;
+}
+.node-search-input {
+  width: 100%;
+  padding: 7px 9px;
+  font-size: var(--text-label);
+  color: var(--color-text);
+  background: var(--color-inset);
+  border: 1px solid var(--color-border);
+  border-radius: var(--rounded-sm, 6px);
+  outline: none;
+}
+.node-search-input:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-primary-soft);
+}
+.node-label-search {
+  flex: 1 1 200px;
+  width: auto;
+  min-width: 160px;
+  max-width: 320px;
 }
 .scale-node-grid {
   display: flex;

@@ -43,6 +43,8 @@ export default {
   setDeployTarget: 'Set as Service Deployment Instance Node',
   cancelDeployTarget: 'Cancel as Service Deployment Instance Node',
   noWorkerNodes: 'No nodes with Role=worker',
+  nodeSearchPlaceholder: 'Search hostname or IP',
+  noMatchingNodes: 'No matching nodes',
   fetchingNodes: 'Loading nodes…',
   noStacks: 'No configured stacks on this server',
   close: 'Close',
