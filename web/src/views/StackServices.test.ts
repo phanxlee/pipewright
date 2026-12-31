@@ -129,13 +129,13 @@ beforeEach(() => {
         stackName: 'comm-app',
         mode: 'replicated',
         replicas: '1/1',
-        image: 'registry.example.com/app/be:1.0',
+        image: 'registry.example.com/app/be:1.0@sha256:abcdef0123456789',
         ports: '8080->80/tcp',
         tasks: [
           {
             id: 'taskbe000001',
             name: 'comm-app_be.1',
-            image: 'registry.example.com/app/be:1.0',
+            image: 'registry.example.com/app/be:1.0@sha256:abcdef0123456789',
             node: 'node-dev1',
             desiredState: 'Running',
             currentState: 'Running 1 minute ago',
@@ -233,6 +233,11 @@ it('lists Stack services without showing template and runs row actions', async (
   expect(deployConfirm.text()).toContain('node-dev1')
   expect(deployConfirm.text()).toContain('Running 1 minute ago')
   expect(deployConfirm.text()).toContain('暂无实例信息')
+  expect(deployConfirm.get('.deploy-confirm-service__image-name').text()).toBe('registry.example.com/app/be:1.0')
+  expect(deployConfirm.get('.deploy-confirm-service__image-digest').text()).toBe('@sha256:abcdef0123456789')
+  const taskImageCell = deployConfirm.get('.deploy-confirm-table tbody tr td:nth-child(3)')
+  expect(taskImageCell.text()).toBe('registry.example.com/app/be:1.0')
+  expect(taskImageCell.attributes('title')).toBe('registry.example.com/app/be:1.0@sha256:abcdef0123456789')
   await deployConfirm.findAll('button').find((b) => b.text() === '确认执行')!.trigger('click')
   await flushPromises()
   expect(api.stackServiceAction).toHaveBeenCalledWith('svc-1', 'deploy', expect.any(Object))

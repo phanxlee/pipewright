@@ -1186,6 +1186,12 @@ function imageTag(image: string | undefined): string {
   return at > 0 ? value.slice(0, at) : value
 }
 
+function imageDigestSuffix(image: string | undefined): string {
+  const value = image || ''
+  const at = value.indexOf('@')
+  return at >= 0 ? value.slice(at) : ''
+}
+
 function isHistoricalScaleTask(name: string | undefined): boolean {
   return (name ?? '').trimStart().startsWith('\\_')
 }
@@ -2029,7 +2035,9 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
                 <span class="field-label mono">{{ svc.name }}</span>
                 <span class="field-hint">{{ svc.mode }} · {{ svc.replicas }}</span>
               </div>
-              <p v-if="svc.image" class="field-hint mono deploy-confirm-service__image">{{ svc.image }}</p>
+              <p v-if="svc.image" class="field-hint mono deploy-confirm-service__image">
+                <span class="deploy-confirm-service__image-name">{{ imageTag(svc.image) }}</span><span class="deploy-confirm-service__image-digest">{{ imageDigestSuffix(svc.image) }}</span>
+              </p>
               <p v-if="svc.tasksError" class="field-error">{{ svc.tasksError }}</p>
               <div class="deploy-confirm-table-wrap">
                 <table class="deploy-confirm-table">
@@ -2049,7 +2057,7 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
                     <tr v-for="task in svc.tasks ?? []" :key="task.id || task.name">
                       <td class="mono">{{ shortId(task.id) }}</td>
                       <td class="mono">{{ task.name }}</td>
-                      <td class="mono" :title="task.image">{{ task.image }}</td>
+                      <td class="mono" :title="task.image">{{ imageTag(task.image) }}</td>
                       <td class="mono">{{ task.node || '—' }}</td>
                       <td>{{ task.desiredState || '—' }}</td>
                       <td>{{ task.currentState || '—' }}</td>
@@ -2478,6 +2486,9 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
 .deploy-confirm-service__image {
   margin: 0;
   overflow-wrap: anywhere;
+}
+.deploy-confirm-service__image-name {
+  color: var(--color-text);
 }
 .deploy-confirm-table-wrap {
   overflow-x: auto;
