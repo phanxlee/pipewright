@@ -56,9 +56,9 @@ export default {
     manualDesc: 'Always available · click "Manual trigger" in the run list to specify a branch/commit',
     alwaysOn: 'always on',
 
-    mappingsTitle: 'Branch → Environment / Target Server',
-    mappingsSub: 'Wildcards supported · one branch can map to multiple servers',
-    colBranch: 'Branch (wildcards supported)',
+    mappingsTitle: 'Branch/Tag → Environment / Target Server',
+    mappingsSub: 'Wildcards supported · one branch or tag can map to multiple servers',
+    colBranch: 'Branch/Tag (wildcards supported)',
     colEnvironment: 'Environment',
     colTargetServers: 'Target servers',
     patternAria: 'Branch pattern (row {key})',
@@ -72,7 +72,7 @@ export default {
     noMappings: 'No mapping rules yet',
     addMapping: 'Add branch mapping',
     mappingNotePrefix: 'Wildcard example: ',
-    mappingNoteSuffix: 'matches release/1.2, release/hotfix; branches matching no rule are handled by the "unmatched policy" below.',
+    mappingNoteSuffix: 'matches release/1.2, release/hotfix; tag events match the tag name without the refs/tags/ prefix; branches or tags matching no rule are handled by the "unmatched policy" below.',
 
     policyTitle: 'Unmatched Policy',
     policySub: 'How to handle a push that matches no branch mapping',

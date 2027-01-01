@@ -61,9 +61,9 @@ export default {
     alwaysOn: 'always on',
 
     // Branch mappings
-    mappingsTitle: '分支 → 环境 / 目标服务器',
-    mappingsSub: '支持通配 · 一个分支可映射多台',
-    colBranch: '分支(支持通配)',
+    mappingsTitle: '分支/标签 → 环境 / 目标服务器',
+    mappingsSub: '支持通配 · 一个分支或标签可映射多台',
+    colBranch: '分支/标签(支持通配)',
     colEnvironment: '环境',
     colTargetServers: '目标服务器',
     patternAria: '分支模式(行 {key})',
@@ -77,7 +77,7 @@ export default {
     noMappings: '尚无映射规则',
     addMapping: '添加分支映射',
     mappingNotePrefix: '通配符示例:',
-    mappingNoteSuffix: '匹配 release/1.2、release/hotfix;未匹配任何规则的分支按下方「未匹配策略」处理。',
+    mappingNoteSuffix: '匹配 release/1.2、release/hotfix;tag 事件按去掉 refs/tags/ 后的标签名匹配;未匹配任何规则的分支或标签按下方「未匹配策略」处理。',
 
     // Unmatched policy
     policyTitle: '未匹配策略',
