@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/huangchengsir/pipewright/internal/configstate"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"regexp"
 	"strconv"
 	"strings"
@@ -90,7 +91,7 @@ func (s *parameterService) get(ctx context.Context, projectID string) (*Paramete
 		defsJSON string
 		updated  string
 	)
-	err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT defs_json, updated_at FROM project_parameters WHERE project_id = ?`,
 		strings.TrimSpace(projectID),
 	).Scan(&defsJSON, &updated)
@@ -124,9 +125,9 @@ func (s *parameterService) save(ctx context.Context, projectID string, defs []Pa
 		return nil, fmt.Errorf("run: marshal parameter defs: %w", err)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	err = configstate.MutateProject(ctx, s.db, projectID, func(txctx context.Context, q configstate.DBTX) error {
+	err = configstate.MutateProject(ctx, s.tenantDB(ctx), projectID, func(txctx context.Context, q configstate.DBTX) error {
 		_, writeErr := q.ExecContext(txctx,
-			store.InsertSQL(store.DialectOf(s.db), "project_parameters",
+			store.InsertSQL(store.DialectOf(s.tenantDB(ctx)), "project_parameters",
 				[]string{"project_id", "defs_json", "created_at", "updated_at"}, []string{"?", "?", "?", "?"},
 				[]string{"project_id"}, []string{"defs_json", "updated_at"}),
 			projectID, string(blob), now, now,
@@ -277,14 +278,14 @@ func ResolveParams(defs []ParamDef, provided map[string]string) (map[string]stri
 
 func (s *parameterService) Get(ctx context.Context, projectID string) (*ParametersConfig, error) {
 	projectID = strings.TrimSpace(projectID)
-	if err := tenancy.Check(ctx, s.db, "pipeline.read", "project", projectID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.read", "project", projectID); err != nil {
 		return nil, err
 	}
 	cfg, err := s.get(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
-	if err = tenancy.Check(ctx, s.db, "pipeline.read", "project", projectID); err != nil {
+	if err = tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.read", "project", projectID); err != nil {
 		return nil, err
 	}
 	return cfg, nil
@@ -292,9 +293,16 @@ func (s *parameterService) Get(ctx context.Context, projectID string) (*Paramete
 func (s *parameterService) Save(ctx context.Context, projectID string, defs []ParamDef) (*ParametersConfig, error) {
 	projectID = strings.TrimSpace(projectID)
 	var cfg *ParametersConfig
-	err := editProjectConfiguration(ctx, s.db, projectID, func(c context.Context) error { var err error; cfg, err = s.save(c, projectID, defs); return err })
+	err := editProjectConfiguration(ctx, s.tenantDB(ctx), projectID, func(c context.Context) error { var err error; cfg, err = s.save(c, projectID, defs); return err })
 	if err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// tenantDB resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *parameterService) tenantDB(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
 }

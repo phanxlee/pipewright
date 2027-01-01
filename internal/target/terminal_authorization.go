@@ -51,7 +51,7 @@ func (s *service) AuthorizeTerminal(ctx context.Context, id string) error {
 		return err
 	}
 	for _, action := range []string{"server.use", terminalAction(ctx, id)} {
-		if err := tenancy.Check(ctx, s.db, action, "server", id); err != nil {
+		if err := tenancy.Check(ctx, s.tenantDB(ctx), action, "server", id); err != nil {
 			return err
 		}
 	}
@@ -76,7 +76,7 @@ type authorizedTerminal struct {
 
 func (s *service) guardTerminal(ctx context.Context, approved ConnectionSnapshot, session Session) (Session, error) {
 	server := &approved.Server
-	enabled, err := tenancy.Enabled(ctx, s.db)
+	enabled, err := tenancy.Enabled(ctx, s.tenantDB(ctx))
 	if err != nil {
 		_ = session.Close()
 		return nil, err
@@ -199,7 +199,7 @@ func (s *authorizedStream) Close() error {
 	return s.closeErr
 }
 func (s *service) guardStream(ctx context.Context, approved ConnectionSnapshot, stream io.ReadCloser) (io.ReadCloser, error) {
-	enabled, err := tenancy.Enabled(ctx, s.db)
+	enabled, err := tenancy.Enabled(ctx, s.tenantDB(ctx))
 	if err != nil {
 		_ = stream.Close()
 		return nil, err
@@ -213,7 +213,7 @@ func (s *service) guardStream(ctx context.Context, approved ConnectionSnapshot, 
 		if err := tenancy.VerifyExecution(current); err != nil {
 			return err
 		}
-		if err := tenancy.Check(current, s.db, "server.use", "server", approved.Server.ID); err != nil {
+		if err := tenancy.Check(current, s.tenantDB(ctx), "server.use", "server", approved.Server.ID); err != nil {
 			return err
 		}
 		if err := vault.AuthorizeUse(current, s.vault, approved.Server.CredentialID); err != nil {

@@ -41,6 +41,14 @@ function getCookie(name: string): string {
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
+const TENANT_USER_KEY = 'pipewright-tenant-user'
+let activeTenantUser = localStorage.getItem(TENANT_USER_KEY) ?? ''
+export function setTenantUser(username: string | null): void {
+  activeTenantUser = username ?? ''
+  if (activeTenantUser) localStorage.setItem(TENANT_USER_KEY, activeTenantUser)
+  else localStorage.removeItem(TENANT_USER_KEY)
+}
+
 /** Guard against concurrent 401 responses each triggering a redirect. */
 let redirectingToLogin = false
 
@@ -59,6 +67,9 @@ async function request<T>(
   // (The app's chosen locale, not the browser's Accept-Language default.)
   if (!headers.has('X-Pipewright-Locale')) {
     headers.set('X-Pipewright-Locale', currentLocale())
+  }
+  if (activeTenantUser) {
+    headers.set('X-Pipewright-Tenant-User', activeTenantUser)
   }
 
   if (WRITE_METHODS.has(method)) {

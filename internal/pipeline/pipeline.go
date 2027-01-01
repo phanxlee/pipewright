@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"github.com/huangchengsir/pipewright/internal/configstate"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"strings"
 	"time"
 
@@ -165,7 +166,7 @@ func New(db *sql.DB, opts ...ServiceOption) Service {
 }
 
 func (s *service) Get(ctx context.Context, projectID string) (*Config, error) {
-	if err := tenancy.Check(ctx, s.db, "pipeline.read", "project", projectID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.read", "project", projectID); err != nil {
 		return nil, err
 	}
 
@@ -203,7 +204,7 @@ func (s *service) fillSourceDefaults(ctx context.Context, projectID string, spec
 			return
 		}
 		loaded = true
-		_ = configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+		_ = configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 			`SELECT repo_url, default_branch, credential_id FROM projects WHERE id = ?`, projectID,
 		).Scan(&repoURL, &branch, &credID)
 	}
@@ -243,11 +244,11 @@ func (s *service) fillSourceDefaults(ctx context.Context, projectID string, spec
 }
 
 func (s *service) Save(ctx context.Context, projectID string, spec Spec) (*Config, error) {
-	if err := tenancy.Check(ctx, s.db, "pipeline.edit", "project", projectID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.edit", "project", projectID); err != nil {
 		return nil, err
 	}
 
-	if err := authorizeConfigReferences(ctx, s.db, spec); err != nil {
+	if err := authorizeConfigReferences(ctx, s.tenantDB(ctx), spec); err != nil {
 		return nil, err
 	}
 	// 确保配置已存在(惰性默认);Get 也完成项目存在性校验。
@@ -261,14 +262,14 @@ func (s *service) Save(ctx context.Context, projectID string, spec Spec) (*Confi
 	}
 
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	err = configstate.MutateProject(configstate.WithWriteAdmission(ctx, tenancy.LockAuthorization), s.db, projectID, func(txctx context.Context, q configstate.DBTX) error {
-		if err := tenancy.LockAuthorization(txctx, s.db); err != nil {
+	err = configstate.MutateProject(configstate.WithWriteAdmission(ctx, tenancy.LockAuthorization), s.tenantDB(ctx), projectID, func(txctx context.Context, q configstate.DBTX) error {
+		if err := tenancy.LockAuthorization(txctx, s.tenantDB(ctx)); err != nil {
 			return err
 		}
-		if err := tenancy.Check(txctx, s.db, "pipeline.edit", "project", projectID); err != nil {
+		if err := tenancy.Check(txctx, s.tenantDB(ctx), "pipeline.edit", "project", projectID); err != nil {
 			return err
 		}
-		if err := authorizeConfigReferences(txctx, s.db, spec); err != nil {
+		if err := authorizeConfigReferences(txctx, s.tenantDB(ctx), spec); err != nil {
 			return err
 		}
 
@@ -296,7 +297,7 @@ func (s *service) Save(ctx context.Context, projectID string, spec Spec) (*Confi
 
 // load 读取已存在的配置行。无行 → sql.ErrNoRows(由 Get 转惰性默认)。
 func (s *service) load(ctx context.Context, projectID string) (*Config, error) {
-	predicate, authErr := tenancy.QueryPredicate(ctx, s.db, "pipeline.read", "pc.project_id")
+	predicate, authErr := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "pipeline.read", "pc.project_id")
 	if authErr != nil {
 		return nil, authErr
 	}
@@ -309,7 +310,7 @@ func (s *service) load(ctx context.Context, projectID string) (*Config, error) {
 		savedStr   sql.NullString
 		historyID  sql.NullString
 	)
-	err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT spec_json, spec_yaml, status, updated_at, saved_at, history_version_id
 		 FROM pipeline_configs pc WHERE pc.project_id = ? AND `+predicate.SQL, append([]any{projectID}, predicate.Args...)...,
 	).Scan(&specJSON, &specYAML, &status, &updatedStr, &savedStr, &historyID)
@@ -368,7 +369,7 @@ func (s *service) createDefault(ctx context.Context, projectID string) (*Config,
 		return nil, err
 	}
 
-	if err := tenancy.Check(ctx, s.db, "pipeline.edit", "project", projectID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.edit", "project", projectID); err != nil {
 		if errors.Is(err, tenancy.ErrForbidden) {
 			return &Config{Spec: spec, YAML: renderedYAML, Status: statusDraft}, nil
 		}
@@ -376,16 +377,16 @@ func (s *service) createDefault(ctx context.Context, projectID string) (*Config,
 	}
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339)
-	err = configstate.MutateProject(configstate.WithWriteAdmission(ctx, tenancy.LockAuthorization), s.db, projectID, func(txctx context.Context, q configstate.DBTX) error {
-		if err := tenancy.LockAuthorization(txctx, s.db); err != nil {
+	err = configstate.MutateProject(configstate.WithWriteAdmission(ctx, tenancy.LockAuthorization), s.tenantDB(ctx), projectID, func(txctx context.Context, q configstate.DBTX) error {
+		if err := tenancy.LockAuthorization(txctx, s.tenantDB(ctx)); err != nil {
 			return err
 		}
-		if err := tenancy.Check(txctx, s.db, "pipeline.edit", "project", projectID); err != nil {
+		if err := tenancy.Check(txctx, s.tenantDB(ctx), "pipeline.edit", "project", projectID); err != nil {
 			return err
 		}
 
 		_, writeErr := q.ExecContext(txctx,
-			store.InsertSQL(store.DialectOf(s.db), "pipeline_configs",
+			store.InsertSQL(store.DialectOf(s.tenantDB(ctx)), "pipeline_configs",
 				[]string{"project_id", "spec_json", "spec_yaml", "status", "created_at", "updated_at"}, []string{"?", "?", "?", "?", "?", "?"},
 				[]string{"project_id"}, nil),
 			projectID, string(specJSON), renderedYAML, statusDraft, nowStr, nowStr,
@@ -413,7 +414,7 @@ func (s *service) createDefault(ctx context.Context, projectID string) (*Config,
 // 仓库信息读取失败时退化为通用摘要(不阻断惰性默认生成)。
 func (s *service) sourceSummary(ctx context.Context, projectID string) (string, error) {
 	var repoURL, defaultBranch string
-	err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT repo_url, default_branch FROM projects WHERE id = ?`, projectID,
 	).Scan(&repoURL, &defaultBranch)
 	if err != nil {
@@ -718,3 +719,10 @@ func renderYAML(spec Spec) (string, error) {
 
 // isForeignKeyErr 判断错误是否为外键约束失败(modernc sqlite 文本含 FOREIGN KEY)。
 func isForeignKeyErr(err error) bool { return store.IsForeignKeyErr(err) }
+
+// tenantDB resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *service) tenantDB(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
+}

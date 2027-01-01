@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/huangchengsir/pipewright/internal/configstate"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"strings"
 	"time"
 
@@ -182,7 +183,7 @@ func (s *service) save(ctx context.Context, projectID string, in SaveInput) (*Co
 		return nil, err
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	err = configstate.MutateProject(ctx, s.db, projectID, func(txctx context.Context, q configstate.DBTX) error {
+	err = configstate.MutateProject(ctx, s.tenantDB(ctx), projectID, func(txctx context.Context, q configstate.DBTX) error {
 		_, writeErr := q.ExecContext(txctx,
 			`UPDATE pipeline_triggers
 		 SET events_json = ?, branch_mappings_json = ?, unmatched_policy = ?, path_filters_json = ?, updated_at = ?
@@ -213,7 +214,7 @@ func (s *service) resetSecret(ctx context.Context, projectID string) (*ResetResu
 
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	var res sql.Result
-	err = configstate.MutateProject(ctx, s.db, projectID, func(txctx context.Context, q configstate.DBTX) error {
+	err = configstate.MutateProject(ctx, s.tenantDB(ctx), projectID, func(txctx context.Context, q configstate.DBTX) error {
 		var writeErr error
 		res, writeErr = q.ExecContext(txctx,
 			`UPDATE pipeline_triggers SET webhook_secret_ciphertext = ?, updated_at = ? WHERE project_id = ?`,
@@ -247,7 +248,7 @@ func (s *service) load(ctx context.Context, projectID string) (*Config, string, 
 		updatedStr      string
 	)
 	cfg.ProjectID = projectID
-	err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT webhook_token, webhook_secret_ciphertext, events_json, branch_mappings_json,
 		        unmatched_policy, path_filters_json, created_at, updated_at
 		 FROM pipeline_triggers WHERE project_id = ?`, projectID,
@@ -321,10 +322,10 @@ func (s *service) createDefault(ctx context.Context, projectID string) (*Config,
 	// 并发首访同项目时,第二个 INSERT 会撞 project_id 主键 → ON CONFLICT DO NOTHING
 	// 避免 500;无论本次是否真正插入,随后统一 load 当前权威行(防双方各持不同 token/密钥)。
 	var res sql.Result
-	err = configstate.MutateProject(ctx, s.db, projectID, func(txctx context.Context, q configstate.DBTX) error {
+	err = configstate.MutateProject(ctx, s.tenantDB(ctx), projectID, func(txctx context.Context, q configstate.DBTX) error {
 		var writeErr error
 		res, writeErr = q.ExecContext(txctx,
-			store.InsertSQL(store.DialectOf(s.db), "pipeline_triggers",
+			store.InsertSQL(store.DialectOf(s.tenantDB(ctx)), "pipeline_triggers",
 				[]string{"project_id", "webhook_token", "webhook_secret_ciphertext", "events_json", "branch_mappings_json", "unmatched_policy", "created_at", "updated_at"}, []string{"?", "?", "?", "'{\"push\":false,\"tag\":false,\"pullRequest\":false,\"release\":false}'", "'[]'", "?", "?", "?"},
 				[]string{"project_id"}, nil),
 			projectID, token, sealed, PolicyRecord, nowStr, nowStr,
@@ -365,7 +366,7 @@ func (s *service) createDefault(ctx context.Context, projectID string) (*Config,
 // ensureProjectExists 校验项目存在(触发配置依附项目;惰性建默认前先确认)。
 func (s *service) ensureProjectExists(ctx context.Context, projectID string) error {
 	var one int
-	err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx, `SELECT 1 FROM projects WHERE id = ?`, projectID).Scan(&one)
+	err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx, `SELECT 1 FROM projects WHERE id = ?`, projectID).Scan(&one)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrProjectNotFound
@@ -546,3 +547,10 @@ func validateTargetServerIDs(ids []string) error {
 
 // isForeignKeyErr 判断错误是否为外键约束失败(modernc sqlite 文本含 FOREIGN KEY)。
 func isForeignKeyErr(err error) bool { return store.IsForeignKeyErr(err) }
+
+// tenantDB resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *service) tenantDB(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
+}

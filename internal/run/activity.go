@@ -21,7 +21,7 @@ func (s *service) lockRunProject(ctx context.Context, q configstate.DBTX, id str
 		}
 		return "", err
 	}
-	_, err := configstate.LockProject(ctx, q, s.db, projectID)
+	_, err := configstate.LockProject(ctx, q, s.tenantDB(ctx), projectID)
 	return projectID, err
 }
 
@@ -50,7 +50,7 @@ func (s *service) releaseQueuedActivityTx(ctx context.Context, q configstate.DBT
 // discards the queued row and releases its hold atomically. Unknown dispatch
 // errors retain both; no automatic replay is safe in that case.
 func (s *service) discardRejectedRun(ctx context.Context, r *Run) error {
-	return configstate.WithWriteTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
+	return configstate.WithWriteTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, q configstate.DBTX) error {
 		if _, err := s.lockRunProject(txctx, q, r.ID); err != nil {
 			return err
 		}
@@ -76,7 +76,7 @@ func (s *service) claimRunActivity(ctx context.Context, runID string) error {
 	if err := configstate.StartActivityReaders(runID, s.activityOwner); err != nil {
 		return err
 	}
-	return configstate.WithWriteTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
+	return configstate.WithWriteTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, q configstate.DBTX) error {
 		projectID, err := s.lockRunProject(txctx, q, runID)
 		if err != nil {
 			return err
@@ -115,7 +115,7 @@ func (s *service) claimRunActivity(ctx context.Context, runID string) error {
 				owner = s.activityOwner
 			} else { // Old callers may have inserted queued work directly. The queued row
 				// itself blocks config writes until this locked admission is complete.
-				_, err = configstate.AcquireActivityTx(txctx, q, s.db, configstate.Activity{ID: runID, ProjectID: projectID, RunID: runID, OwnerEpoch: s.activityOwner, Kind: "run", Phase: "queued"})
+				_, err = configstate.AcquireActivityTx(txctx, q, s.tenantDB(ctx), configstate.Activity{ID: runID, ProjectID: projectID, RunID: runID, OwnerEpoch: s.activityOwner, Kind: "run", Phase: "queued"})
 				owner = s.activityOwner
 			}
 		}
@@ -139,10 +139,11 @@ func (s *service) claimRunActivity(ctx context.Context, runID string) error {
 	})
 }
 
-func (s *service) updateRunActivity(runID, phase string, release bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (s *service) updateRunActivity(ctx context.Context, runID, phase string, release bool) {
+	// WithoutCancel 保留租户 store 并容忍取消:终态/清理路径仍须落对应用户库。
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	err := configstate.WithWriteTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
+	err := configstate.WithWriteTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, q configstate.DBTX) error {
 		// Retention may delete a terminal run while its finalizing hook is still
 		// reading configuration. The durable activity is the release authority;
 		// its identity deliberately survives run deletion.
@@ -150,7 +151,7 @@ func (s *service) updateRunActivity(runID, phase string, release bool) {
 		if err := q.QueryRowContext(txctx, `SELECT project_id FROM project_activity WHERE activity_id=? AND owner_epoch=?`, runID, s.activityOwner).Scan(&projectID); err != nil {
 			return err
 		}
-		if _, err := configstate.LockProject(txctx, q, s.db, projectID); err != nil {
+		if _, err := configstate.LockProject(txctx, q, s.tenantDB(ctx), projectID); err != nil {
 			return err
 		}
 		if release {
@@ -180,7 +181,7 @@ func (s *service) updateRunActivity(runID, phase string, release bool) {
 		log.Printf("[run] activity for run %s retained after %s: %v", runID, phase, err)
 	} else if release {
 		var active int
-		if checkErr := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM project_activity WHERE activity_id=? AND released_at IS NULL", runID).Scan(&active); checkErr != nil || active != 0 {
+		if checkErr := s.tenantDB(ctx).QueryRowContext(ctx, "SELECT COUNT(*) FROM project_activity WHERE activity_id=? AND released_at IS NULL", runID).Scan(&active); checkErr != nil || active != 0 {
 			return
 		}
 		configstate.ForgetActivityReaders(runID, s.activityOwner)
@@ -188,10 +189,10 @@ func (s *service) updateRunActivity(runID, phase string, release bool) {
 	}
 }
 
-func (s *service) releaseUnclaimedActivity(runID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (s *service) releaseUnclaimedActivity(ctx context.Context, runID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	_ = configstate.WithWriteTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
+	_ = configstate.WithWriteTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, q configstate.DBTX) error {
 		if _, err := s.lockRunProject(txctx, q, runID); err != nil {
 			return err
 		}
@@ -215,6 +216,8 @@ type activityReaders struct {
 	svc     *service
 	runID   string
 	armed   bool
+	// baseCtx 是执行上下文(携带租户 store);done() 释放活动行时据此路由到用户库。
+	baseCtx context.Context
 }
 
 type readerCohortKey struct {
@@ -230,7 +233,7 @@ var readerCohorts = struct {
 	items map[readerCohortKey]*activityReaders
 }{items: make(map[readerCohortKey]*activityReaders)}
 
-func (s *service) newActivityReaders(runID string) *activityReaders {
+func (s *service) newActivityReaders(ctx context.Context, runID string) *activityReaders {
 	readerCohorts.Lock()
 	defer readerCohorts.Unlock()
 	key := readerCohortKey{s, runID}
@@ -240,7 +243,7 @@ func (s *service) newActivityReaders(runID string) *activityReaders {
 		a.mu.Unlock()
 		return a
 	}
-	a := &activityReaders{readers: 1, svc: s, runID: runID}
+	a := &activityReaders{readers: 1, svc: s, runID: runID, baseCtx: ctx}
 	readerCohorts.items[key] = a
 	return a
 }
@@ -270,10 +273,14 @@ func (a *activityReaders) done() {
 		configstate.RecordActivityReadersExited(a.runID, a.svc.activityOwner)
 	}
 	readerCohorts.Unlock()
+	base := a.baseCtx
+	if base == nil {
+		base = context.Background()
+	}
 	if last && armed {
-		a.svc.updateRunActivity(a.runID, "reader_exit", true)
+		a.svc.updateRunActivity(base, a.runID, "reader_exit", true)
 	} else if last {
-		a.svc.releaseUnclaimedActivity(a.runID)
+		a.svc.releaseUnclaimedActivity(base, a.runID)
 	}
 }
 

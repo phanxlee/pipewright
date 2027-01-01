@@ -7,11 +7,6 @@ import AppShell from './AppShell.vue'
 import productRouter from '../router'
 
 describe('explicit report navigation ownership', () => {
-  it.each(['mcp-config-review', 'mcp-config-maintenance'])('declares settings ownership for %s without changing its URL', name => {
-    const record = productRouter.getRoutes().find(item => item.name === name)!
-    expect(record.path).toBe(name === 'mcp-config-review' ? '/mcp/config-drafts/:id/review' : '/mcp/config-maintenance')
-    expect(record.meta.navSection).toBe('settings')
-  })
   it('declares runs ownership on the unchanged product report URL', () => {
     const record = productRouter
       .getRoutes()

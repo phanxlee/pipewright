@@ -78,7 +78,7 @@ func (s *service) SaveDeployTargets(ctx context.Context, runID string, targets [
 		return nil
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.tenantDB(ctx).BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("run: begin deploy targets tx: %w", err)
 	}
@@ -132,7 +132,7 @@ func (s *service) SetDeployTerminal(ctx context.Context, runID, status string) e
 		return ErrInvalidStatus
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.tenantDB(ctx).ExecContext(ctx,
 		`UPDATE pipeline_runs SET status = ?, finished_at = ? WHERE id = ?`,
 		status, now, runID)
 	if err != nil {
@@ -163,7 +163,7 @@ func (s *service) UpsertDeployTargets(ctx context.Context, runID string, targets
 		return nil
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.tenantDB(ctx).BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("run: begin upsert deploy targets tx: %w", err)
 	}
@@ -222,12 +222,12 @@ func (s *service) UpsertDeployTargets(ctx context.Context, runID string, targets
 // 无部署 → 空切片)。run 不存在不报错(返回空切片);HTTP 层据 run 存在性决定 404。
 // 参数化 SQL;不全量驻留无关数据。
 func (s *service) ListDeployTargets(ctx context.Context, runID string) ([]DeployTarget, error) {
-	predicate, authErr := tenancy.QueryPredicate(ctx, s.db, "run.read", "ar.run_id")
+	predicate, authErr := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "run.read", "ar.run_id")
 	if authErr != nil {
 		return nil, authErr
 	}
 
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.tenantDB(ctx).QueryContext(ctx,
 		`SELECT id, run_id, server_id, server_name, status, message, started_at, finished_at
 		 FROM deploy_targets ar WHERE run_id = ? AND `+predicate.SQL+` ORDER BY started_at ASC, id ASC`, append([]any{runID}, predicate.Args...)...)
 	if err != nil {

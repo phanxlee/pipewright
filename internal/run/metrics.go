@@ -40,7 +40,7 @@ type MetricsService interface {
 //
 // created_at 以 RFC3339 文本存储,字典序与时间序一致(同一 UTC 格式),故 since 下界可直接文本比较。
 func (s *service) MetricsRecords(ctx context.Context, projectID string, since time.Time) ([]MetricsRecord, error) {
-	predicate, err := tenancy.QueryPredicate(ctx, s.db, "dora.read", "r.project_id")
+	predicate, err := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "dora.read", "r.project_id")
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +59,7 @@ func (s *service) MetricsRecords(ctx context.Context, projectID string, since ti
 		clause = " WHERE " + strings.Join(where, " AND ")
 	}
 
-	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
+	rows, err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryContext(ctx,
 		`SELECT r.status,r.created_at,r.finished_at,r.id,r.project_id,COALESCE(a.root_id,r.id),COALESCE(a.parent_id,''),COALESCE(a.execution_kind,'original')
 		 FROM pipeline_runs r LEFT JOIN run_retry_attempts a ON a.run_id=r.id`+clause+`
 		 ORDER BY r.created_at ASC,r.id ASC`, args...)
@@ -113,11 +113,11 @@ type MetricsProjectService interface {
 }
 
 func (s *service) MetricsProjects(ctx context.Context) ([]MetricsProject, error) {
-	p, err := tenancy.QueryPredicate(ctx, s.db, "dora.read", "p.id")
+	p, err := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "dora.read", "p.id")
 	if err != nil {
 		return nil, err
 	}
-	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx, `SELECT p.id,p.name FROM projects p WHERE `+p.SQL+` ORDER BY p.name,p.id`, p.Args...)
+	rows, err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryContext(ctx, `SELECT p.id,p.name FROM projects p WHERE `+p.SQL+` ORDER BY p.name,p.id`, p.Args...)
 	if err != nil {
 		return nil, err
 	}

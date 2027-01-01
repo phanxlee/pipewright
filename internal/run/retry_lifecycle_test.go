@@ -291,7 +291,7 @@ func TestInheritedRetryStepHasNoFreshTimestamps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sink := &dbStepSink{svc: s, runID: r.ID}
+		sink := &dbStepSink{svc: s, runID: r.ID, ctx: context.Background()}
 		err = sink.Plan(ctx, []StepDecl{{Name: "successful source", Stage: "build", LogicalNodeKey: "stable-key", SeedStatus: StepSuccess}})
 		if err != nil {
 			t.Fatal(err)

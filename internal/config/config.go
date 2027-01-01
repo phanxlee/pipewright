@@ -68,6 +68,19 @@ func (c Config) StoreConfig() (driver, dsn string, err error) {
 	}
 }
 
+// StoreDSNForRegistry returns the raw connection identity used by the tenant
+// database registry. Unlike StoreConfig it never mutates a SQLite path with
+// runtime pragmas; SQLite returns the plain file path.
+func (c Config) StoreDSNForRegistry() string {
+	if c.DBDriver == "" {
+		if strings.TrimSpace(c.DBDSN) != "" {
+			return c.DBDSN
+		}
+		return c.DBPath
+	}
+	return c.DBDSN
+}
+
 // ErrNoMasterKey 表示既未设置 PIPEWRIGHT_MASTER_KEY 也未设置 _FILE。
 // 调用方据此让保险库进入「未配置」态,而非视为致命错误。
 var ErrNoMasterKey = errors.New("config: no master key configured")

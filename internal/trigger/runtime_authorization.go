@@ -24,18 +24,18 @@ func triggerDigest(ctx context.Context, q configstate.DBTX, project string) (str
 	return hex.EncodeToString(hash[:]), nil
 }
 func (s *service) approveTrigger(ctx context.Context, project string, cfg *Config) error {
-	on, err := tenancy.Enabled(ctx, s.db)
+	on, err := tenancy.Enabled(ctx, s.tenantDB(ctx))
 	if err != nil || !on {
 		return err
 	}
 	if !cfg.Events.Push && !cfg.Events.Tag && !cfg.Events.PullRequest && !cfg.Events.Release {
-		return tenancy.RevokeAutomation(ctx, s.db, "trigger", project)
+		return tenancy.RevokeAutomation(ctx, s.tenantDB(ctx), "trigger", project)
 	}
-	digest, err := triggerDigest(ctx, configstate.Queryer(ctx, s.db), project)
+	digest, err := triggerDigest(ctx, configstate.Queryer(ctx, s.tenantDB(ctx)), project)
 	if err != nil {
 		return err
 	}
-	return tenancy.ApproveProjectAutomation(ctx, s.db, "trigger", project, project, digest)
+	return tenancy.ApproveProjectAutomation(ctx, s.tenantDB(ctx), "trigger", project, project, digest)
 }
 func triggerContext(ctx context.Context, db *sql.DB, project string) (context.Context, error) {
 	on, err := tenancy.Enabled(ctx, db)

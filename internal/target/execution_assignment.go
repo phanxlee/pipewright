@@ -47,7 +47,7 @@ func baseConnectionFingerprint(s ConnectionSnapshot) string {
 }
 func (s *service) readExecutionAssignment(ctx context.Context, id string) (*ExecutionAssignment, string, error) {
 	var raw sql.NullString
-	if err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx, `SELECT execution_binding_json FROM servers WHERE id=?`, id).Scan(&raw); err != nil {
+	if err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx, `SELECT execution_binding_json FROM servers WHERE id=?`, id).Scan(&raw); err != nil {
 		return nil, "", err
 	}
 	if !raw.Valid || raw.String == "" {
@@ -60,14 +60,14 @@ func (s *service) readExecutionAssignment(ctx context.Context, id string) (*Exec
 	return &assignment, identityKey("binding", raw.String), nil
 }
 func (s *service) GetExecutionAssignment(ctx context.Context, id string) (*ExecutionAssignment, error) {
-	principal, on, err := tenancy.CurrentPrincipal(ctx, s.db)
+	principal, on, err := tenancy.CurrentPrincipal(ctx, s.tenantDB(ctx))
 	if err != nil {
 		return nil, err
 	}
 	if !on || !principal.InstanceAdmin {
 		return nil, tenancy.ErrForbidden
 	}
-	if err := tenancy.Check(ctx, s.db, "server.assign", "server", id); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "server.assign", "server", id); err != nil {
 		return nil, err
 	}
 	if _, err := s.Get(ctx, id); err != nil {
@@ -81,14 +81,14 @@ func (s *service) AssignExecution(ctx context.Context, id, hostKey string) (resu
 		return nil, ErrHostIdentity
 	}
 	err = s.mutate(ctx, func(txctx context.Context) error {
-		principal, on, e := tenancy.CurrentPrincipal(txctx, s.db)
+		principal, on, e := tenancy.CurrentPrincipal(txctx, s.tenantDB(ctx))
 		if e != nil {
 			return e
 		}
 		if !on || !principal.InstanceAdmin {
 			return tenancy.ErrForbidden
 		}
-		if e = tenancy.Check(txctx, s.db, "server.assign", "server", id); e != nil {
+		if e = tenancy.Check(txctx, s.tenantDB(ctx), "server.assign", "server", id); e != nil {
 			return e
 		}
 		snapshot, e := s.Capture(txctx, id)
@@ -96,16 +96,16 @@ func (s *service) AssignExecution(ctx context.Context, id, hostKey string) (resu
 			return e
 		}
 		if hostKey == "" {
-			_, e = configstate.Queryer(txctx, s.db).ExecContext(txctx, `UPDATE servers SET execution_binding_json=NULL WHERE id=?`, id)
+			_, e = configstate.Queryer(txctx, s.tenantDB(ctx)).ExecContext(txctx, `UPDATE servers SET execution_binding_json=NULL WHERE id=?`, id)
 			if e != nil {
 				return e
 			}
-			return audit.AppendLocalTx(txctx, configstate.Queryer(txctx, s.db), mask.NewMasker(), audit.Entry{Action: "execution_node_revoke", TargetType: "server", TargetID: id})
+			return audit.AppendLocalTx(txctx, configstate.Queryer(txctx, s.tenantDB(ctx)), mask.NewMasker(), audit.Entry{Action: "execution_node_revoke", TargetType: "server", TargetID: id})
 		}
 		if strings.EqualFold(strings.TrimSpace(snapshot.Server.User), "root") {
 			return tenancy.ErrForbidden
 		}
-		q := configstate.Queryer(txctx, s.db)
+		q := configstate.Queryer(txctx, s.tenantDB(ctx))
 		var team, credentialTeam string
 		if e = q.QueryRowContext(txctx, `SELECT tenant_id FROM access_ownership WHERE resource_kind='server' AND resource_id=?`, id).Scan(&team); e != nil {
 			return e
@@ -145,7 +145,7 @@ func (s *service) AssignExecution(ctx context.Context, id, hostKey string) (resu
 	return
 }
 func (s *service) executionHostKey(ctx context.Context, server *Server) (string, error) {
-	principal, on, err := tenancy.CurrentPrincipal(ctx, s.db)
+	principal, on, err := tenancy.CurrentPrincipal(ctx, s.tenantDB(ctx))
 	if err != nil || !on {
 		return "", err
 	}
@@ -170,7 +170,7 @@ func (s *service) executionHostKey(ctx context.Context, server *Server) (string,
 		return "", tenancy.ErrConflict
 	}
 	var team string
-	q := configstate.Queryer(ctx, s.db)
+	q := configstate.Queryer(ctx, s.tenantDB(ctx))
 	if err = q.QueryRowContext(ctx, `SELECT tenant_id FROM access_ownership WHERE resource_kind='server' AND resource_id=?`, server.ID).Scan(&team); err != nil {
 		return "", err
 	}

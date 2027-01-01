@@ -110,7 +110,7 @@ func TestExecutionPersistenceOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sink := &dbStepSink{svc: svc.(*service), runID: r.ID}
+	sink := &dbStepSink{svc: svc.(*service), runID: r.ID, ctx: context.Background()}
 	sink.RecordExecution(ExecutionReal)
 	sink.persistExecution()
 	sink.persistExecution()

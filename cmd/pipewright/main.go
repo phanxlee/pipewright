@@ -66,6 +66,7 @@ import (
 	"github.com/huangchengsir/pipewright/internal/store"
 	"github.com/huangchengsir/pipewright/internal/target"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"github.com/huangchengsir/pipewright/internal/terminalhttp"
 	"github.com/huangchengsir/pipewright/internal/trigger"
 	"github.com/huangchengsir/pipewright/internal/vault"
@@ -212,6 +213,12 @@ func runPlatform() (restart func()) {
 		// 不打印 err 之外的任何内容;err 本身不含 key 值。
 		log.Printf("[vault] Warning: invalid master key configuration (%v); credential vault is unavailable.", err)
 	}
+	tenantRegistry, tenantRegistryErr := tenantdb.New(cfg.DBDriver, cfg.StoreDSNForRegistry(), st.DB)
+	if tenantRegistryErr != nil {
+		log.Fatalf("[tenantdb] registry unavailable: %v", tenantRegistryErr)
+	}
+	defer func() { _ = tenantRegistry.Close() }()
+
 	credVault := vault.New(st.DB, masterKey)
 	oauthSvc := oauth.New(st.DB, credVault, &http.Client{Timeout: 10 * time.Second})
 	credVault = oauth.ManagedVault(oauthSvc, credVault)
@@ -316,10 +323,29 @@ func runPlatform() (restart func()) {
 	environmentsSvc := environments.NewService(st.DB).WithKubernetes(kubernetesSvc, retrySvc.KubernetesHistory)
 
 	// 重启清理:进程重启会丢失内存等待者,把残留 waiting_approval 运行清为 failed(孤儿不可恢复)。
-	if n, err := runSvc.FailOrphanedRuns(context.Background()); err != nil {
-		log.Printf("[run] Warning: cleanup of orphaned runs failed: %v", err)
-	} else if n > 0 {
-		log.Printf("[run] Startup cleanup marked %d orphaned waiting_approval/running runs as failed", n)
+	// 多租户模式逐个用户库清理;单管理员模式仅主库(Usernames 为空表时循环退化为一次)。
+	orphanScopes := []struct {
+		label string
+		ctx   context.Context
+	}{{label: "master", ctx: context.Background()}}
+	if tenantRegistry != nil {
+		if names, nerr := tenantRegistry.Usernames(context.Background()); nerr == nil {
+			for _, name := range names {
+				orphanScopes = append(orphanScopes, struct {
+					label string
+					ctx   context.Context
+				}{label: name, ctx: tenantdb.WithStore(context.Background(), tenantdb.NewStore(tenantRegistry, name))})
+			}
+		} else {
+			log.Printf("[run] Warning: list tenant users failed: %v", nerr)
+		}
+	}
+	for _, scope := range orphanScopes {
+		if n, err := runSvc.FailOrphanedRuns(scope.ctx); err != nil {
+			log.Printf("[run] Warning: cleanup of orphaned runs (%s) failed: %v", scope.label, err)
+		} else if n > 0 {
+			log.Printf("[run] Startup cleanup marked %d orphaned runs as failed (scope=%s)", n, scope.label)
+		}
 	}
 
 	// 装配诊断反馈服务(Story 7.5;FR-26):诊断 👍/👎(👎 可附正确根因)持久化 + 准确率统计(知识库种子)。
@@ -679,6 +705,7 @@ func runPlatform() (restart func()) {
 
 	pool := run.NewWorkerPool(runSvc,
 		append(runnerOpts,
+			run.WithTenantDB(tenantRegistry),
 			run.WithRetryRuntime(releaseRetryRuntime{Service: retrySvc, releases: kubernetesSvc, owner: kubernetesProcessOwner}),
 			run.WithDiagnoseHook(httpapi.NewDiagnoseHook(runSvc, aiSvc, secretSrc)),
 			// per-run 日志脱敏:每个 run 构建登记了该 run 真实凭据的 Masker(红线修)。
@@ -712,7 +739,8 @@ func runPlatform() (restart func()) {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		for {
-			_ = kubernetesSvc.DeliverReleaseContinuations(releaseDispatchCtx, kubernetesProcessOwner, executionAccess.continuationContext, pool.Enqueue)
+			// Kubernetes 发布续派暂未按租户路由(整体走主库),owner 置空。
+			_ = kubernetesSvc.DeliverReleaseContinuations(releaseDispatchCtx, kubernetesProcessOwner, executionAccess.continuationContext, func(id string) error { return pool.Enqueue(id, "") })
 			select {
 			case <-releaseDispatchCtx.Done():
 				return
@@ -725,7 +753,20 @@ func runPlatform() (restart func()) {
 	// 装配并启动定时(cron)调度器(Story 8-6):分钟粒度扫描启用的项目 cron,到点经 run.Service
 	// 创建「定时」触发的运行(入 pool 调度)。同一项目同一分钟去重;表达式非法的项目跳过。
 	// 无启用配置时空转无副作用。优雅停机随 worker pool 停。
-	cronScheduler := cron.NewScheduler(cronSvc, httpapi.NewScheduledRunCreator(runSvc))
+	// 多租户:调度器遍历主库 + 各用户库取启用配置;命中后以该用户库上下文创建运行。
+	cronScheduler := cron.NewScheduler(cronSvc, httpapi.NewScheduledRunCreator(runSvc),
+		cron.WithTenantUsernames(func(ctx context.Context) ([]string, error) {
+			if tenantRegistry == nil {
+				return nil, nil
+			}
+			return tenantRegistry.Usernames(ctx)
+		}),
+		cron.WithTenantContext(func(ctx context.Context, username string) context.Context {
+			if tenantRegistry == nil || username == "" {
+				return ctx
+			}
+			return tenantdb.WithStore(ctx, tenantdb.NewStore(tenantRegistry, username))
+		}))
 	cronScheduler.Start(context.Background())
 	log.Printf("[cron] Scheduler started")
 
@@ -805,7 +846,7 @@ func runPlatform() (restart func()) {
 	go terminalManager.Run(terminalCtx)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           access.Guard(httpapi.New(webFS, access.authenticator, httpapi.WithTenancyAccounts(access.accounts), httpapi.WithTenancyRepository(access.repository), httpapi.WithDatabaseMigration(migrationRuntime), httpapi.WithSelfUpdate(selfUpdater), httpapi.WithReleaseSources(releaseSources, releaseSourceSettings), httpapi.WithKubernetes(kubernetesSvc, kubernetesController), httpapi.WithKubernetesReleases(kubernetesReleases, kubernetesProcessOwner), httpapi.WithKubernetesRollback((kubernetesRollbackCoordinator{db: st.DB, releases: kubernetesSvc, controller: kubernetesReleases, retries: retrySvc, runs: runSvc, targets: targetSvc, owner: kubernetesProcessOwner}).Start), httpapi.WithOnboarding(onboarding.New(st.DB, onboardingCapabilities)), httpapi.WithVault(credVault), httpapi.WithProjects(projectSvc), httpapi.WithProjectDisplayMode(st.DB), httpapi.WithWorkspace(workspaceSvc), httpapi.WithProductReleases(productReleases), httpapi.WithTriggers(triggerSvc), httpapi.WithPipelines(pipelineSvc), httpapi.WithPipelineSettings(pipelineSettingsSvc), httpapi.WithRuns(runSvc, pool), httpapi.WithRunRetry(retrySvc), httpapi.WithWebhooks(webhookReceiver), httpapi.WithAudit(auditRec), legacyAccountOption, httpapi.WithPlatformLogin(platformLogin), httpapi.WithAISettings(aiSvc), httpapi.WithAIGenerate(repoAnalyzer), httpapi.WithRunDiff(runDiffer), httpapi.WithSource(sourceReader), httpapi.WithRefs(refsLister), httpapi.WithArtifactStore(artStore), httpapi.WithServers(targetSvc), httpapi.WithStackAPICache(st.DB), httpapi.WithStackServices(st.DB), httpapi.WithDeploymentRepos(st.DB), httpapi.WithTerminalHTTP(terminalManager), httpapi.WithRunnerConfig(runnerSvc), httpapi.WithDeploy(deploySvc), httpapi.WithReleaseGuard(guardSvc), httpapi.WithNotifications(notifySvc), httpapi.WithRetention(retentionSvc), httpapi.WithDiagnosisFeedback(feedbackSvc), httpapi.WithAnomaly(anomalySvc), httpapi.WithAnomalyConfig(int(anomalyInterval.Seconds()), int(anomalyCooldown.Seconds())), httpapi.WithMetricsHistory(metricsHist), httpapi.WithSecretSource(secretSrc), httpapi.WithOAuth(oauthSvc), httpapi.WithCron(cronSvc), httpapi.WithChain(chainSvc), httpapi.WithApprovals(approvalCoord, approvalStore), httpapi.WithApprovalLinks(approvalSigner), httpapi.WithConcurrency(concurrencySvc), httpapi.WithParameters(parameterSvc), httpapi.WithPromotion(promotionStore), httpapi.WithEnvironments(environmentsSvc), httpapi.WithDoraMetrics(doraMetricsSvc), httpapi.WithTemplates(templateSvc), httpapi.WithVariableGroups(varGroupSvc), httpapi.WithCustomNodes(customNodeSvc), httpapi.WithOpsChat(opsChatSvc))),
+		Handler:           access.Guard(httpapi.New(webFS, access.authenticator, httpapi.WithTenancyAccounts(access.accounts), httpapi.WithTenancyRepository(access.repository), httpapi.WithDatabaseMigration(migrationRuntime), httpapi.WithSelfUpdate(selfUpdater), httpapi.WithReleaseSources(releaseSources, releaseSourceSettings), httpapi.WithKubernetes(kubernetesSvc, kubernetesController), httpapi.WithKubernetesReleases(kubernetesReleases, kubernetesProcessOwner), httpapi.WithKubernetesRollback((kubernetesRollbackCoordinator{db: st.DB, releases: kubernetesSvc, controller: kubernetesReleases, retries: retrySvc, runs: runSvc, targets: targetSvc, owner: kubernetesProcessOwner}).Start), httpapi.WithOnboarding(onboarding.New(st.DB, onboardingCapabilities)), httpapi.WithVault(credVault), httpapi.WithProjects(projectSvc), httpapi.WithProjectDisplayMode(st.DB), httpapi.WithTenantDB(tenantRegistry), httpapi.WithConfigDB(st.DB), httpapi.WithWorkspace(workspaceSvc), httpapi.WithProductReleases(productReleases), httpapi.WithTriggers(triggerSvc), httpapi.WithPipelines(pipelineSvc), httpapi.WithPipelineSettings(pipelineSettingsSvc), httpapi.WithRuns(runSvc, pool), httpapi.WithRunRetry(retrySvc), httpapi.WithWebhooks(webhookReceiver), httpapi.WithAudit(auditRec), legacyAccountOption, httpapi.WithPlatformLogin(platformLogin), httpapi.WithAISettings(aiSvc), httpapi.WithAIGenerate(repoAnalyzer), httpapi.WithRunDiff(runDiffer), httpapi.WithSource(sourceReader), httpapi.WithRefs(refsLister), httpapi.WithArtifactStore(artStore), httpapi.WithServers(targetSvc), httpapi.WithStackAPICache(st.DB), httpapi.WithStackServices(st.DB), httpapi.WithDeploymentRepos(st.DB), httpapi.WithTerminalHTTP(terminalManager), httpapi.WithRunnerConfig(runnerSvc), httpapi.WithDeploy(deploySvc), httpapi.WithReleaseGuard(guardSvc), httpapi.WithNotifications(notifySvc), httpapi.WithRetention(retentionSvc), httpapi.WithDiagnosisFeedback(feedbackSvc), httpapi.WithAnomaly(anomalySvc), httpapi.WithAnomalyConfig(int(anomalyInterval.Seconds()), int(anomalyCooldown.Seconds())), httpapi.WithMetricsHistory(metricsHist), httpapi.WithSecretSource(secretSrc), httpapi.WithOAuth(oauthSvc), httpapi.WithCron(cronSvc), httpapi.WithChain(chainSvc), httpapi.WithApprovals(approvalCoord, approvalStore), httpapi.WithApprovalLinks(approvalSigner), httpapi.WithConcurrency(concurrencySvc), httpapi.WithParameters(parameterSvc), httpapi.WithPromotion(promotionStore), httpapi.WithEnvironments(environmentsSvc), httpapi.WithDoraMetrics(doraMetricsSvc), httpapi.WithTemplates(templateSvc), httpapi.WithVariableGroups(varGroupSvc), httpapi.WithCustomNodes(customNodeSvc), httpapi.WithOpsChat(opsChatSvc))),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		// WriteTimeout 置 0:SSE 长连接(/api/runs/{id}/events)不可被写超时切断;

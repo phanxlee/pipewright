@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"path"
 	"strconv"
 	"strings"
@@ -215,11 +216,11 @@ func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
 		return &Result{Accepted: false, Ignored: IgnoredPathNoMatch}, nil
 	}
 
-	runCtx, authorizationErr := triggerContext(ctx, rc.db, cfg.ProjectID)
+	runCtx, authorizationErr := triggerContext(ctx, rc.conn(ctx), cfg.ProjectID)
 	if authorizationErr != nil {
 		consolelog.Debugf("[webhook] failed project=%s event=%q delivery=%q branch=%q commit=%q tag=%q error=%v",
 			cfg.ProjectID, d.Event, d.DeliveryID, parsed.Branch, parsed.Commit, parsed.Tag, authorizationErr)
-		if _, rollbackErr := rc.db.ExecContext(ctx, `DELETE FROM webhook_deliveries WHERE id=?`, recID); rollbackErr != nil {
+		if _, rollbackErr := rc.conn(ctx).ExecContext(ctx, `DELETE FROM webhook_deliveries WHERE id=?`, recID); rollbackErr != nil {
 			return nil, rollbackErr
 		}
 		return nil, authorizationErr
@@ -244,7 +245,7 @@ func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
 			cfg.ProjectID, d.Event, d.DeliveryID, parsed.Branch, parsed.Commit, parsed.Tag, err)
 		// 创建失败:回滚去重占位,允许重试。回滚 DELETE 的错误不吞,合并进返回错误
 		// (否则占位残留会把后续重试误判为 duplicate)。
-		if _, derr := rc.db.ExecContext(ctx, `DELETE FROM webhook_deliveries WHERE id = ?`, recID); derr != nil {
+		if _, derr := rc.conn(ctx).ExecContext(ctx, `DELETE FROM webhook_deliveries WHERE id = ?`, recID); derr != nil {
 			return nil, fmt.Errorf("trigger: create run failed (%v) and rollback claim failed: %w", err, derr)
 		}
 		return nil, err
@@ -263,7 +264,7 @@ func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
 
 // backfillRun 回填去重记录的 run_id 与 outcome=accepted;成功返回 true。
 func (rc *Receiver) backfillRun(ctx context.Context, recID, runID string) bool {
-	_, err := rc.db.ExecContext(ctx,
+	_, err := rc.conn(ctx).ExecContext(ctx,
 		`UPDATE webhook_deliveries SET run_id = ?, outcome = ? WHERE id = ?`,
 		runID, OutcomeAccepted, recID,
 	)
@@ -297,7 +298,7 @@ func (rc *Receiver) loadForVerify(ctx context.Context, token string) (*Config, [
 		mappingsJSON    string
 		pathFiltersJSON string
 	)
-	err := rc.db.QueryRowContext(ctx,
+	err := rc.conn(ctx).QueryRowContext(ctx,
 		`SELECT project_id, webhook_token, webhook_secret_ciphertext, events_json,
 		        branch_mappings_json, unmatched_policy, path_filters_json
 		 FROM pipeline_triggers WHERE webhook_token = ?`, token,
@@ -339,7 +340,7 @@ func (rc *Receiver) loadForVerify(ctx context.Context, token string) (*Config, [
 // claim 抢占一条去重记录:成功插入 → (id,false);UNIQUE 冲突(重复投递)→ ("",true)。
 func (rc *Receiver) claim(ctx context.Context, projectID, deliveryKey, event, branch, commit string) (string, bool, error) {
 	id := uuid.NewString()
-	_, err := rc.db.ExecContext(ctx,
+	_, err := rc.conn(ctx).ExecContext(ctx,
 		`INSERT INTO webhook_deliveries
 		   (id, project_id, delivery_id, event, branch, commit_sha, run_id, outcome, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, '', '', ?)`,
@@ -366,7 +367,7 @@ func (rc *Receiver) setOutcome(ctx context.Context, recID, outcome string) {
 
 // updateOutcome 执行一次 outcome 回填;成功返回 true。
 func (rc *Receiver) updateOutcome(ctx context.Context, recID, outcome string) bool {
-	_, err := rc.db.ExecContext(ctx,
+	_, err := rc.conn(ctx).ExecContext(ctx,
 		`UPDATE webhook_deliveries SET outcome = ? WHERE id = ?`, outcome, recID)
 	return err == nil
 }
@@ -611,7 +612,7 @@ func isZeroOID(value string) bool {
 // projectDefaultBranch 返回项目默认分支;查询失败时返回空串(由 run 服务兜底)。
 func (rc *Receiver) projectDefaultBranch(ctx context.Context, projectID string) string {
 	var branch string
-	if err := rc.db.QueryRowContext(ctx, `SELECT default_branch FROM projects WHERE id=?`, projectID).Scan(&branch); err != nil {
+	if err := rc.conn(ctx).QueryRowContext(ctx, `SELECT default_branch FROM projects WHERE id=?`, projectID).Scan(&branch); err != nil {
 		return ""
 	}
 	return strings.TrimSpace(branch)
@@ -789,3 +790,10 @@ func zero(b []byte) {
 
 // isUniqueErr 判断错误是否为唯一约束冲突(modernc sqlite 文本含 UNIQUE)。
 func isUniqueErr(err error) bool { return store.IsUniqueErr(err) }
+
+// conn resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (legacy single-administrator deployments).
+func (rc *Receiver) conn(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, rc.db)
+}

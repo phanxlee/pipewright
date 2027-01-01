@@ -30,7 +30,7 @@ func TestIdempotencyConcurrentServicesAndRestart(t *testing.T) {
 	var enqueued atomic.Int32
 	services := []*service{newService(st.DB), newService(st.DB)}
 	for _, s := range services {
-		s.setEnqueue(func(string) error { enqueued.Add(1); return nil })
+		s.setEnqueue(func(string, string) error { enqueued.Add(1); return nil })
 	}
 	ids := make(chan string, 32)
 	errs := make(chan error, 32)
@@ -78,7 +78,7 @@ func TestIdempotencyConcurrentServicesAndRestart(t *testing.T) {
 	}
 	defer st.Close()
 	restarted := newService(st.DB)
-	restarted.setEnqueue(func(string) error { t.Error("restart enqueued duplicate"); return nil })
+	restarted.setEnqueue(func(string, string) error { t.Error("restart enqueued duplicate"); return nil })
 	r, err := restarted.Create(ctx, projectID, idempotentTrigger())
 	if err != nil || r.ID != id || r.DispatchState != "accepted" {
 		t.Fatal("restart replay", r, err)
@@ -110,7 +110,7 @@ func TestIdempotencyUnknownAndFailedEnqueue(t *testing.T) {
 				enqueueErr = errors.New("acknowledgement lost")
 				state = "unknown"
 			}
-			s.setEnqueue(func(id string) error {
+			s.setEnqueue(func(id string, _ string) error {
 				calls++
 				if started {
 					if _, err := db.Exec(`UPDATE pipeline_runs SET status='success' WHERE id=?`, id); err != nil {
@@ -154,7 +154,7 @@ func TestIdempotencyLookupDoesNotDispatchOrResolve(t *testing.T) {
 	if !errors.Is(err, ErrPoolStopped) || first == nil || first.Status != StatusFailed || first.DispatchState != "rejected" {
 		t.Fatal("stopped pool did not become terminal", first, err)
 	}
-	s.setEnqueue(func(string) error { t.Error("lookup re-enqueued work"); return nil })
+	s.setEnqueue(func(string, string) error { t.Error("lookup re-enqueued work"); return nil })
 	original, found, err := s.LookupIdempotentRun(ctx, trigger)
 	if err != nil || !found || original.ID != first.ID || original.DispatchState != "rejected" {
 		t.Fatal("durable lookup", original, found, err)
@@ -166,7 +166,7 @@ func TestIdempotencyPreservesEnvironmentAndLegacyCreate(t *testing.T) {
 	p := seedProject(t, db)
 	ctx := context.Background()
 	s := newService(db, WithEnvResolver(idempotencyEnv{}))
-	s.setEnqueue(func(string) error { return nil })
+	s.setEnqueue(func(string, string) error { return nil })
 	in := idempotentTrigger()
 	in.Branch = ""
 	r, err := s.Create(ctx, p, in)
@@ -187,7 +187,7 @@ func TestIdempotencyPreservesEnvironmentAndLegacyCreate(t *testing.T) {
 	if err != nil || legacy1.ID == legacy2.ID {
 		t.Fatal("legacy became idempotent", err)
 	}
-	s.setEnqueue(func(string) error { return ErrQueueFull })
+	s.setEnqueue(func(string, string) error { return ErrQueueFull })
 	if _, err := s.Create(ctx, p, in); !errors.Is(err, ErrQueueFull) {
 		t.Fatal(err)
 	}

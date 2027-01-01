@@ -19,5 +19,5 @@ func AuthorizeDiagnosis(ctx context.Context, service Service, id string) error {
 	return nil
 }
 func (s *service) AuthorizeDiagnosis(ctx context.Context, id string) error {
-	return tenancy.Check(ctx, s.db, "run.diagnose", "run", id)
+	return tenancy.Check(ctx, s.tenantDB(ctx), "run.diagnose", "run", id)
 }

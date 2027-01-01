@@ -200,7 +200,7 @@ func TestUnarmedExecutingClaimRetainsLocalExitEvidence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		readers := s.newActivityReaders(r.ID)
+		readers := s.newActivityReaders(context.Background(), r.ID)
 		// Deterministic ambiguous-COMMIT boundary: the database claim is durable,
 		// but the caller never receives success and therefore never arms a reader.
 		if err := s.claimRunActivity(ctx, r.ID); err != nil {
@@ -241,12 +241,12 @@ func TestUnarmedDuplicateCannotProveActiveWorkerExited(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		primary := s.newActivityReaders(r.ID)
+		primary := s.newActivityReaders(context.Background(), r.ID)
 		if err := s.claimRunActivity(ctx, r.ID); err != nil {
 			t.Fatal(err)
 		}
 		primary.arm()
-		duplicate := s.newActivityReaders(r.ID)
+		duplicate := s.newActivityReaders(context.Background(), r.ID)
 		duplicate.done()
 		expectActivity(t, st, r.ID, "executing", false)
 		maintenance := configstate.NewMaintenance(st.DB, &configstate.MaintenanceOptions{AuthorizeAdmin: func(context.Context, configstate.DBTX, string) error { return nil }})

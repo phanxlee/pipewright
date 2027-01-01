@@ -117,5 +117,5 @@ func (s *service) AuthorizeAction(ctx context.Context, projectID, action string)
 	if action != "pipeline.read" && action != "pipeline.edit" {
 		return tenancy.ErrForbidden
 	}
-	return tenancy.Check(ctx, s.db, action, "project", projectID)
+	return tenancy.Check(ctx, s.tenantDB(ctx), action, "project", projectID)
 }

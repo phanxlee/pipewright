@@ -90,7 +90,7 @@ func (w *RemoteWorkspace) cleanup(ctx context.Context) error {
 	s := w.service
 	var host, user, credentialID string
 	var port int
-	err := s.db.QueryRowContext(ctx, `SELECT host,port,`+store.Identifier(store.DialectOf(s.db), "user")+`,credential_id FROM servers WHERE id=?`, w.approved.Server.ID).Scan(&host, &port, &user, &credentialID)
+	err := s.tenantDB(ctx).QueryRowContext(ctx, `SELECT host,port,`+store.Identifier(store.DialectOf(s.tenantDB(ctx)), "user")+`,credential_id FROM servers WHERE id=?`, w.approved.Server.ID).Scan(&host, &port, &user, &credentialID)
 	a := w.approved.Server
 	if err != nil || host != a.Host || port != a.Port || user != a.User || credentialID != a.CredentialID {
 		return ErrTargetChanged

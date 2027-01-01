@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"net/http"
 	"strings"
 	"time"
@@ -80,7 +81,7 @@ func (s *deploymentRepoStore) list(ctx context.Context) ([]deploymentRepoRecord,
 	if s == nil {
 		return nil, errors.New("deployment repositories unavailable")
 	}
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.conn(ctx).QueryContext(ctx,
 		`SELECT `+deploymentRepoColumns+`
 		 FROM deployment_repositories d LEFT JOIN credentials c ON c.id = d.credential_id
 		 ORDER BY d.name, d.id`)
@@ -103,7 +104,7 @@ func (s *deploymentRepoStore) get(ctx context.Context, id string) (deploymentRep
 	if s == nil {
 		return deploymentRepoRecord{}, sql.ErrNoRows
 	}
-	row := s.db.QueryRowContext(ctx,
+	row := s.conn(ctx).QueryRowContext(ctx,
 		`SELECT `+deploymentRepoColumns+`
 		 FROM deployment_repositories d LEFT JOIN credentials c ON c.id = d.credential_id
 		 WHERE d.id = ?`, id)
@@ -131,7 +132,7 @@ func (s *deploymentRepoStore) create(ctx context.Context, in deploymentRepoInput
 	if rec.InsecureSkipTLS {
 		skipTLS = 1
 	}
-	_, err := s.db.ExecContext(ctx,
+	_, err := s.conn(ctx).ExecContext(ctx,
 		`INSERT INTO deployment_repositories (id, name, repo_url, default_branch, credential_id, app_user, insecure_skip_tls, created_at, updated_at)
 		 VALUES (?,?,?,?,?,?,?,?,?)`,
 		rec.ID, rec.Name, rec.RepoURL, rec.DefaultBranch, rec.CredentialID, rec.AppUser, skipTLS, rec.CreatedAt, rec.UpdatedAt)
@@ -157,7 +158,7 @@ func (s *deploymentRepoStore) update(ctx context.Context, id string, in deployme
 	if rec.InsecureSkipTLS {
 		skipTLS = 1
 	}
-	_, err = s.db.ExecContext(ctx,
+	_, err = s.conn(ctx).ExecContext(ctx,
 		`UPDATE deployment_repositories SET name=?, repo_url=?, default_branch=?, credential_id=?, app_user=?, insecure_skip_tls=?, updated_at=? WHERE id=?`,
 		rec.Name, rec.RepoURL, rec.DefaultBranch, rec.CredentialID, rec.AppUser, skipTLS, rec.UpdatedAt, id)
 	if err != nil {
@@ -167,7 +168,7 @@ func (s *deploymentRepoStore) update(ctx context.Context, id string, in deployme
 }
 
 func (s *deploymentRepoStore) delete(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM deployment_repositories WHERE id=?`, id)
+	res, err := s.conn(ctx).ExecContext(ctx, `DELETE FROM deployment_repositories WHERE id=?`, id)
 	if err != nil {
 		return err
 	}
@@ -183,7 +184,7 @@ func (s *deploymentRepoStore) exists(ctx context.Context, id string) (bool, erro
 		return false, nil
 	}
 	var one int
-	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM deployment_repositories WHERE id=?`, id).Scan(&one)
+	err := s.conn(ctx).QueryRowContext(ctx, `SELECT 1 FROM deployment_repositories WHERE id=?`, id).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -633,4 +634,11 @@ func makeDeploymentRepoBlobHandler(d deploymentRepoReaderDeps) http.HandlerFunc 
 			Truncated: blob.Truncated, Content: blob.Content, Commit: blob.CommitSHA,
 		})
 	}
+}
+
+// conn resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *deploymentRepoStore) conn(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
 }

@@ -32,7 +32,7 @@ func RetryAdapters(svc Service) (runretry.ChildCreator, runretry.Dispatch) {
 		if err != nil {
 			return err
 		}
-		_, err = configstate.AcquireActivityTx(ctx, q, s.db, configstate.Activity{ID: in.ID, ProjectID: in.ProjectID, RunID: in.ID, OwnerEpoch: s.activityOwner, Kind: "run", Phase: "queued"})
+		_, err = configstate.AcquireActivityTx(ctx, q, s.tenantDB(ctx), configstate.Activity{ID: in.ID, ProjectID: in.ProjectID, RunID: in.ID, OwnerEpoch: s.activityOwner, Kind: "run", Phase: "queued"})
 		return err
 	}
 	dispatch := func(ctx context.Context, id string) error {
@@ -45,7 +45,7 @@ func RetryAdapters(svc Service) (runretry.ChildCreator, runretry.Dispatch) {
 		if fn == nil {
 			return runretry.NewDispatchRejected(ErrPoolStopped)
 		}
-		if err := fn(id); err != nil {
+		if err := fn(id, tenantOwner(ctx)); err != nil {
 			if err == ErrQueueFull || err == ErrPoolStopped {
 				return runretry.NewDispatchRejected(err)
 			}
@@ -64,7 +64,7 @@ func RejectRetryQueued(svc Service) func(context.Context, string) error {
 		return nil
 	}
 	return func(ctx context.Context, id string) error {
-		return configstate.WithWriteTxContext(ctx, s.db, func(tx context.Context, q configstate.DBTX) error {
+		return configstate.WithWriteTxContext(ctx, s.tenantDB(ctx), func(tx context.Context, q configstate.DBTX) error {
 			if _, err := s.lockRunProject(tx, q, id); err != nil {
 				return err
 			}

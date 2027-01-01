@@ -33,6 +33,13 @@ func configHTTPFixture(t *testing.T) (*configFixture, any, http.Handler, *auth.S
 	db := storetest.OpenDB(t)
 	ctx := context.Background()
 	projectID := "config-project"
+	stamp := time.Now().UTC().Format(time.RFC3339)
+	if _, err := db.Exec(`INSERT INTO credentials(id,name,type,scope,ciphertext,masked_value,created_at,updated_at) VALUES('config-fixture-cred','fixture token','git_token','','x','****',?,?)`, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO projects(id,name,repo_url,credential_id,created_at,updated_at) VALUES(?,'config fixture','https://git.invalid/repo','config-fixture-cred',?,?)`, projectID, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
 	if err := configstate.EnsureProject(ctx, db, db, projectID); err != nil {
 		t.Fatal(err)
 	}
@@ -41,10 +48,6 @@ func configHTTPFixture(t *testing.T) (*configFixture, any, http.Handler, *auth.S
 	ss := auth.NewSessionStore(db)
 	sess, err := ss.Create()
 	if err != nil {
-		t.Fatal(err)
-	}
-	stamp := time.Now().UTC().Format(time.RFC3339)
-	if _, err := db.Exec(`INSERT INTO admin_user(id,username,password_hash,created_at,updated_at) VALUES (1,'fixture-admin','test-hash',?,?)`, stamp, stamp); err != nil {
 		t.Fatal(err)
 	}
 	admin := New(testWebFSAuth(), configSessionAuth{store: ss}, WithRuns(runs, nil))

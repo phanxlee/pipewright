@@ -67,7 +67,7 @@ func (s *service) Capture(ctx context.Context, id string) (ConnectionSnapshot, e
 		return ConnectionSnapshot{}, err
 	}
 	var ciphertext []byte
-	if err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx, "SELECT ciphertext FROM credentials WHERE id = ?", server.CredentialID).Scan(&ciphertext); err != nil {
+	if err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx, "SELECT ciphertext FROM credentials WHERE id = ?", server.CredentialID).Scan(&ciphertext); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ConnectionSnapshot{}, ErrCredentialNotFound
 		}
@@ -75,7 +75,7 @@ func (s *service) Capture(ctx context.Context, id string) (ConnectionSnapshot, e
 	}
 	digest := sha256.Sum256(ciphertext)
 	snapshot := ConnectionSnapshot{Server: *server, CredentialVersion: hex.EncodeToString(digest[:])}
-	on, err := tenancy.Enabled(ctx, s.db)
+	on, err := tenancy.Enabled(ctx, s.tenantDB(ctx))
 	if err != nil {
 		return ConnectionSnapshot{}, err
 	}
@@ -144,7 +144,7 @@ func (s *service) AuthorizePinned(ctx context.Context, approved ConnectionSnapsh
 	if err := tenancy.VerifyExecution(ctx); err != nil {
 		return err
 	}
-	if err := tenancy.Check(ctx, s.db, "server.use", "server", approved.Server.ID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "server.use", "server", approved.Server.ID); err != nil {
 		return err
 	}
 	if err := vault.AuthorizeUse(ctx, s.vault, approved.Server.CredentialID); err != nil {
@@ -178,7 +178,7 @@ func (s *service) withPinnedCredential(ctx context.Context, approved ConnectionS
 		return ErrVaultUnconfigured
 	}
 	var sealed []byte
-	err := s.db.QueryRowContext(ctx, "SELECT ciphertext FROM credentials WHERE id = ?", approved.Server.CredentialID).Scan(&sealed)
+	err := s.tenantDB(ctx).QueryRowContext(ctx, "SELECT ciphertext FROM credentials WHERE id = ?", approved.Server.CredentialID).Scan(&sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrCredentialNotFound
 	}

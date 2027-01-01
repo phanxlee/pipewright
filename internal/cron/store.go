@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/huangchengsir/pipewright/internal/configstate"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"strings"
 	"time"
 
@@ -60,7 +61,7 @@ func (s *service) get(ctx context.Context, projectID string) (*Config, error) {
 		expr, branch, updated string
 		enabled               int
 	)
-	err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT expression, branch, enabled, updated_at FROM project_crons WHERE project_id = ?`,
 		projectID,
 	).Scan(&expr, &branch, &enabled, &updated)
@@ -92,9 +93,9 @@ func (s *service) save(ctx context.Context, projectID string, in SaveInput) (*Co
 	if in.Enabled {
 		enabled = 1
 	}
-	err := configstate.MutateProject(ctx, s.db, projectID, func(txctx context.Context, q configstate.DBTX) error {
+	err := configstate.MutateProject(ctx, s.tenantDB(ctx), projectID, func(txctx context.Context, q configstate.DBTX) error {
 		_, writeErr := q.ExecContext(txctx,
-			store.InsertSQL(store.DialectOf(s.db), "project_crons",
+			store.InsertSQL(store.DialectOf(s.tenantDB(ctx)), "project_crons",
 				[]string{"project_id", "expression", "branch", "enabled", "created_at", "updated_at"}, []string{"?", "?", "?", "?", "?", "?"},
 				[]string{"project_id"}, []string{"expression", "branch", "enabled", "updated_at"}),
 			projectID, expr, branch, enabled, now, now,
@@ -115,7 +116,7 @@ func (s *service) save(ctx context.Context, projectID string, in SaveInput) (*Co
 
 // ListEnabled 实现 Store:返回所有启用且表达式非空的定时配置(供调度器扫描)。
 func (s *service) ListEnabled(ctx context.Context) ([]Entry, error) {
-	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
+	rows, err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryContext(ctx,
 		`SELECT project_id, expression, branch FROM project_crons WHERE enabled = 1 AND expression <> ''`)
 	if err != nil {
 		return nil, fmt.Errorf("cron: list enabled: %w", err)
@@ -135,3 +136,10 @@ func (s *service) ListEnabled(ctx context.Context) ([]Entry, error) {
 
 // isForeignKeyErr 判定是否为外键约束失败(项目不存在)。
 func isForeignKeyErr(err error) bool { return store.IsForeignKeyErr(err) }
+
+// tenantDB resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *service) tenantDB(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
+}

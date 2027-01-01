@@ -74,7 +74,7 @@ func (s *service) completeRetryAttempt(id string) {
 	// authenticated detail reads after the initiator's session has ended.
 	var status string
 	var started sql.NullString
-	err = s.db.QueryRowContext(ctx, `SELECT status,started_at FROM pipeline_runs WHERE id=?`, id).Scan(&status, &started)
+	err = s.tenantDB(ctx).QueryRowContext(ctx, `SELECT status,started_at FROM pipeline_runs WHERE id=?`, id).Scan(&status, &started)
 	if err != nil || !IsTerminal(status) {
 		return
 	}

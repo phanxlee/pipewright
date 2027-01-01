@@ -73,6 +73,8 @@ Content-Type: application/json
 
 | 字段 | 说明 |
 |---|---|
+| `username` | **多租户路由字段**：指定该投递按哪个用户的库匹配触发配置。见下方"多租户路由" |
+| `user_name` | 同 `username` 的别名（GitLab 原生载荷即含此字段，值为 GitLab 用户名；与平台用户名一致时可直接路由） |
 | `ref` | 引用名：分支为 `refs/heads/<branch>`，标签为 `refs/tags/<tag>`；用于匹配触发配置的“分支/标签”映射 |
 | `after` | 推送后的提交 SHA；删除分支/标签时为全 0 |
 | `checkout_sha` | 实际检出的提交 SHA；tag 事件优先使用该字段 |
@@ -122,6 +124,29 @@ Tag Push 事件建议同时提供 `ref` 和 `checkout_sha`（或 `after`）：
 - 删除分支或标签时 `after` 为 40 个 `0`，平台会返回 `ignored: "deleted_ref"`，不会创建运行。
 - 路径过滤只在 `commits` 中存在文件列表时生效；没有文件列表时按“无法获取改动文件”放行，不阻止触发。
 - Tag / Release 事件的运行分支使用项目默认分支（如 `main`），标签名写入运行的 `trigger.tag`，用于 `${TAG}` 等变量。
+
+### 3.1 多租户路由（username 字段）
+
+多用户（多租户）部署下，触发配置保存在每个用户自己的数据库中。调用方在请求体 JSON
+顶层携带 `username`（或 `user_name`）字段，平台据此直接路由到该用户的库并匹配其触发
+配置，**无需遍历所有用户库**：
+
+```json
+{
+  "username": "alice",
+  "ref": "refs/heads/main",
+  "after": "c8e423a97fb5b86cfc0a25232bb37363041e7548"
+}
+```
+
+路由规则：
+
+- `username` 合法且对应用户库存在 → 在该用户库内定位端点、验签、匹配并创建运行。
+- 缺失 `username` 或非法（如含路径分隔符）→ 按主库匹配；legacy 单管理员部署无需该字段。
+- 仅凭 `username` 选中库并不能创建运行：目标库内的 webhook 端点仍需验签通过（401 语义不变），
+  且分支/标签映射仍需命中；`DEBUG=1` 日志会输出 `tenant="<username>"` 便于排查。
+- GitLab 原生推送载荷自带 `user_name`（GitLab 用户名）；若与平台用户名一致即可直接路由，
+  无需改造推送模板。
 
 ## 4. 触发匹配规则
 

@@ -191,7 +191,7 @@ func (s *service) ListHistory(ctx context.Context, projectID string, before int6
 		limit = 20
 	}
 	page := HistoryPage{Versions: []HistoryVersion{}}
-	err := configstate.WithReadTxContext(ctx, s.db, func(ctx context.Context, q configstate.DBTX) error {
+	err := configstate.WithReadTxContext(ctx, s.tenantDB(ctx), func(ctx context.Context, q configstate.DBTX) error {
 		current, err := s.historyAccess(ctx, q, projectID, "pipeline.read")
 		if err != nil {
 			return err
@@ -204,7 +204,7 @@ func (s *service) ListHistory(ctx context.Context, projectID string, before int6
 			args = append(args, before)
 		}
 		// SQLite and MySQL use LIMIT while PostgreSQL uses standard pagination.
-		query += " ORDER BY version_seq DESC" + store.Limit(store.DialectOf(s.db), strconv.Itoa(limit+1))
+		query += " ORDER BY version_seq DESC" + store.Limit(store.DialectOf(s.tenantDB(ctx)), strconv.Itoa(limit+1))
 		rows, err := q.QueryContext(ctx, query, args...)
 		if err != nil {
 			return err
@@ -225,14 +225,14 @@ func (s *service) ListHistory(ctx context.Context, projectID string, before int6
 		return rows.Err()
 	})
 	if err == nil {
-		err = tenancy.Check(ctx, s.db, "pipeline.read", "project", projectID)
+		err = tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.read", "project", projectID)
 	}
 	return page, err
 }
 
 func (s *service) GetHistory(ctx context.Context, projectID, versionID string) (HistoryDetail, error) {
 	var detail HistoryDetail
-	err := configstate.WithReadTxContext(ctx, s.db, func(ctx context.Context, q configstate.DBTX) error {
+	err := configstate.WithReadTxContext(ctx, s.tenantDB(ctx), func(ctx context.Context, q configstate.DBTX) error {
 		current, err := s.historyAccess(ctx, q, projectID, "pipeline.read")
 		if err != nil {
 			return err
@@ -240,7 +240,7 @@ func (s *service) GetHistory(ctx context.Context, projectID, versionID string) (
 		return s.loadHistoryDetail(ctx, q, projectID, versionID, current, &detail)
 	})
 	if err == nil {
-		err = tenancy.Check(ctx, s.db, "pipeline.read", "project", projectID)
+		err = tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.read", "project", projectID)
 	}
 	return detail, err
 }
@@ -276,13 +276,13 @@ func (s *service) loadHistoryDetail(ctx context.Context, q configstate.DBTX, pro
 		if err != nil {
 			return err
 		}
-		detail.DraftAvailable = safeHistoricalDraft(spec, currentConfig.Spec) && authorizeConfigReferences(ctx, s.db, spec) == nil
+		detail.DraftAvailable = safeHistoricalDraft(spec, currentConfig.Spec) && authorizeConfigReferences(ctx, s.tenantDB(ctx), spec) == nil
 	}
 	return nil
 }
 
 func (s *service) historyAccess(ctx context.Context, q configstate.DBTX, projectID, action string) (string, error) {
-	if err := tenancy.Check(ctx, s.db, action, "project", projectID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), action, "project", projectID); err != nil {
 		return "", err
 	}
 	var current sql.NullString
@@ -323,7 +323,7 @@ func (s *service) openHistorySpec(sealed []byte, projectID, versionID string) (S
 func (s *service) HistoryDraft(ctx context.Context, projectID, versionID string) (*Config, int64, error) {
 	var draft *Config
 	var revision int64
-	err := configstate.WithReadTxContext(ctx, s.db, func(ctx context.Context, q configstate.DBTX) error {
+	err := configstate.WithReadTxContext(ctx, s.tenantDB(ctx), func(ctx context.Context, q configstate.DBTX) error {
 		if _, err := s.historyAccess(ctx, q, projectID, "pipeline.read"); err != nil {
 			return err
 		}
@@ -343,7 +343,7 @@ func (s *service) HistoryDraft(ctx context.Context, projectID, versionID string)
 		if !ok {
 			return ErrHistoryDraftUnavailable
 		}
-		if err := authorizeConfigReferences(ctx, s.db, spec); err != nil {
+		if err := authorizeConfigReferences(ctx, s.tenantDB(ctx), spec); err != nil {
 			return err
 		}
 		current, err := s.load(ctx, projectID)
@@ -373,11 +373,11 @@ func (s *service) HistoryDraft(ctx context.Context, projectID, versionID string)
 	}
 	// Authorization may have changed after reading the encrypted snapshot.
 	// Recheck the complete scope before returning editable configuration.
-	err = configstate.WithReadTxContext(ctx, s.db, func(ctx context.Context, q configstate.DBTX) error {
+	err = configstate.WithReadTxContext(ctx, s.tenantDB(ctx), func(ctx context.Context, q configstate.DBTX) error {
 		if _, err := s.historyAccess(ctx, q, projectID, "pipeline.read"); err != nil {
 			return err
 		}
-		if err := tenancy.Check(ctx, s.db, "pipeline.edit", "project", projectID); err != nil {
+		if err := tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.edit", "project", projectID); err != nil {
 			return err
 		}
 		now, err := configstate.ReadRevision(ctx, q, projectID)
@@ -387,7 +387,7 @@ func (s *service) HistoryDraft(ctx context.Context, projectID, versionID string)
 		if now != revision {
 			return ErrHistoryDraftUnavailable
 		}
-		return authorizeConfigReferences(ctx, s.db, draft.Spec)
+		return authorizeConfigReferences(ctx, s.tenantDB(ctx), draft.Spec)
 	})
 	if err != nil {
 		return nil, 0, err

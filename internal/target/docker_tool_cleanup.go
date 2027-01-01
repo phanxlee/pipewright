@@ -60,8 +60,8 @@ func (c *DockerToolCleanup) Docker(ctx context.Context, args []string, input []b
 	pinned := c.snapshot.Server
 	var host, user, credentialID string
 	var port int
-	query := "SELECT host,port," + store.Identifier(store.DialectOf(s.db), "user") + ",credential_id FROM servers WHERE id=?"
-	if err := s.db.QueryRowContext(ctx, query, pinned.ID).Scan(&host, &port, &user, &credentialID); err != nil ||
+	query := "SELECT host,port," + store.Identifier(store.DialectOf(s.tenantDB(ctx)), "user") + ",credential_id FROM servers WHERE id=?"
+	if err := s.tenantDB(ctx).QueryRowContext(ctx, query, pinned.ID).Scan(&host, &port, &user, &credentialID); err != nil ||
 		host != pinned.Host || port != pinned.Port || user != pinned.User || credentialID != pinned.CredentialID {
 		return nil, ErrTargetChanged
 	}

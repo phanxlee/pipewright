@@ -49,6 +49,7 @@ import (
 	"github.com/huangchengsir/pipewright/internal/runner"
 	"github.com/huangchengsir/pipewright/internal/target"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"github.com/huangchengsir/pipewright/internal/terminalhttp"
 	"github.com/huangchengsir/pipewright/internal/trigger"
 	"github.com/huangchengsir/pipewright/internal/vault"
@@ -88,6 +89,7 @@ type options struct {
 	platformLogin          *authlogin.Service
 	selfUpdate             *selfupdate.Service
 	configDB               *sql.DB
+	tenantDB               *tenantdb.Registry
 	terminalHTTP           *terminalhttp.Manager
 	opsChat                *opschat.Service
 	onboarding             onboardingStatusReader
@@ -364,6 +366,12 @@ func WithDeploymentRepos(db *sql.DB) Option {
 	return func(o *options) { o.deploymentReposDB = db }
 }
 
+// WithConfigDB 注入主库连接,供概览页读取全局访问控制范围(tenancy.WithDashboardScope)。
+// 该连接曾是 MCP 配置管理装配的一部分;MCP 移除后必须显式注入,否则概览页 503。
+func WithConfigDB(db *sql.DB) Option {
+	return func(o *options) { o.configDB = db }
+}
+
 // WithDeploy 注入部署执行服务(Story 4.2;internal/deploy,FR-10),挂载
 // POST /api/runs/{id}/deploy 路由(认证 + CSRF;本期同步执行返回最终 targets)。
 // 经 target.Exec 把产物按 type 部署到目标机(命令 array 化,AC-SEC-02);输出/message 绝无明文密钥。
@@ -466,7 +474,7 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 
 	// Webhook 接收(公开入口,Story 3.2):豁免 requireAuth + CSRF,靠签名校验。
 	// 必须在受保护 /api 组之外注册;限请求体大小在 handler 内(MaxBytesReader)。
-	r.Post("/api/webhooks/{token}", makeWebhookHandler(o.receiver))
+	r.Post("/api/webhooks/{token}", makeWebhookHandler(o.receiver, o.tenantDB))
 
 	// 从通知直接审批(公开入口,SECURITY-SENSITIVE):豁免 requireAuth + CSRF——token(HMAC+过期+
 	// 常量时间比较)即认证。GET 仅渲染确认页(无副作用,防 IM 预取自动放行);POST 才解析门。
@@ -486,6 +494,9 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 			ar.Use(updateAdmissionMiddleware(o.selfUpdate))
 		} else if o.databaseMigration != nil {
 			ar.Use(workAdmissionMiddleware(o.databaseMigration.Admit))
+		}
+		if o.tenantDB != nil {
+			ar.Use(tenantDBMiddleware(o.tenantDB))
 		}
 		mountDatabaseMigration(ar, o.databaseMigration)
 		mountPlatformAccount(ar, o.platformLogin, svc, o.audit)
@@ -718,7 +729,7 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		// GET 过 auth;PUT/test 为写方法,过 auth + CSRF。apiKey 加密入库、响应仅掩码。
 		aiSvc := o.aiSettings
 		ar.Get("/settings/ai", makeGetAISettingsHandler(aiSvc))
-		ar.Put("/settings/ai", makeSaveAISettingsHandler(aiSvc))
+		ar.Put("/settings/ai", requireGlobalAdmin(makeSaveAISettingsHandler(aiSvc)))
 		ar.Post("/settings/ai/test", makeTestAISettingsHandler(aiSvc))
 		ar.Post("/settings/ai/models", makeAIModelsHandler(aiSvc))
 
@@ -916,7 +927,7 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		nf := o.notifications
 		// 通知全局配置(外发通知默认文案语言)。
 		ar.Get("/notifications/config", makeGetNotifyConfigHandler(nf))
-		ar.Put("/notifications/config", makeSetNotifyConfigHandler(nf))
+		ar.Put("/notifications/config", requireGlobalAdmin(makeSetNotifyConfigHandler(nf)))
 
 		// 运行数据保留策略(全局)。GET 过 auth;PUT 写方法过 auth + CSRF。
 		ar.Get("/retention/config", makeGetRetentionConfigHandler(o.retention))
@@ -924,25 +935,25 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 
 		ar.Get("/notifications/channel-options", makeChannelOptionsHandler(nf))
 		ar.Get("/notifications/channels", makeListChannelsHandler(nf))
-		ar.Post("/notifications/channels", makeCreateChannelHandler(nf))
+		ar.Post("/notifications/channels", requireGlobalAdmin(makeCreateChannelHandler(nf)))
 		ar.Get("/notifications/channels/{id}", makeGetChannelHandler(nf))
-		ar.Put("/notifications/channels/{id}", makeUpdateChannelHandler(nf))
-		ar.Delete("/notifications/channels/{id}", makeDeleteChannelHandler(nf))
-		ar.Post("/notifications/channels/{id}/test", makeTestChannelHandler(nf))
+		ar.Put("/notifications/channels/{id}", requireGlobalAdmin(makeUpdateChannelHandler(nf)))
+		ar.Delete("/notifications/channels/{id}", requireGlobalAdmin(makeDeleteChannelHandler(nf)))
+		ar.Post("/notifications/channels/{id}/test", requireGlobalAdmin(makeTestChannelHandler(nf)))
 
 		// 通知事件路由(Story 5.2;FR-20)。复用同一 notify.Service。「事件 → 渠道」映射:
 		// GET(列表)过 auth;POST/DELETE 为写方法,过 auth + CSRF。未配置路由的事件不发送。
 		ar.Get("/notifications/routes", makeListRoutesHandler(nf))
-		ar.Post("/notifications/routes", makeCreateRouteHandler(nf))
-		ar.Delete("/notifications/routes/{id}", makeDeleteRouteHandler(nf))
+		ar.Post("/notifications/routes", requireGlobalAdmin(makeCreateRouteHandler(nf)))
+		ar.Delete("/notifications/routes/{id}", requireGlobalAdmin(makeDeleteRouteHandler(nf)))
 
 		// 通知模板(Story 5.3;FR-21)。复用同一 notify.Service。「事件(可选按渠道)→ 标题/正文
 		// 模板」:渲染纯文本替换占位(无 RCE);未配模板的事件 → 平台默认文案(5-2 行为不变)。
 		// GET(列表)过 auth;POST/PUT/DELETE 为写方法,过 auth + CSRF。
 		ar.Get("/notifications/templates", makeListTemplatesHandler(nf))
-		ar.Post("/notifications/templates", makeCreateTemplateHandler(nf))
-		ar.Put("/notifications/templates/{id}", makeUpdateTemplateHandler(nf))
-		ar.Delete("/notifications/templates/{id}", makeDeleteTemplateHandler(nf))
+		ar.Post("/notifications/templates", requireGlobalAdmin(makeCreateTemplateHandler(nf)))
+		ar.Put("/notifications/templates/{id}", requireGlobalAdmin(makeUpdateTemplateHandler(nf)))
+		ar.Delete("/notifications/templates/{id}", requireGlobalAdmin(makeDeleteTemplateHandler(nf)))
 
 		// 可配置异常检测与告警(Story 6.5;FR-23)。an 为 nil 时 handler 返回 503。
 		// 规则 CRUD + 立即检测 + 告警列表;检测复用 6-1 指标采集(metricsCollector 适配
@@ -968,7 +979,7 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		// 字面段 apps 优先于 {provider},/oauth/{provider}/authorize 不会被 /oauth/apps 吞。
 		oa := o.oauth
 		ar.Get("/oauth/apps", makeListOAuthAppsHandler(oa))
-		ar.Put("/oauth/apps/{provider}", makeSaveOAuthAppHandler(oa))
+		ar.Put("/oauth/apps/{provider}", requireGlobalAdmin(makeSaveOAuthAppHandler(oa)))
 		ar.Get("/oauth/{provider}/authorize", makeOAuthAuthorizeHandler(oa))
 		ar.Get("/oauth/{provider}/callback", makeOAuthCallbackHandler(oa, v, aud))
 		ar.Post("/credentials/{id}/oauth/reconnect", makeOAuthReconnectHandler(oa, aud))
@@ -1072,6 +1083,51 @@ func requireAuth(svc auth.Authenticator, next http.Handler) http.Handler {
 }
 
 // sessionFromContext 从已认证的 context 取 Session。
+func tenantDBMiddleware(registry *tenantdb.Registry) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sess, ok := sessionFromContext(r.Context())
+			// Only multi-tenant sessions select a tenant database. Legacy
+			// single-administrator sessions (and unauthenticated automation
+			// endpoints) keep using the master/global database.
+			if ok && sess != nil && sess.MultiTenant {
+				username := sess.Username
+				// Instance administrators may act as another user from the
+				// dashboard; without a target they stay on the master database.
+				if sess.InstanceAdmin {
+					if target := strings.TrimSpace(r.Header.Get("X-Pipewright-Tenant-User")); target != "" && tenantdb.ValidateUsername(target) == nil {
+						username = target
+					} else {
+						username = ""
+					}
+				}
+				if username != "" && tenantdb.ValidateUsername(username) == nil {
+					r = r.WithContext(tenantdb.WithStore(r.Context(), tenantdb.NewStore(registry, username)))
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// requireGlobalAdmin protects configuration that is shared by all users. In
+// legacy single-administrator mode the authenticated session remains the
+// administrator; in multi-tenant mode only instance administrators may write.
+func requireGlobalAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sess, ok := sessionFromContext(r.Context())
+		if !ok || sess == nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "请先登录")
+			return
+		}
+		if sess.MultiTenant && !sess.InstanceAdmin {
+			writeError(w, http.StatusForbidden, "access_denied", "全局配置仅允许管理员修改")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func sessionFromContext(ctx context.Context) (*auth.Session, bool) {
 	sess, ok := ctx.Value(contextKeySession).(*auth.Session)
 	return sess, ok

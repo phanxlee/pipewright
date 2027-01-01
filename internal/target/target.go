@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"io"
 	"regexp"
 	"strings"
@@ -385,7 +386,7 @@ type StackManagersUpdater interface {
 // SetStackManagers 写入服务器表 stack_managers 字段(host:L|F:R|U,...)。
 func (s *service) SetStackManagers(ctx context.Context, id, managers string) error {
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	res, err := configstate.Queryer(ctx, s.db).ExecContext(ctx,
+	res, err := configstate.Queryer(ctx, s.tenantDB(ctx)).ExecContext(ctx,
 		`UPDATE servers SET stack_managers = ?, updated_at = ? WHERE id = ?`, managers, nowStr, id)
 	if err != nil {
 		return fmt.Errorf("target: update stack managers: %w", err)
@@ -447,17 +448,17 @@ func (s *service) create(ctx context.Context, in CreateInput) (*Server, error) {
 	}
 
 	id := uuid.NewString()
-	if err := tenancy.CheckNew(ctx, s.db, "server.create", "server", id); err != nil {
+	if err := tenancy.CheckNew(ctx, s.tenantDB(ctx), "server.create", "server", id); err != nil {
 		return nil, err
 	}
-	if err := tenancy.Check(ctx, s.db, "credential.use", "credential", in.CredentialID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "credential.use", "credential", in.CredentialID); err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339)
 
-	_, err = configstate.Queryer(ctx, s.db).ExecContext(ctx,
-		`INSERT INTO servers (id, name, host, hosts, port, `+store.Identifier(store.DialectOf(s.db), "user")+`, credential_id, server_type, app_user, show_in_stack_api, created_at, updated_at)
+	_, err = configstate.Queryer(ctx, s.tenantDB(ctx)).ExecContext(ctx,
+		`INSERT INTO servers (id, name, host, hosts, port, `+store.Identifier(store.DialectOf(s.tenantDB(ctx)), "user")+`, credential_id, server_type, app_user, show_in_stack_api, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, in.Name, host, marshalServerHosts(hosts), port, in.User, in.CredentialID, serverType, in.AppUser, showInStackAPI, nowStr, nowStr,
 	)
@@ -467,7 +468,7 @@ func (s *service) create(ctx context.Context, in CreateInput) (*Server, error) {
 		}
 		return nil, fmt.Errorf("target: insert: %w", err)
 	}
-	if err := tenancy.RecordOwnership(ctx, s.db, "server", id, ""); err != nil {
+	if err := tenancy.RecordOwnership(ctx, s.tenantDB(ctx), "server", id, ""); err != nil {
 		return nil, err
 	}
 	return s.Get(ctx, id)
@@ -477,12 +478,12 @@ func (s *service) List(ctx context.Context) ([]*Server, error) {
 	return s.listAction(ctx, "server.inspect")
 }
 func (s *service) listAction(ctx context.Context, action string) ([]*Server, error) {
-	predicate, err := tenancy.QueryPredicate(ctx, s.db, action, "s.id")
+	predicate, err := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), action, "s.id")
 	if err != nil {
 		return nil, err
 	}
-	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
-		`SELECT s.id, s.name, s.host, s.hosts, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user, s.show_in_stack_api, s.stack_managers,
+	rows, err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryContext(ctx,
+		`SELECT s.id, s.name, s.host, s.hosts, s.port, s.`+store.Identifier(store.DialectOf(s.tenantDB(ctx)), "user")+`, s.credential_id, s.server_type, s.app_user, s.show_in_stack_api, s.stack_managers,
 		        COALESCE(c.name, ''), s.created_at, s.updated_at
 		 FROM servers s
 		 LEFT JOIN credentials c ON c.id = s.credential_id
@@ -511,13 +512,13 @@ func (s *service) Get(ctx context.Context, id string) (*Server, error) {
 	return s.getAction(ctx, "server.inspect", id)
 }
 func (s *service) getAction(ctx context.Context, action, id string) (*Server, error) {
-	predicate, err := tenancy.QueryPredicate(ctx, s.db, action, "s.id")
+	predicate, err := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), action, "s.id")
 	if err != nil {
 		return nil, err
 	}
 	args := append([]any{id}, predicate.Args...)
-	row := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
-		`SELECT s.id, s.name, s.host, s.hosts, s.port, s.`+store.Identifier(store.DialectOf(s.db), "user")+`, s.credential_id, s.server_type, s.app_user, s.show_in_stack_api, s.stack_managers,
+	row := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
+		`SELECT s.id, s.name, s.host, s.hosts, s.port, s.`+store.Identifier(store.DialectOf(s.tenantDB(ctx)), "user")+`, s.credential_id, s.server_type, s.app_user, s.show_in_stack_api, s.stack_managers,
 		        COALESCE(c.name, ''), s.created_at, s.updated_at
 		 FROM servers s
 		 LEFT JOIN credentials c ON c.id = s.credential_id
@@ -534,15 +535,15 @@ func (s *service) getAction(ctx context.Context, action, id string) (*Server, er
 }
 
 func (s *service) update(ctx context.Context, id string, in UpdateInput) (*Server, error) {
-	if err := tenancy.Check(ctx, s.db, "server.edit", "server", id); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "server.edit", "server", id); err != nil {
 		return nil, err
 	}
 	// 先取当前行。
 	var name, host, hostsRaw, user, credentialID, serverType, appUser string
 	var port int
 	var showInStackAPI bool
-	err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
-		`SELECT name, host, hosts, port, `+store.Identifier(store.DialectOf(s.db), "user")+`, credential_id, server_type, app_user, show_in_stack_api FROM servers WHERE id = ?`, id,
+	err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
+		`SELECT name, host, hosts, port, `+store.Identifier(store.DialectOf(s.tenantDB(ctx)), "user")+`, credential_id, server_type, app_user, show_in_stack_api FROM servers WHERE id = ?`, id,
 	).Scan(&name, &host, &hostsRaw, &port, &user, &credentialID, &serverType, &appUser, &showInStackAPI)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -612,12 +613,12 @@ func (s *service) update(ctx context.Context, id string, in UpdateInput) (*Serve
 		return nil, ErrInvalidPrimaryHost
 	}
 
-	if err := tenancy.Check(ctx, s.db, "credential.use", "credential", credentialID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "credential.use", "credential", credentialID); err != nil {
 		return nil, err
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	_, err = configstate.Queryer(ctx, s.db).ExecContext(ctx,
-		`UPDATE servers SET name = ?, host = ?, hosts = ?, port = ?, `+store.Identifier(store.DialectOf(s.db), "user")+` = ?, credential_id = ?, server_type = ?, app_user = ?, show_in_stack_api = ?, updated_at = ? WHERE id = ?`,
+	_, err = configstate.Queryer(ctx, s.tenantDB(ctx)).ExecContext(ctx,
+		`UPDATE servers SET name = ?, host = ?, hosts = ?, port = ?, `+store.Identifier(store.DialectOf(s.tenantDB(ctx)), "user")+` = ?, credential_id = ?, server_type = ?, app_user = ?, show_in_stack_api = ?, updated_at = ? WHERE id = ?`,
 		name, host, marshalServerHosts(hosts), port, user, credentialID, serverType, appUser, showInStackAPI, nowStr, id,
 	)
 	if err != nil {
@@ -630,10 +631,10 @@ func (s *service) update(ctx context.Context, id string, in UpdateInput) (*Serve
 }
 
 func (s *service) delete(ctx context.Context, id string) error {
-	if err := tenancy.Check(ctx, s.db, "server.delete", "server", id); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "server.delete", "server", id); err != nil {
 		return err
 	}
-	res, err := configstate.Queryer(ctx, s.db).ExecContext(ctx, `DELETE FROM servers WHERE id = ?`, id)
+	res, err := configstate.Queryer(ctx, s.tenantDB(ctx)).ExecContext(ctx, `DELETE FROM servers WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("target: delete: %w", err)
 	}
@@ -641,7 +642,7 @@ func (s *service) delete(ctx context.Context, id string) error {
 	if n == 0 {
 		return ErrNotFound
 	}
-	_, err = configstate.Queryer(ctx, s.db).ExecContext(ctx, `DELETE FROM access_ownership WHERE resource_kind='server' AND resource_id=?`, id)
+	_, err = configstate.Queryer(ctx, s.tenantDB(ctx)).ExecContext(ctx, `DELETE FROM access_ownership WHERE resource_kind='server' AND resource_id=?`, id)
 	return err
 }
 
@@ -682,7 +683,7 @@ func (s *service) Exec(ctx context.Context, serverID string, cmd []string) (*Exe
 	if err := tenancy.VerifyExecution(ctx); err != nil {
 		return nil, err
 	}
-	if err := tenancy.Check(ctx, s.db, "server.use", "server", serverID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "server.use", "server", serverID); err != nil {
 		return nil, err
 	}
 	if len(cmd) == 0 {
@@ -760,7 +761,7 @@ func (s *service) execStdinHost(ctx context.Context, serverID, host string, cmd 
 	if err := tenancy.VerifyExecution(ctx); err != nil {
 		return nil, err
 	}
-	if err := tenancy.Check(ctx, s.db, "server.use", "server", serverID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "server.use", "server", serverID); err != nil {
 		return nil, err
 	}
 	if len(cmd) == 0 {
@@ -827,7 +828,7 @@ func (s *service) Upload(ctx context.Context, serverID string, content io.Reader
 	if err := tenancy.VerifyExecution(ctx); err != nil {
 		return err
 	}
-	if err := tenancy.Check(ctx, s.db, "server.use", "server", serverID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "server.use", "server", serverID); err != nil {
 		return err
 	}
 	if content == nil {
@@ -898,7 +899,7 @@ func (s *service) ExecStream(ctx context.Context, serverID string, cmd []string)
 	if err := tenancy.VerifyExecution(ctx); err != nil {
 		return nil, err
 	}
-	if err := tenancy.Check(ctx, s.db, "server.use", "server", serverID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "server.use", "server", serverID); err != nil {
 		return nil, err
 	}
 	if len(cmd) == 0 {
@@ -964,10 +965,10 @@ func (s *service) ExecInteractive(ctx context.Context, serverID string, cmd []st
 	if err := tenancy.VerifyExecution(ctx); err != nil {
 		return nil, err
 	}
-	if err := tenancy.Check(ctx, s.db, "server.use", "server", serverID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "server.use", "server", serverID); err != nil {
 		return nil, err
 	}
-	if err := tenancy.Check(ctx, s.db, terminalAction(ctx, serverID), "server", serverID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), terminalAction(ctx, serverID), "server", serverID); err != nil {
 		return nil, err
 	}
 	if len(cmd) == 0 {
@@ -1086,3 +1087,10 @@ func scanServer(sc scanner) (*Server, error) {
 
 // isForeignKeyErr 判断错误是否为外键约束失败(modernc sqlite 文本含 FOREIGN KEY)。
 func isForeignKeyErr(err error) bool { return store.IsForeignKeyErr(err) }
+
+// tenantDB resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *service) tenantDB(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/huangchengsir/pipewright/internal/mask"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 )
 
 // defaultConcurrency 是 worker pool 默认并发上限(有界;NFR-4 内存约束)。
@@ -42,8 +43,9 @@ type WorkerPool struct {
 	svc    *service
 	runner Runner
 
-	// 待调度 FIFO:Enqueue 追加 runID,dispatcher 按序做准入并出队。受 mu 保护。
-	pending []string
+	// 待调度 FIFO:Enqueue 追加 (runID, owner),dispatcher 按序做准入并出队。受 mu 保护。
+	// owner 是运行创建者的租户用户名(""=主库),worker 执行时据此路由到对应库。
+	pending []pendingRun
 	// signal 唤醒 dispatcher 重扫(Enqueue 入队 / run 收尾释放槽位时各发一次,带缓冲不阻塞)。
 	signal chan struct{}
 
@@ -61,6 +63,10 @@ type WorkerPool struct {
 
 	workers int
 	wg      sync.WaitGroup
+
+	// registry 可选:多租户模式下按 owner 用户名解析用户库(tenantdb.WithStore)。
+	// nil(legacy 单管理员/纯单测)时一律主库,行为与既往一致。
+	registry *tenantdb.Registry
 
 	// diagnoseHook 是 run→failed 后的 best-effort 自动诊断钩子(由 main 经 Option 注入)。
 	// nil 则跳过(无 AI 时核心 CI/CD 不依赖此服务,NFR-10)。**run 包不 import ai**:
@@ -181,6 +187,30 @@ func WithNotifyHook(fn func(ctx context.Context, runID, finalStatus string)) Poo
 	}
 }
 
+// pendingRun 是待调度队列元素:运行 id + 创建者租户用户名(owner;""=主库)。
+type pendingRun struct {
+	runID string
+	owner string
+}
+
+// WithTenantDB 注入租户库注册表(多租户模式)。注入后,worker 按 pendingRun.owner
+// 用 tenantdb.WithStore 包装执行上下文,使运行执行期间的全部读写落到对应用户库。
+func WithTenantDB(registry *tenantdb.Registry) PoolOption {
+	return func(p *WorkerPool) {
+		if registry != nil {
+			p.registry = registry
+		}
+	}
+}
+
+// withTenant 返回携带 owner 用户库的上下文(owner 为空或未注入 registry 时原样返回)。
+func (p *WorkerPool) withTenant(ctx context.Context, owner string) context.Context {
+	if owner == "" || p.registry == nil {
+		return ctx
+	}
+	return tenantdb.WithStore(ctx, tenantdb.NewStore(p.registry, owner))
+}
+
 // NewWorkerPool 构造池(需 New 返回的 *service;经类型断言取内部句柄)。
 // 不在此启动 goroutine(无 init 重活);调用 Start 才启动 worker。
 func NewWorkerPool(svc Service, opts ...PoolOption) *WorkerPool {
@@ -224,7 +254,7 @@ const maxQueueDepth = 1024
 // 绝不阻塞:队列满或池已停机时返回错误(ErrQueueFull / ErrPoolStopped),
 // 让 Create→HTTP handler 能失败返回而非永久挂死(突发 >maxQueueDepth 创建 / 停机后入队)。
 // run 仍在库中保持 queued,可经后续重启/重试调度。
-func (p *WorkerPool) Enqueue(runID string) error {
+func (p *WorkerPool) Enqueue(runID, owner string) error {
 	p.mu.Lock()
 	if p.stopped {
 		p.mu.Unlock()
@@ -234,7 +264,7 @@ func (p *WorkerPool) Enqueue(runID string) error {
 		p.mu.Unlock()
 		return ErrQueueFull
 	}
-	p.pending = append(p.pending, runID)
+	p.pending = append(p.pending, pendingRun{runID: runID, owner: owner})
 	p.mu.Unlock()
 	p.wake()
 	return nil
@@ -298,7 +328,7 @@ func (p *WorkerPool) dispatch() {
 // 某项目本轮已满则跳过其后续运行继续放行其它项目(避免队头阻塞)。受 mu 串行保证计数正确。
 func (p *WorkerPool) drain() {
 	for {
-		runID, projectID, ok := p.takeAdmissible()
+		pr, projectID, ok := p.takeAdmissible()
 		if !ok {
 			return
 		}
@@ -306,7 +336,7 @@ func (p *WorkerPool) drain() {
 		go func() {
 			defer p.wg.Done()
 			defer p.release(projectID)
-			p.execute(runID)
+			p.execute(pr)
 		}()
 	}
 }
@@ -316,18 +346,18 @@ func (p *WorkerPool) drain() {
 //
 // 全局已满 → 直接返回(本轮无人可放行)。某项目满则跳过其在 pending 中的后续运行继续往后找,
 // 既保证项目级上限,又不让该项目的队头拖住其它项目(FIFO 序在各项目内仍保持)。
-func (p *WorkerPool) takeAdmissible() (string, string, bool) {
+func (p *WorkerPool) takeAdmissible() (pendingRun, string, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.stopped {
-		return "", "", false
+		return pendingRun{}, "", false
 	}
 	if p.globalInflight >= p.globalLimit {
-		return "", "", false
+		return pendingRun{}, "", false
 	}
-	for i, runID := range p.pending {
-		projectID := p.projectIDFor(runID)
-		limit := p.limitFor(projectID)
+	for i, pr := range p.pending {
+		projectID := p.projectIDFor(pr)
+		limit := p.limitFor(p.withTenant(context.Background(), pr.owner), projectID)
 		if limit > 0 && p.projInflight[projectID] >= limit {
 			continue // 该项目本轮已满:跳过,继续找其它项目的运行。
 		}
@@ -335,26 +365,27 @@ func (p *WorkerPool) takeAdmissible() (string, string, bool) {
 		p.globalInflight++
 		p.projInflight[projectID]++
 		p.pending = append(p.pending[:i], p.pending[i+1:]...)
-		return runID, projectID, true
+		return pr, projectID, true
 	}
-	return "", "", false
+	return pendingRun{}, "", false
 }
 
 // projectIDFor 查某 run 的 project_id(用于项目级准入)。读失败/不存在返回空串
 // (空串项目不参与项目级限流,仅受全局约束;优雅降级,绝不卡死调度)。锁内调用、查询轻量。
-func (p *WorkerPool) projectIDFor(runID string) string {
+func (p *WorkerPool) projectIDFor(pr pendingRun) string {
 	var pid string
-	_ = p.svc.db.QueryRowContext(context.Background(),
-		`SELECT project_id FROM pipeline_runs WHERE id = ?`, runID).Scan(&pid)
+	ctx := p.withTenant(context.Background(), pr.owner)
+	_ = p.svc.tenantDB(ctx).QueryRowContext(ctx,
+		`SELECT project_id FROM pipeline_runs WHERE id = ?`, pr.runID).Scan(&pid)
 	return pid
 }
 
 // limitFor 查项目级并发上限(未注入 limits 或空项目 → 0 不限项目级)。锁内调用,实现须无阻塞重活。
-func (p *WorkerPool) limitFor(projectID string) int {
+func (p *WorkerPool) limitFor(ctx context.Context, projectID string) int {
 	if p.limits == nil || projectID == "" {
 		return 0
 	}
-	return p.limits.LimitFor(context.Background(), projectID)
+	return p.limits.LimitFor(ctx, projectID)
 }
 
 // release 在某运行收尾后释放全局 + 项目级计数,并唤醒 dispatcher 重扫(空出的槽位让排队者递补)。
@@ -377,11 +408,14 @@ func (p *WorkerPool) release(projectID string) {
 
 // execute 执行单次运行的完整生命周期:queued→running→(Runner)→终态。
 // 全程 recover:单 run panic 不连累 worker/其它 run(结果独立)。
-func (p *WorkerPool) execute(runID string) {
-	readers := p.svc.newActivityReaders(runID)
-	defer readers.done()
+func (p *WorkerPool) execute(pr pendingRun) {
+	runID := pr.runID
 	// 每 run 独立可取消上下文(派生自池 ctx),注册取消句柄供 Service.Cancel 传播。
 	runCtx, cancel := context.WithCancel(p.ctx)
+	// 多租户:按 owner 把执行上下文路由到对应用户库(取消句柄仍作用于派生父 ctx)。
+	runCtx = p.withTenant(runCtx, pr.owner)
+	readers := p.svc.newActivityReaders(runCtx, runID)
+	defer readers.done()
 	p.svc.mu.Lock()
 	p.svc.cancels[runID] = cancel
 	p.svc.mu.Unlock()
@@ -392,7 +426,7 @@ func (p *WorkerPool) execute(runID string) {
 		p.svc.mu.Unlock()
 	}()
 
-	sink := &dbStepSink{svc: p.svc, runID: runID, masker: p.logMasker}
+	sink := &dbStepSink{svc: p.svc, runID: runID, ctx: runCtx, masker: p.logMasker}
 	runnerEntered := false
 	defer func() {
 		if !runnerEntered && p.svc.retryRuntime != nil {
@@ -420,24 +454,24 @@ func (p *WorkerPool) execute(runID string) {
 			sink.persistExecution()
 			// 幂等置 failed:按当前状态合法转移(panic 可能发生在转 running 之前,
 			// 此时来源仍是 queued,硬编码 running→failed 会破坏语义/RowsAffected=0)。
-			p.svc.failToTerminal(runID)
+			p.svc.failToTerminal(runCtx, runID)
 			// 校正悬挂步骤(panic 可能留下 running/pending 步骤),与 run=failed 一致。
-			sink.reconcile(StatusFailed)
+			sink.reconcile(runCtx, StatusFailed)
 		}
 	}()
 
 	// Verify the persistent principal before reading configuration or secrets.
-	enabled, authErr := tenancy.Enabled(runCtx, p.svc.db)
+	enabled, authErr := tenancy.Enabled(runCtx, p.svc.tenantDB(runCtx))
 	var productRelease int
 	if authErr == nil {
-		authErr = p.svc.db.QueryRowContext(runCtx, `SELECT COUNT(*) FROM mcp_run_requests m WHERE m.scope LIKE 'product-release:%' AND (m.run_id=? OR EXISTS (SELECT 1 FROM run_retry_attempts a WHERE a.run_id=? AND a.root_id=m.run_id))`, runID, runID).Scan(&productRelease)
+		authErr = p.svc.tenantDB(runCtx).QueryRowContext(runCtx, `SELECT COUNT(*) FROM mcp_run_requests m WHERE m.scope LIKE 'product-release:%' AND (m.run_id=? OR EXISTS (SELECT 1 FROM run_retry_attempts a WHERE a.run_id=? AND a.root_id=m.run_id))`, runID, runID).Scan(&productRelease)
 		if authErr == nil && productRelease != 0 {
 			runCtx = context.WithValue(runCtx, productReleaseKey{}, true)
 		}
 	}
 	if authErr == nil && !enabled {
 		var managed int
-		authErr = p.svc.db.QueryRowContext(runCtx, `SELECT COUNT(*) FROM access_run_authorizations WHERE run_id=?`, runID).Scan(&managed)
+		authErr = p.svc.tenantDB(runCtx).QueryRowContext(runCtx, `SELECT COUNT(*) FROM access_run_authorizations WHERE run_id=?`, runID).Scan(&managed)
 		if authErr == nil && managed != 0 {
 			authErr = tenancy.ErrForbidden
 		}
@@ -449,12 +483,12 @@ func (p *WorkerPool) execute(runID string) {
 			var digest string
 			digest, authErr = p.svc.executionAuthorizer.Digest(runCtx, runID)
 			if authErr == nil {
-				runCtx = tenancy.RunContext(runCtx, p.svc.db, runID, digest)
+				runCtx = tenancy.RunContext(runCtx, p.svc.tenantDB(runCtx), runID, digest)
 				runCtx = tenancy.WithExecutionVerifier(runCtx, func(ctx context.Context) error { return p.svc.executionAuthorizer.Verify(ctx, runID) })
 				var admission string
-				admission, authErr = tenancy.RunAdmissionAction(runCtx, p.svc.db, runID)
+				admission, authErr = tenancy.RunAdmissionAction(runCtx, p.svc.tenantDB(runCtx), runID)
 				if authErr == nil {
-					authErr = tenancy.CheckRunPermission(runCtx, p.svc.db, admission, runID, "")
+					authErr = tenancy.CheckRunPermission(runCtx, p.svc.tenantDB(runCtx), admission, runID, "")
 				}
 			}
 		}
@@ -472,8 +506,8 @@ func (p *WorkerPool) execute(runID string) {
 		}
 	}
 	if authErr != nil {
-		p.svc.failToTerminal(runID)
-		sink.reconcile(StatusFailed)
+		p.svc.failToTerminal(runCtx, runID)
+		sink.reconcile(runCtx, StatusFailed)
 		return
 	}
 
@@ -493,8 +527,8 @@ func (p *WorkerPool) execute(runID string) {
 		//
 		// 故此处落终态兜底,与下方 Get 失败分支一致。failToTerminal / reconcile 均用
 		// background ctx,不受已取消的 runCtx 影响。
-		p.svc.failToTerminal(runID)
-		sink.reconcile(StatusFailed)
+		p.svc.failToTerminal(runCtx, runID)
+		sink.reconcile(runCtx, StatusFailed)
 		return
 	}
 	// Configuration readers start only after the queued hold has been claimed.
@@ -511,8 +545,8 @@ func (p *WorkerPool) execute(runID string) {
 	r, err := p.svc.Get(runCtx, runID)
 	if err != nil {
 		log.Printf("[run] run %s: load failed: %v", runID, err)
-		p.svc.failToTerminal(runID)
-		sink.reconcile(StatusFailed)
+		p.svc.failToTerminal(runCtx, runID)
+		sink.reconcile(runCtx, StatusFailed)
 		return
 	}
 
@@ -531,7 +565,7 @@ func (p *WorkerPool) execute(runID string) {
 		// the external suspension fact even if its initiator has since been revoked.
 		var status string
 		var finished sql.NullString
-		err := p.svc.db.QueryRowContext(context.Background(), `SELECT status,finished_at FROM pipeline_runs WHERE id=?`, runID).Scan(&status, &finished)
+		err := p.svc.tenantDB(context.WithoutCancel(runCtx)).QueryRowContext(context.WithoutCancel(runCtx), `SELECT status,finished_at FROM pipeline_runs WHERE id=?`, runID).Scan(&status, &finished)
 		if err == nil && status == StatusWaitingAction && !finished.Valid {
 			sink.persistExecution()
 			p.svc.bus.publish(Event{Kind: EventStatus, RunID: runID, Status: StatusWaitingAction})
@@ -546,11 +580,12 @@ func (p *WorkerPool) execute(runID string) {
 	// **先**校正所有非终态步骤,**再**落 run 终态:保证「run 一旦观测到终态,其步骤必已一致」
 	// (StepDone 失败/runner 漏置不致留下"run=终态但 step 永远 running")。顺序反了会有竞态窗口
 	// ——观测方(SSE/轮询/waitForStatus)在 run 终态与步骤校正之间读到悬挂步骤。
-	sink.reconcile(final)
+	sink.reconcile(runCtx, final)
 	sink.persistExecution()
-	p.svc.updateRunActivity(runID, "finalizing", false)
+	p.svc.updateRunActivity(runCtx, runID, "finalizing", false)
 	// 用后台 ctx 落终态:取消场景下派生 ctx 已 Done,仍须持久化终态。
-	if err := p.svc.transition(context.Background(), runID, StatusRunning, final, false); err != nil {
+	// WithoutCancel 保留租户 store(多租户下终态须落用户库)并容忍取消。
+	if err := p.svc.transition(context.WithoutCancel(runCtx), runID, StatusRunning, final, false); err != nil {
 		log.Printf("[run] run %s: to %s failed: %v", runID, final, err)
 	}
 
@@ -643,9 +678,11 @@ type dbStepSink struct {
 	evidenceOnce sync.Once
 	svc          *service
 	runID        string
-	stepIDs      []string
-	names        []string
-	stages       []string // 各 step 所属阶段名(节点级分组;与 names/stepIDs 同序)
+	// ctx 是该 run 的执行上下文(携带租户 store;多租户下所有落库经 tenantDB 路由)。
+	ctx     context.Context
+	stepIDs []string
+	names   []string
+	stages  []string // 各 step 所属阶段名(节点级分组;与 names/stepIDs 同序)
 	// masker 在日志行落库/出网前脱敏(AC-SEC-04);nil 则不脱敏(纯单测可省)。
 	masker *mask.Masker
 	seeded []bool
@@ -657,7 +694,8 @@ func (d *dbStepSink) RecordExecution(mode string) { d.evidence.RecordExecution(m
 // the new row's pending default intact and must not change the run's outcome.
 func (d *dbStepSink) persistExecution() {
 	d.evidenceOnce.Do(func() {
-		if _, err := d.svc.db.ExecContext(context.Background(),
+		ctx := context.WithoutCancel(d.ctx)
+		if _, err := d.svc.tenantDB(ctx).ExecContext(ctx,
 			`UPDATE pipeline_runs SET execution_mode = ? WHERE id = ? AND execution_mode = ?`,
 			d.evidence.Mode(), d.runID, ExecutionPending); err != nil {
 			log.Printf("[run] run %s: execution evidence write failed: %v", d.runID, err)
@@ -687,7 +725,7 @@ func (d *dbStepSink) Plan(ctx context.Context, steps []StepDecl) error {
 		// The same run keeps its original step IDs/timestamps across explicit batch
 		// continuation. A terminal step cannot silently become a fresh execution.
 		var oldID, oldStatus, oldName, oldStage string
-		lookup := d.svc.db.QueryRowContext(ctx, `SELECT id,status,name,COALESCE(stage,'') FROM run_steps WHERE run_id=? AND ordinal=?`, d.runID, i).Scan(&oldID, &oldStatus, &oldName, &oldStage)
+		lookup := d.svc.tenantDB(ctx).QueryRowContext(ctx, `SELECT id,status,name,COALESCE(stage,'') FROM run_steps WHERE run_id=? AND ordinal=?`, d.runID, i).Scan(&oldID, &oldStatus, &oldName, &oldStage)
 		if lookup == nil {
 			if oldName != st.Name || oldStage != st.Stage {
 				return fmt.Errorf("run: continuation step identity changed")
@@ -702,7 +740,7 @@ func (d *dbStepSink) Plan(ctx context.Context, steps []StepDecl) error {
 			id = oldID
 			d.stepIDs[i] = id
 			if !IsStepTerminal(oldStatus) {
-				if _, err := d.svc.db.ExecContext(ctx, `UPDATE run_steps SET status=?,finished_at=NULL WHERE id=?`, status, id); err != nil {
+				if _, err := d.svc.tenantDB(ctx).ExecContext(ctx, `UPDATE run_steps SET status=?,finished_at=NULL WHERE id=?`, status, id); err != nil {
 					return err
 				}
 			}
@@ -718,7 +756,7 @@ func (d *dbStepSink) Plan(ctx context.Context, steps []StepDecl) error {
 			return lookup
 		}
 		d.stepIDs[i] = id
-		_, err := d.svc.db.ExecContext(ctx,
+		_, err := d.svc.tenantDB(ctx).ExecContext(ctx,
 			`INSERT INTO run_steps (id, run_id, name, stage, status, ordinal, started_at, finished_at)
 			 VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`,
 			id, d.runID, st.Name, st.Stage, status, i,
@@ -749,7 +787,7 @@ func (d *dbStepSink) StepRunning(ctx context.Context, ordinal int) error {
 	}
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339)
-	_, err := d.svc.db.ExecContext(ctx,
+	_, err := d.svc.tenantDB(ctx).ExecContext(ctx,
 		`UPDATE run_steps SET status = ?, started_at = COALESCE(started_at, ?) WHERE id = ?`,
 		StepRunning, nowStr, d.stepIDs[ordinal],
 	)
@@ -773,7 +811,7 @@ func (d *dbStepSink) StepDone(ctx context.Context, ordinal int, status string) e
 		return fmt.Errorf("run: inherited step cannot be executed")
 	}
 	if status == StepWaitingAction {
-		_, err := d.svc.db.ExecContext(context.WithoutCancel(ctx), `UPDATE run_steps SET status=?,finished_at=NULL WHERE id=?`, status, d.stepIDs[ordinal])
+		_, err := d.svc.tenantDB(context.WithoutCancel(ctx)).ExecContext(context.WithoutCancel(ctx), `UPDATE run_steps SET status=?,finished_at=NULL WHERE id=?`, status, d.stepIDs[ordinal])
 		if err != nil {
 			return err
 		}
@@ -783,7 +821,8 @@ func (d *dbStepSink) StepDone(ctx context.Context, ordinal int, status string) e
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339)
 	// 用后台 ctx 落库以容忍取消场景(失败步骤须被持久化)。
-	_, err := d.svc.db.ExecContext(context.Background(),
+	ctx = context.WithoutCancel(ctx)
+	_, err := d.svc.tenantDB(ctx).ExecContext(ctx,
 		`UPDATE run_steps SET status = ?, finished_at = ? WHERE id = ?`,
 		status, nowStr, d.stepIDs[ordinal],
 	)
@@ -797,7 +836,8 @@ func (d *dbStepSink) StepDone(ctx context.Context, ordinal int, status string) e
 // SetFailureLog 持久化本次运行的失败日志原文(脱敏前)到 pipeline_runs.failure_log。
 // 用后台 ctx 落库(取消场景下派生 ctx 已 Done,失败日志仍须持久化)。参数化 SQL。
 func (d *dbStepSink) SetFailureLog(_ context.Context, logText string) error {
-	_, err := d.svc.db.ExecContext(context.Background(),
+	ctx := context.WithoutCancel(d.ctx)
+	_, err := d.svc.tenantDB(ctx).ExecContext(ctx,
 		`UPDATE pipeline_runs SET failure_log = ? WHERE id = ?`, logText, d.runID)
 	if err != nil {
 		return fmt.Errorf("run: set failure log: %w", err)
@@ -808,7 +848,8 @@ func (d *dbStepSink) SetFailureLog(_ context.Context, logText string) error {
 // SetSpecSource 持久化驱动本次运行的流水线配置来源(GitOps 配置来源可见性)到 pipeline_runs。
 // 用后台 ctx 落库;参数化 SQL。best-effort:落库失败返回 error 由调用方忽略,不阻断运行。
 func (d *dbStepSink) SetSpecSource(_ context.Context, src SpecSource) error {
-	_, err := d.svc.db.ExecContext(context.Background(),
+	ctx := context.WithoutCancel(d.ctx)
+	_, err := d.svc.tenantDB(ctx).ExecContext(ctx,
 		`UPDATE pipeline_runs
 		   SET spec_source = ?, spec_source_ref = ?, spec_source_file = ?, spec_source_fallback = ?, history_version_id = NULLIF(?, '')
 		 WHERE id = ?`,
@@ -830,7 +871,7 @@ func (d *dbStepSink) Log(_ context.Context, stream string, stepOrdinal int, line
 	if d.masker != nil {
 		text = d.masker.Scrub(line)
 	}
-	seq, err := d.svc.AppendLog(context.Background(), d.runID, stream, stepOrdinal, text)
+	seq, err := d.svc.AppendLog(context.WithoutCancel(d.ctx), d.runID, stream, stepOrdinal, text)
 	if err != nil {
 		return fmt.Errorf("run: append log: %w", err)
 	}
@@ -854,7 +895,7 @@ func (d *dbStepSink) Log(_ context.Context, stream string, stepOrdinal int, line
 // 调用方(StubRunner)忽略,绝不阻断步骤/运行终态。3-3 真实构建经同一接口喂真实产物、契约不变。
 func (d *dbStepSink) EmitArtifact(_ context.Context, a Artifact) error {
 	a.RunID = d.runID
-	if _, err := d.svc.AddArtifact(context.Background(), a); err != nil {
+	if _, err := d.svc.AddArtifact(context.WithoutCancel(d.ctx), a); err != nil {
 		return fmt.Errorf("run: emit artifact: %w", err)
 	}
 	return nil
@@ -868,7 +909,8 @@ func (d *dbStepSink) EmitArtifact(_ context.Context, a Artifact) error {
 //
 // 直接按 run_id 查 DB 校正(不依赖 stepIDs 缓存:panic 可能发生在 Plan 之前/之后),
 // 并对每个被校正步骤经事件总线补发 step 事件,使 SSE 订阅者收敛到一致终态。
-func (d *dbStepSink) reconcile(runFinal string) {
+func (d *dbStepSink) reconcile(ctx context.Context, runFinal string) {
+	ctx = context.WithoutCancel(ctx)
 	target := StepFailed
 	if runFinal == StatusSuccess {
 		target = StepSkipped
@@ -876,8 +918,7 @@ func (d *dbStepSink) reconcile(runFinal string) {
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339)
 
-	// 用后台 ctx:取消场景下派生 ctx 已 Done,校正仍须持久化。
-	rows, err := d.svc.db.QueryContext(context.Background(),
+	rows, err := d.svc.tenantDB(ctx).QueryContext(ctx,
 		`SELECT id, name, COALESCE(stage, ''), ordinal FROM run_steps
 		 WHERE run_id = ? AND status NOT IN (?, ?, ?)`,
 		d.runID, StepSuccess, StepFailed, StepSkipped)
@@ -904,7 +945,7 @@ func (d *dbStepSink) reconcile(runFinal string) {
 	_ = rows.Close()
 
 	for _, p := range stuck {
-		if _, err := d.svc.db.ExecContext(context.Background(),
+		if _, err := d.svc.tenantDB(ctx).ExecContext(ctx,
 			`UPDATE run_steps SET status = ?, finished_at = COALESCE(finished_at, ?) WHERE id = ?`,
 			target, nowStr, p.id,
 		); err != nil {

@@ -12,20 +12,20 @@ import (
 
 func (s *service) Get(ctx context.Context, project string) (*Config, error) {
 	project = strings.TrimSpace(project)
-	if err := tenancy.Check(ctx, s.db, "pipeline.read", "project", project); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.read", "project", project); err != nil {
 		return nil, err
 	}
 	out, err := s.get(ctx, project)
 	if err != nil {
 		return nil, err
 	}
-	if on, e := tenancy.Enabled(ctx, s.db); e != nil {
+	if on, e := tenancy.Enabled(ctx, s.tenantDB(ctx)); e != nil {
 		return nil, e
 	} else if on && out.Enabled {
 		out.AuthorizationState = "required"
 		digest, e := s.automationDigest(ctx, project)
-		if e == nil && tenancy.AutomationReady(ctx, s.db, "cron", project, digest, func(c context.Context, q configstate.DBTX) (string, error) {
-			return s.automationDigest(configstate.WithTxContext(c, s.db, q), project)
+		if e == nil && tenancy.AutomationReady(ctx, s.tenantDB(ctx), "cron", project, digest, func(c context.Context, q configstate.DBTX) (string, error) {
+			return s.automationDigest(configstate.WithTxContext(c, s.tenantDB(ctx), q), project)
 		}) {
 			out.AuthorizationState = "ready"
 		}
@@ -34,13 +34,13 @@ func (s *service) Get(ctx context.Context, project string) (*Config, error) {
 }
 func (s *service) Save(ctx context.Context, project string, in SaveInput) (*Config, error) {
 	project = strings.TrimSpace(project)
-	if err := tenancy.Check(ctx, s.db, "pipeline.edit", "project", project); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.edit", "project", project); err != nil {
 		return nil, err
 	}
 	var out *Config
 	ctx = configstate.WithWriteAdmission(ctx, tenancy.LockAuthorization)
-	err := configstate.WithWriteTxContext(ctx, s.db, func(c context.Context, _ configstate.DBTX) error {
-		if err := tenancy.Check(c, s.db, "pipeline.edit", "project", project); err != nil {
+	err := configstate.WithWriteTxContext(ctx, s.tenantDB(ctx), func(c context.Context, _ configstate.DBTX) error {
+		if err := tenancy.Check(c, s.tenantDB(ctx), "pipeline.edit", "project", project); err != nil {
 			return err
 		}
 		var err error
@@ -49,13 +49,13 @@ func (s *service) Save(ctx context.Context, project string, in SaveInput) (*Conf
 			return err
 		}
 		if !out.Enabled {
-			return tenancy.RevokeAutomation(c, s.db, "cron", project)
+			return tenancy.RevokeAutomation(c, s.tenantDB(ctx), "cron", project)
 		}
 		digest, err := s.automationDigest(c, project)
 		if err != nil {
 			return err
 		}
-		return tenancy.ApproveProjectAutomation(c, s.db, "cron", project, project, digest)
+		return tenancy.ApproveProjectAutomation(c, s.tenantDB(ctx), "cron", project, project, digest)
 	})
 	if err != nil {
 		return nil, err
@@ -81,7 +81,7 @@ func (s *service) automationDigest(ctx context.Context, project string) (string,
 // ScheduledContext is called only by the controller after matching the exact
 // saved schedule. HTTP cannot select an approval identity.
 func (s *service) ScheduledContext(ctx context.Context, entry Entry) (context.Context, error) {
-	on, err := tenancy.Enabled(ctx, s.db)
+	on, err := tenancy.Enabled(ctx, s.tenantDB(ctx))
 	if err != nil || !on {
 		return ctx, err
 	}
@@ -96,7 +96,7 @@ func (s *service) ScheduledContext(ctx context.Context, entry Entry) (context.Co
 	if err != nil {
 		return nil, err
 	}
-	return tenancy.AutomationContext(ctx, s.db, "cron", entry.ProjectID, digest, func(c context.Context, q configstate.DBTX) (string, error) {
-		return s.automationDigest(configstate.WithTxContext(c, s.db, q), entry.ProjectID)
+	return tenancy.AutomationContext(ctx, s.tenantDB(ctx), "cron", entry.ProjectID, digest, func(c context.Context, q configstate.DBTX) (string, error) {
+		return s.automationDigest(configstate.WithTxContext(c, s.tenantDB(ctx), q), entry.ProjectID)
 	})
 }

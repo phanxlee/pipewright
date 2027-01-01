@@ -24,6 +24,7 @@ import (
 	"github.com/huangchengsir/pipewright/internal/kubernetes"
 	"github.com/huangchengsir/pipewright/internal/runretry"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"sort"
 	"strings"
 )
@@ -187,7 +188,7 @@ func (s *Service) ResolveRollback(ctx context.Context, projectID, env string) (R
 // ResolveRollbackExpected validates and returns the same resolved target before any deployment side effect.
 // It does not lock the environment against concurrent deployments.
 func (s *Service) ResolveRollbackExpected(ctx context.Context, projectID, env string, expected *RollbackExpectation) (RollbackTarget, error) {
-	if err := tenancy.CheckEnvironmentName(ctx, s.db, "release.rollback", projectID, strings.TrimSpace(env)); err != nil {
+	if err := tenancy.CheckEnvironmentName(ctx, s.tenantDB(ctx), "release.rollback", projectID, strings.TrimSpace(env)); err != nil {
 		return RollbackTarget{}, err
 	}
 	tl, err := s.EnvironmentHistory(ctx, projectID, env, defaultHistoryLimit)
@@ -249,13 +250,13 @@ func pickDeployableArtifact(arts []Artifact) Artifact {
 
 // assertProject 校验项目存在(项目不存在 → ErrProjectNotFound)。
 func (s *Service) assertProject(ctx context.Context, projectID string) error {
-	predicate, err := tenancy.EnvironmentPredicate(ctx, s.db, "environment.read", "p.id", "")
+	predicate, err := tenancy.EnvironmentPredicate(ctx, s.tenantDB(ctx), "environment.read", "p.id", "")
 	if err != nil {
 		return err
 	}
 	var one int
 	args := append([]any{strings.TrimSpace(projectID)}, predicate.Args...)
-	err = configstate.Queryer(ctx, s.db).QueryRowContext(ctx, `SELECT 1 FROM projects p WHERE p.id = ? AND `+predicate.SQL, args...).Scan(&one)
+	err = configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx, `SELECT 1 FROM projects p WHERE p.id = ? AND `+predicate.SQL, args...).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrProjectNotFound
 	}
@@ -347,11 +348,11 @@ type ProjectChoice struct {
 }
 
 func (s *Service) ProjectChoices(ctx context.Context) ([]ProjectChoice, error) {
-	predicate, err := tenancy.EnvironmentPredicate(ctx, s.db, "environment.read", "p.id", "")
+	predicate, err := tenancy.EnvironmentPredicate(ctx, s.tenantDB(ctx), "environment.read", "p.id", "")
 	if err != nil {
 		return nil, err
 	}
-	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx, `SELECT p.id,p.name FROM projects p WHERE `+predicate.SQL+` ORDER BY p.name,p.id`, predicate.Args...)
+	rows, err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryContext(ctx, `SELECT p.id,p.name FROM projects p WHERE `+predicate.SQL+` ORDER BY p.name,p.id`, predicate.Args...)
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +368,7 @@ func (s *Service) ProjectChoices(ctx context.Context) ([]ProjectChoice, error) {
 	return out, rows.Err()
 }
 func (s *Service) environmentIdentity(ctx context.Context, project, name string) (string, error) {
-	predicate, err := tenancy.QueryPredicate(ctx, s.db, "environment.read", "e.id")
+	predicate, err := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "environment.read", "e.id")
 	if err != nil {
 		return "", err
 	}
@@ -375,9 +376,16 @@ func (s *Service) environmentIdentity(ctx context.Context, project, name string)
 		return "", nil
 	}
 	var id string
-	err = configstate.Queryer(ctx, s.db).QueryRowContext(ctx, `SELECT e.id FROM access_environments e WHERE e.project_id=? AND e.name=? AND `+predicate.SQL, append([]any{project, name}, predicate.Args...)...).Scan(&id)
+	err = configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx, `SELECT e.id FROM access_environments e WHERE e.project_id=? AND e.name=? AND `+predicate.SQL, append([]any{project, name}, predicate.Args...)...).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrEnvNotFound
 	}
 	return id, err
+}
+
+// tenantDB resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *Service) tenantDB(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
 }

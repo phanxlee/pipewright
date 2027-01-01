@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"github.com/huangchengsir/pipewright/internal/configstate"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"strings"
 	"time"
 
@@ -256,7 +257,7 @@ func ToStoredVarsJSON(vars []BuildVar) ([]byte, error) {
 }
 
 func (s *settingsService) Get(ctx context.Context, projectID string) (*Settings, error) {
-	if err := tenancy.Check(ctx, s.db, "pipeline.read", "project", projectID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.read", "project", projectID); err != nil {
 		return nil, err
 	}
 
@@ -275,11 +276,11 @@ func (s *settingsService) Save(ctx context.Context, projectID string, in Setting
 	scoped := *s
 	scoped.vault = vault.WithContext(ctx, s.vault)
 	s = &scoped
-	if err := tenancy.Check(ctx, s.db, "pipeline.edit", "project", projectID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.edit", "project", projectID); err != nil {
 		return nil, err
 	}
 
-	if err := authorizeConfigReferences(ctx, s.db, in); err != nil {
+	if err := authorizeConfigReferences(ctx, s.tenantDB(ctx), in); err != nil {
 		return nil, err
 	}
 	// 确保配置已存在(惰性默认);Get 也完成项目存在性校验。
@@ -315,19 +316,19 @@ func (s *settingsService) Save(ctx context.Context, projectID string, in Setting
 	}
 
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	err = configstate.MutateProject(configstate.WithWriteAdmission(ctx, tenancy.LockAuthorization), s.db, projectID, func(txctx context.Context, q configstate.DBTX) error {
-		if err := tenancy.LockAuthorization(txctx, s.db); err != nil {
+	err = configstate.MutateProject(configstate.WithWriteAdmission(ctx, tenancy.LockAuthorization), s.tenantDB(ctx), projectID, func(txctx context.Context, q configstate.DBTX) error {
+		if err := tenancy.LockAuthorization(txctx, s.tenantDB(ctx)); err != nil {
 			return err
 		}
-		if err := tenancy.Check(txctx, s.db, "pipeline.edit", "project", projectID); err != nil {
+		if err := tenancy.Check(txctx, s.tenantDB(ctx), "pipeline.edit", "project", projectID); err != nil {
 			return err
 		}
-		if err := authorizeConfigReferences(txctx, s.db, in); err != nil {
+		if err := authorizeConfigReferences(txctx, s.tenantDB(ctx), in); err != nil {
 			return err
 		}
 
 		for _, environment := range envs {
-			if err := tenancy.RegisterEnvironment(txctx, s.db, projectID, environment.Name); err != nil {
+			if err := tenancy.RegisterEnvironment(txctx, s.tenantDB(ctx), projectID, environment.Name); err != nil {
 				return err
 			}
 		}
@@ -367,7 +368,7 @@ func LoadExistingSettings(ctx context.Context, db *sql.DB, projectID string) (*S
 }
 
 func (s *settingsService) loadStored(ctx context.Context, projectID string) (*Settings, error) {
-	predicate, authErr := tenancy.QueryPredicate(ctx, s.db, "pipeline.read", "pc.project_id")
+	predicate, authErr := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "pipeline.read", "pc.project_id")
 	if authErr != nil {
 		return nil, authErr
 	}
@@ -378,7 +379,7 @@ func (s *settingsService) loadStored(ctx context.Context, projectID string) (*Se
 		stepsJSON  string
 		updatedStr string
 	)
-	err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT build_json, environments_json, steps_json, updated_at
 		 FROM pipeline_settings pc WHERE pc.project_id = ? AND `+predicate.SQL, append([]any{projectID}, predicate.Args...)...,
 	).Scan(&buildJSON, &envsJSON, &stepsJSON, &updatedStr)
@@ -429,7 +430,7 @@ func DefaultSettings() *Settings {
 // createDefault 惰性生成默认构建/部署配置(模型 dockerfile / 产物 image / 空变量 / 空环境)。
 // 项目不存在 → ErrProjectNotFound。并发首访 ON CONFLICT DO NOTHING + 回读权威行。
 func (s *settingsService) createDefault(ctx context.Context, projectID string) (*Settings, error) {
-	if err := tenancy.Check(ctx, s.db, "pipeline.edit", "project", projectID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.edit", "project", projectID); err != nil {
 		if errors.Is(err, tenancy.ErrForbidden) {
 			return DefaultSettings(), nil
 		}
@@ -443,16 +444,16 @@ func (s *settingsService) createDefault(ctx context.Context, projectID string) (
 
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339)
-	err = configstate.MutateProject(configstate.WithWriteAdmission(ctx, tenancy.LockAuthorization), s.db, projectID, func(txctx context.Context, q configstate.DBTX) error {
-		if err := tenancy.LockAuthorization(txctx, s.db); err != nil {
+	err = configstate.MutateProject(configstate.WithWriteAdmission(ctx, tenancy.LockAuthorization), s.tenantDB(ctx), projectID, func(txctx context.Context, q configstate.DBTX) error {
+		if err := tenancy.LockAuthorization(txctx, s.tenantDB(ctx)); err != nil {
 			return err
 		}
-		if err := tenancy.Check(txctx, s.db, "pipeline.edit", "project", projectID); err != nil {
+		if err := tenancy.Check(txctx, s.tenantDB(ctx), "pipeline.edit", "project", projectID); err != nil {
 			return err
 		}
 
 		_, writeErr := q.ExecContext(txctx,
-			store.InsertSQL(store.DialectOf(s.db), "pipeline_settings",
+			store.InsertSQL(store.DialectOf(s.tenantDB(ctx)), "pipeline_settings",
 				[]string{"project_id", "build_json", "environments_json", "created_at", "updated_at"}, []string{"?", "?", "'[]'", "?", "?"},
 				[]string{"project_id"}, nil),
 			projectID, string(buildJSON), nowStr, nowStr,
@@ -782,7 +783,7 @@ func (s *settingsService) maskedFor(ctx context.Context, credID string) (string,
 		return genericMask, nil
 	}
 	var masked string
-	err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT masked_value FROM credentials WHERE id = ?`, credID,
 	).Scan(&masked)
 	if err != nil {
@@ -948,4 +949,11 @@ func normalizeSettingsShape(st *Settings) {
 			st.Steps[i].Env = []BuildVar{}
 		}
 	}
+}
+
+// tenantDB resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *settingsService) tenantDB(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
 }

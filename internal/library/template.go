@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"github.com/huangchengsir/pipewright/internal/configstate"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"strings"
 	"time"
 
@@ -90,11 +91,11 @@ func NewTemplateService(db *sql.DB, pipes pipeline.Service) TemplateService {
 }
 
 func (s *templateService) List(ctx context.Context) ([]Template, error) {
-	predicate, err := tenancy.QueryPredicate(ctx, s.db, "template.read", "pipeline_templates.id")
+	predicate, err := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "template.read", "pipeline_templates.id")
 	if err != nil {
 		return nil, err
 	}
-	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
+	rows, err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryContext(ctx,
 		`SELECT id, name, description, stages_json, created_at, updated_at
 		 FROM pipeline_templates WHERE `+predicate.SQL+` ORDER BY name ASC`, predicate.Args...)
 	if err != nil {
@@ -117,12 +118,12 @@ func (s *templateService) List(ctx context.Context) ([]Template, error) {
 }
 
 func (s *templateService) Get(ctx context.Context, id string) (*Template, error) {
-	predicate, err := tenancy.QueryPredicate(ctx, s.db, "template.read", "pipeline_templates.id")
+	predicate, err := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "template.read", "pipeline_templates.id")
 	if err != nil {
 		return nil, err
 	}
 	args := append([]any{strings.TrimSpace(id)}, predicate.Args...)
-	row := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	row := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT id, name, description, stages_json, created_at, updated_at
 		 FROM pipeline_templates WHERE id = ? AND `+predicate.SQL, args...)
 	t, err := scanTemplate(row)
@@ -134,10 +135,10 @@ func (s *templateService) Get(ctx context.Context, id string) (*Template, error)
 
 func (s *templateService) create(ctx context.Context, in TemplateInput) (*Template, error) {
 	id := uuid.NewString()
-	if err := tenancy.CheckNew(ctx, s.db, "template.create", "template", id); err != nil {
+	if err := tenancy.CheckNew(ctx, s.tenantDB(ctx), "template.create", "template", id); err != nil {
 		return nil, err
 	}
-	if err := pipeline.AuthorizeReusableReferences(ctx, s.db, in.Spec); err != nil {
+	if err := pipeline.AuthorizeReusableReferences(ctx, s.tenantDB(ctx), in.Spec); err != nil {
 		return nil, err
 	}
 	name := strings.TrimSpace(in.Name)
@@ -155,13 +156,13 @@ func (s *templateService) create(ctx context.Context, in TemplateInput) (*Templa
 		return nil, fmt.Errorf("library: marshal template stages: %w", err)
 	}
 
-	namespace, err := availableName(ctx, s.db, "pipeline_templates", id, name, ErrTemplateNameTaken)
+	namespace, err := availableName(ctx, s.tenantDB(ctx), "pipeline_templates", id, name, ErrTemplateNameTaken)
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339)
-	_, err = configstate.Queryer(ctx, s.db).ExecContext(ctx,
+	_, err = configstate.Queryer(ctx, s.tenantDB(ctx)).ExecContext(ctx,
 		`INSERT INTO pipeline_templates (id, name_scope, name, description, stages_json, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		id, namespace, name, strings.TrimSpace(in.Description), string(stagesJSON), nowStr, nowStr,
@@ -172,17 +173,17 @@ func (s *templateService) create(ctx context.Context, in TemplateInput) (*Templa
 		}
 		return nil, fmt.Errorf("library: insert template: %w", err)
 	}
-	if err = tenancy.RecordOwnership(ctx, s.db, "template", id, ""); err != nil {
+	if err = tenancy.RecordOwnership(ctx, s.tenantDB(ctx), "template", id, ""); err != nil {
 		return nil, err
 	}
 	return s.created(ctx, id)
 }
 
 func (s *templateService) delete(ctx context.Context, id string) error {
-	if err := tenancy.Check(ctx, s.db, "template.delete", "template", strings.TrimSpace(id)); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "template.delete", "template", strings.TrimSpace(id)); err != nil {
 		return err
 	}
-	res, err := configstate.Queryer(ctx, s.db).ExecContext(ctx,
+	res, err := configstate.Queryer(ctx, s.tenantDB(ctx)).ExecContext(ctx,
 		`DELETE FROM pipeline_templates WHERE id = ?`, strings.TrimSpace(id))
 	if err != nil {
 		return fmt.Errorf("library: delete template: %w", err)
@@ -194,7 +195,7 @@ func (s *templateService) delete(ctx context.Context, id string) error {
 	if n == 0 {
 		return ErrTemplateNotFound
 	}
-	return removeOwnership(ctx, s.db, "template", strings.TrimSpace(id))
+	return removeOwnership(ctx, s.tenantDB(ctx), "template", strings.TrimSpace(id))
 }
 
 func (s *templateService) apply(ctx context.Context, templateID, projectID string) (*pipeline.Config, error) {
@@ -259,16 +260,16 @@ func scanTemplate(row rowScanner) (*Template, error) {
 func isUniqueErr(err error) bool { return store.IsUniqueErr(err) }
 
 func (s *templateService) Create(ctx context.Context, in TemplateInput) (out *Template, err error) {
-	err = mutate(ctx, s.db, func(c context.Context) error { var e error; out, e = s.create(c, in); return e })
+	err = mutate(ctx, s.tenantDB(ctx), func(c context.Context) error { var e error; out, e = s.create(c, in); return e })
 	return
 }
 
 func (s *templateService) Delete(ctx context.Context, id string) error {
-	return mutate(ctx, s.db, func(c context.Context) error { return s.delete(c, id) })
+	return mutate(ctx, s.tenantDB(ctx), func(c context.Context) error { return s.delete(c, id) })
 }
 
 func (s *templateService) created(ctx context.Context, id string) (*Template, error) {
-	row := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	row := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT id, name, description, stages_json, created_at, updated_at
 		 FROM pipeline_templates WHERE id = ?`, id)
 	t, err := scanTemplate(row)
@@ -279,8 +280,8 @@ func (s *templateService) created(ctx context.Context, id string) (*Template, er
 }
 
 func (s *templateService) Apply(ctx context.Context, templateID, projectID string) (out *pipeline.Config, err error) {
-	err = mutate(ctx, s.db, func(c context.Context) error {
-		if e := tenancy.Check(c, s.db, "pipeline.edit", "project", strings.TrimSpace(projectID)); e != nil {
+	err = mutate(ctx, s.tenantDB(ctx), func(c context.Context) error {
+		if e := tenancy.Check(c, s.tenantDB(ctx), "pipeline.edit", "project", strings.TrimSpace(projectID)); e != nil {
 			return e
 		}
 		var e error
@@ -288,4 +289,11 @@ func (s *templateService) Apply(ctx context.Context, templateID, projectID strin
 		return e
 	})
 	return
+}
+
+// tenantDB resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *templateService) tenantDB(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
 }

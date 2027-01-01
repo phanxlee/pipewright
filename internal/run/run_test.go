@@ -234,7 +234,7 @@ func TestCancelBetweenPickupAndRunning(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	pool.ctx = ctx // 不 Start():直接以已取消的池 ctx 执行
-	pool.execute(r.ID)
+	pool.execute(pendingRun{runID: r.ID})
 
 	got, err := svc.Get(context.Background(), r.ID)
 	if err != nil {
@@ -338,13 +338,13 @@ func TestEnqueueNonBlocking(t *testing.T) {
 
 	// 填满待调度 FIFO(深度 maxQueueDepth)。
 	for i := 0; i < maxQueueDepth; i++ {
-		if err := pool.Enqueue(uuid.NewString()); err != nil {
+		if err := pool.Enqueue(uuid.NewString(), ""); err != nil {
 			t.Fatalf("第 %d 次入队应成功: %v", i, err)
 		}
 	}
 	// 再入一个:队列满 → ErrQueueFull(不阻塞)。
 	done := make(chan error, 1)
-	go func() { done <- pool.Enqueue(uuid.NewString()) }()
+	go func() { done <- pool.Enqueue(uuid.NewString(), "") }()
 	select {
 	case err := <-done:
 		if !errors.Is(err, ErrQueueFull) {
@@ -364,7 +364,7 @@ func TestEnqueueAfterStop(t *testing.T) {
 	pool.Stop(context.Background())
 
 	done := make(chan error, 1)
-	go func() { done <- pool.Enqueue(uuid.NewString()) }()
+	go func() { done <- pool.Enqueue(uuid.NewString(), "") }()
 	select {
 	case err := <-done:
 		if !errors.Is(err, ErrPoolStopped) {

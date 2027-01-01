@@ -17,6 +17,7 @@ import (
 	"github.com/huangchengsir/pipewright/internal/authz"
 	"github.com/huangchengsir/pipewright/internal/configstate"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"strings"
 	"time"
 
@@ -228,10 +229,10 @@ func (s *service) CreateWithAssociation(ctx context.Context, in CreateInput, ass
 	}
 
 	id := uuid.NewString()
-	if err := tenancy.CheckNew(ctx, s.db, "project.create", "project", id); err != nil {
+	if err := tenancy.CheckNew(ctx, s.tenantDB(ctx), "project.create", "project", id); err != nil {
 		return nil, err
 	}
-	if err := tenancy.Check(ctx, s.db, "credential.use", "credential", in.CredentialID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "credential.use", "credential", in.CredentialID); err != nil {
 		return nil, err
 	}
 	probeCtx := gitauth.WithInsecureSkipTLS(ctx, in.InsecureSkipTLS)
@@ -249,14 +250,14 @@ func (s *service) CreateWithAssociation(ctx context.Context, in CreateInput, ass
 	var associated *Project
 	var associationErr error
 
-	err = configstate.WithWriteTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
-		if err := tenancy.LockAuthorization(txctx, s.db); err != nil {
+	err = configstate.WithWriteTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, q configstate.DBTX) error {
+		if err := tenancy.LockAuthorization(txctx, s.tenantDB(ctx)); err != nil {
 			return err
 		}
-		if err := tenancy.CheckNew(txctx, s.db, "project.create", "project", id); err != nil {
+		if err := tenancy.CheckNew(txctx, s.tenantDB(ctx), "project.create", "project", id); err != nil {
 			return err
 		}
-		if err := tenancy.Check(txctx, s.db, "credential.use", "credential", in.CredentialID); err != nil {
+		if err := tenancy.Check(txctx, s.tenantDB(ctx), "credential.use", "credential", in.CredentialID); err != nil {
 			return err
 		}
 		_, writeErr := q.ExecContext(txctx,
@@ -267,10 +268,10 @@ func (s *service) CreateWithAssociation(ctx context.Context, in CreateInput, ass
 		if writeErr != nil {
 			return writeErr
 		}
-		if err := tenancy.RecordOwnership(txctx, s.db, "project", id, id); err != nil {
+		if err := tenancy.RecordOwnership(txctx, s.tenantDB(ctx), "project", id, id); err != nil {
 			return err
 		}
-		if err := configstate.EnsureProject(txctx, q, s.db, id); err != nil {
+		if err := configstate.EnsureProject(txctx, q, s.tenantDB(ctx), id); err != nil {
 			return err
 		}
 		if associate != nil {
@@ -323,7 +324,7 @@ func normalizePage(page, pageSize int) (int, int) {
 
 func (s *service) ListPaged(ctx context.Context, page, pageSize int) (*ListResult, error) {
 	var result *ListResult
-	err := configstate.WithReadTxContext(ctx, s.db, func(txctx context.Context, _ configstate.DBTX) error {
+	err := configstate.WithReadTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, _ configstate.DBTX) error {
 		var err error
 		result, err = s.listPaged(txctx, page, pageSize)
 		return err
@@ -339,12 +340,12 @@ func (s *service) LatestRunStatusMap(ctx context.Context, projectIDs []string) (
 	if len(projectIDs) == 0 {
 		return out, nil
 	}
-	err := configstate.WithReadTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
-		predicate, err := tenancy.QueryPredicate(txctx, s.db, "run.read", "r.id")
+	err := configstate.WithReadTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, q configstate.DBTX) error {
+		predicate, err := tenancy.QueryPredicate(txctx, s.tenantDB(ctx), "run.read", "r.id")
 		if err != nil {
 			return err
 		}
-		order := ` ORDER BY r.created_at DESC, r.id DESC` + store.Limit(store.DialectOf(s.db), "1")
+		order := ` ORDER BY r.created_at DESC, r.id DESC` + store.Limit(store.DialectOf(s.tenantDB(ctx)), "1")
 		for _, projectID := range projectIDs {
 			projectID = strings.TrimSpace(projectID)
 			if projectID == "" {
@@ -375,7 +376,7 @@ func (s *service) LatestRunStatusMap(ctx context.Context, projectIDs []string) (
 // authorization and before counting or paging.
 func (s *service) ListFiltered(ctx context.Context, page, pageSize int, filter authz.Predicate) (*ListResult, error) {
 	var result *ListResult
-	err := configstate.WithReadTxContext(ctx, s.db, func(txctx context.Context, _ configstate.DBTX) error {
+	err := configstate.WithReadTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, _ configstate.DBTX) error {
 		var err error
 		result, err = s.listFiltered(txctx, page, pageSize, filter)
 		return err
@@ -388,7 +389,7 @@ func (s *service) listPaged(ctx context.Context, page, pageSize int) (*ListResul
 }
 
 func (s *service) listFiltered(ctx context.Context, page, pageSize int, filter authz.Predicate) (*ListResult, error) {
-	predicate, err := tenancy.QueryPredicate(ctx, s.db, "project.read", "p.id")
+	predicate, err := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "project.read", "p.id")
 	if err != nil {
 		return nil, err
 	}
@@ -399,13 +400,13 @@ func (s *service) listFiltered(ctx context.Context, page, pageSize int, filter a
 	page, pageSize = normalizePage(page, pageSize)
 
 	var total int
-	if err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx, `SELECT COUNT(1) FROM projects p WHERE `+predicate.SQL, predicate.Args...).Scan(&total); err != nil {
+	if err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx, `SELECT COUNT(1) FROM projects p WHERE `+predicate.SQL, predicate.Args...).Scan(&total); err != nil {
 		return nil, fmt.Errorf("project: count: %w", err)
 	}
 
 	offset := (page - 1) * pageSize
-	pageSQL, pageArgs := store.Page(store.DialectOf(s.db), pageSize, offset)
-	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
+	pageSQL, pageArgs := store.Page(store.DialectOf(s.tenantDB(ctx)), pageSize, offset)
+	rows, err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryContext(ctx,
 		`SELECT p.id, p.name, p.repo_url, p.default_branch, p.credential_id,
 		        COALESCE(c.name, ''), p.pac_enabled, p.pr_status_enabled, p.insecure_skip_tls, p.created_at, p.updated_at, COALESCE(cv.revision,1)
 		 FROM projects p
@@ -436,13 +437,13 @@ func (s *service) listFiltered(ctx context.Context, page, pageSize int, filter a
 }
 
 func (s *service) Get(ctx context.Context, id string) (*Project, error) {
-	predicate, err := tenancy.QueryPredicate(ctx, s.db, "project.read", "p.id")
+	predicate, err := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "project.read", "p.id")
 	if err != nil {
 		return nil, err
 	}
 	args := []any{id}
 	args = append(args, predicate.Args...)
-	row := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	row := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT p.id, p.name, p.repo_url, p.default_branch, p.credential_id,
 		        COALESCE(c.name, ''), p.pac_enabled, p.pr_status_enabled, p.insecure_skip_tls, p.created_at, p.updated_at, COALESCE(cv.revision,1)
 		 FROM projects p
@@ -461,7 +462,7 @@ func (s *service) Get(ctx context.Context, id string) (*Project, error) {
 }
 
 func (s *service) Update(ctx context.Context, id string, in UpdateInput) (*Project, error) {
-	if err := tenancy.Check(ctx, s.db, "project.edit", "project", id); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "project.edit", "project", id); err != nil {
 		return nil, err
 	}
 	// External credential validation must precede the configuration transaction.
@@ -476,7 +477,7 @@ func (s *service) Update(ctx context.Context, id string, in UpdateInput) (*Proje
 		if err != nil {
 			return nil, err
 		}
-		if err := tenancy.Check(ctx, s.db, "credential.use", "credential", *in.CredentialID); err != nil {
+		if err := tenancy.Check(ctx, s.tenantDB(ctx), "credential.use", "credential", *in.CredentialID); err != nil {
 			return nil, err
 		}
 		skipTLS := current.InsecureSkipTLS
@@ -488,19 +489,19 @@ func (s *service) Update(ctx context.Context, id string, in UpdateInput) (*Proje
 		}
 	}
 	var out *Project
-	err := configstate.WithWriteTxContext(ctx, s.db, func(fenced context.Context, _ configstate.DBTX) error {
-		if err := tenancy.LockAuthorization(fenced, s.db); err != nil {
+	err := configstate.WithWriteTxContext(ctx, s.tenantDB(ctx), func(fenced context.Context, _ configstate.DBTX) error {
+		if err := tenancy.LockAuthorization(fenced, s.tenantDB(ctx)); err != nil {
 			return err
 		}
-		return configstate.MutateProject(fenced, s.db, id, func(txctx context.Context, q configstate.DBTX) error {
-			if err := tenancy.LockAuthorization(txctx, s.db); err != nil {
+		return configstate.MutateProject(fenced, s.tenantDB(ctx), id, func(txctx context.Context, q configstate.DBTX) error {
+			if err := tenancy.LockAuthorization(txctx, s.tenantDB(ctx)); err != nil {
 				return err
 			}
-			if err := tenancy.Check(txctx, s.db, "project.edit", "project", id); err != nil {
+			if err := tenancy.Check(txctx, s.tenantDB(ctx), "project.edit", "project", id); err != nil {
 				return err
 			}
 			if in.CredentialID != nil {
-				if err := tenancy.Check(txctx, s.db, "credential.use", "credential", *in.CredentialID); err != nil {
+				if err := tenancy.Check(txctx, s.tenantDB(ctx), "credential.use", "credential", *in.CredentialID); err != nil {
 					return err
 				}
 			}
@@ -548,18 +549,18 @@ func (s *service) Update(ctx context.Context, id string, in UpdateInput) (*Proje
 }
 
 func (s *service) Delete(ctx context.Context, id string) error {
-	if err := tenancy.Check(ctx, s.db, "project.delete", "project", id); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "project.delete", "project", id); err != nil {
 		return err
 	}
 	var revision int64
-	err := configstate.WithWriteTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
-		if err := tenancy.LockAuthorization(txctx, s.db); err != nil {
+	err := configstate.WithWriteTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, q configstate.DBTX) error {
+		if err := tenancy.LockAuthorization(txctx, s.tenantDB(ctx)); err != nil {
 			return err
 		}
-		if err := tenancy.Check(txctx, s.db, "project.delete", "project", id); err != nil {
+		if err := tenancy.Check(txctx, s.tenantDB(ctx), "project.delete", "project", id); err != nil {
 			return err
 		}
-		if err := configstate.LockEpochs(txctx, q, s.db, configstate.EpochPolicy, configstate.EpochSecrets, configstate.EpochExecutor); err != nil {
+		if err := configstate.LockEpochs(txctx, q, s.tenantDB(ctx), configstate.EpochPolicy, configstate.EpochSecrets, configstate.EpochExecutor); err != nil {
 			return err
 		}
 		ids := []string{id}
@@ -580,12 +581,12 @@ func (s *service) Delete(ctx context.Context, id string) error {
 			return err
 		}
 		rows.Close()
-		if err := configstate.LockProjects(txctx, q, s.db, ids...); err != nil {
+		if err := configstate.LockProjects(txctx, q, s.tenantDB(ctx), ids...); err != nil {
 			return err
 		}
 		for _, pid := range ids {
 			if pid != id {
-				if err := tenancy.Check(txctx, s.db, "project.edit", "project", pid); err != nil {
+				if err := tenancy.Check(txctx, s.tenantDB(ctx), "project.edit", "project", pid); err != nil {
 					return err
 				}
 			}
@@ -660,14 +661,14 @@ func (s *service) TestClone(ctx context.Context, repoURL, credentialID string) (
 	if credentialID == "" {
 		return nil, ErrEmptyCredentialID
 	}
-	if err := tenancy.Check(ctx, s.db, "credential.use", "credential", credentialID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "credential.use", "credential", credentialID); err != nil {
 		return nil, err
 	}
 	branch, err := s.probe(ctx, repoURL, credentialID)
 	if err != nil {
 		return nil, err
 	}
-	if err := tenancy.Check(ctx, s.db, "credential.use", "credential", credentialID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "credential.use", "credential", credentialID); err != nil {
 		return nil, err
 	}
 	return &TestCloneResult{DefaultBranch: branch}, nil
@@ -707,3 +708,10 @@ func scanProject(sc scanner) (*Project, error) {
 
 // isForeignKeyErr 判断错误是否为外键约束失败(modernc sqlite 文本含 FOREIGN KEY)。
 func isForeignKeyErr(err error) bool { return store.IsForeignKeyErr(err) }
+
+// tenantDB resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *service) tenantDB(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
+}

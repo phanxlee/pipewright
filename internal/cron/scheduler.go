@@ -39,6 +39,12 @@ type Scheduler struct {
 	runner Runner
 	clock  Clock
 
+	// tenantUsernames 可选:列出全部租户用户名(多租户模式;main 装配自主库用户表)。
+	// nil 或返回空 → 仅主库调度(legacy 单管理员行为不变)。
+	tenantUsernames func(ctx context.Context) ([]string, error)
+	// tenantContext 可选:把 ctx 路由到指定用户名的用户库(main 装配 tenantdb.WithStore)。
+	tenantContext func(ctx context.Context, username string) context.Context
+
 	mu        sync.Mutex
 	lastFired map[string]string // projectID → 已触发的分钟键 "2006-01-02T15:04"
 
@@ -48,6 +54,24 @@ type Scheduler struct {
 
 // Option 配置 Scheduler。
 type Option func(*Scheduler)
+
+// WithTenantUsernames 注入租户用户名列表来源(多租户模式)。
+func WithTenantUsernames(fn func(ctx context.Context) ([]string, error)) Option {
+	return func(s *Scheduler) {
+		if fn != nil {
+			s.tenantUsernames = fn
+		}
+	}
+}
+
+// WithTenantContext 注入租户上下文构造(username → 该用户的库)。
+func WithTenantContext(fn func(ctx context.Context, username string) context.Context) Option {
+	return func(s *Scheduler) {
+		if fn != nil {
+			s.tenantContext = fn
+		}
+	}
+}
 
 // WithClock 注入时钟(测试用;缺省真实时钟)。
 func WithClock(c Clock) Option {
@@ -76,12 +100,41 @@ func NewScheduler(store Store, runner Runner, opts ...Option) *Scheduler {
 // Tick 评估一个分钟时刻:对所有启用且命中的配置创建运行(每项目每分钟至多一次)。
 // 表达式非法的配置跳过(记日志,不阻断其它)。本方法与真实定时解耦,便于注入时钟单测。
 func (s *Scheduler) Tick(ctx context.Context, now time.Time) {
-	entries, err := s.store.ListEnabled(ctx)
-	if err != nil {
-		log.Printf("[cron] Failed to list enabled configurations: %v", err)
-		return
+	// 调度范围:主库 + 全部租户用户库(多租户模式)。单管理员/未注入 → 仅主库。
+	scopes := []struct {
+		username string
+		ctx      context.Context
+	}{{username: "", ctx: ctx}}
+	if s.tenantUsernames != nil {
+		names, err := s.tenantUsernames(ctx)
+		if err != nil {
+			log.Printf("[cron] Failed to list tenant users: %v", err)
+		} else {
+			for _, name := range names {
+				uctx := ctx
+				if s.tenantContext != nil {
+					uctx = s.tenantContext(ctx, name)
+				}
+				scopes = append(scopes, struct {
+					username string
+					ctx      context.Context
+				}{username: name, ctx: uctx})
+			}
+		}
 	}
 	minuteKey := now.Format("2006-01-02T15:04")
+	for _, scope := range scopes {
+		s.tickScope(scope.ctx, scope.username, now, minuteKey)
+	}
+}
+
+// tickScope 评估单个库(主库或某用户库)的启用配置并触发命中项。
+func (s *Scheduler) tickScope(ctx context.Context, username string, now time.Time, minuteKey string) {
+	entries, err := s.store.ListEnabled(ctx)
+	if err != nil {
+		log.Printf("[cron] Failed to list enabled configurations (scope=%s): %v", username, err)
+		return
+	}
 	for _, e := range entries {
 		sched, perr := Parse(e.Expression)
 		if perr != nil {
@@ -113,9 +166,9 @@ func (s *Scheduler) Tick(ctx context.Context, now time.Time) {
 			}
 		}
 		if _, rerr := s.runner.CreateScheduledRun(runCtx, e.ProjectID, e.Branch); rerr != nil {
-			log.Printf("[cron] project %s: failed to create scheduled run: %v", e.ProjectID, rerr)
+			log.Printf("[cron] project %s: failed to create scheduled run (scope=%s): %v", e.ProjectID, username, rerr)
 		} else {
-			log.Printf("[cron] project %s: scheduled trigger (%s @ %s)", e.ProjectID, e.Expression, minuteKey)
+			log.Printf("[cron] project %s: scheduled trigger (%s @ %s, scope=%s)", e.ProjectID, e.Expression, minuteKey, username)
 		}
 	}
 }

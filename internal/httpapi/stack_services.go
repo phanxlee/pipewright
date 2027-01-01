@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"net/http"
 	"path"
 	"regexp"
@@ -191,7 +192,7 @@ func marshalStackServiceScriptPaths(paths []string) string {
 }
 
 func (s *stackServiceStore) list(ctx context.Context) ([]stackServiceRecord, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.conn(ctx).QueryContext(ctx,
 		`SELECT `+stackServiceSelectColumns+`
 		 FROM stack_services ORDER BY name, id`)
 	if err != nil {
@@ -210,7 +211,7 @@ func (s *stackServiceStore) list(ctx context.Context) ([]stackServiceRecord, err
 }
 
 func (s *stackServiceStore) get(ctx context.Context, id string) (stackServiceRecord, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.conn(ctx).QueryRowContext(ctx,
 		`SELECT `+stackServiceSelectColumns+`
 		 FROM stack_services WHERE id=?`, id)
 	rec, err := scanStackService(row)
@@ -226,7 +227,7 @@ func (s *stackServiceStore) findByServerStack(ctx context.Context, serverID, sta
 	if s == nil {
 		return stackServiceRecord{}, false, nil
 	}
-	row := s.db.QueryRowContext(ctx,
+	row := s.conn(ctx).QueryRowContext(ctx,
 		`SELECT `+stackServiceSelectColumns+`
 		 FROM stack_services WHERE server_id=? AND name=? ORDER BY updated_at DESC, id DESC LIMIT 1`, serverID, stackName)
 	rec, err := scanStackService(row)
@@ -244,7 +245,7 @@ func (s *stackServiceStore) deploymentRepoExists(ctx context.Context, id string)
 		return true, nil
 	}
 	var one int
-	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM deployment_repositories WHERE id=?`, id).Scan(&one)
+	err := s.conn(ctx).QueryRowContext(ctx, `SELECT 1 FROM deployment_repositories WHERE id=?`, id).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -286,7 +287,7 @@ func (s *stackServiceStore) create(ctx context.Context, in stackServiceInput) (s
 	if rec.TagBindings == nil {
 		rec.TagBindings = []stackServiceTagBinding{}
 	}
-	_, err := s.db.ExecContext(ctx,
+	_, err := s.conn(ctx).ExecContext(ctx,
 		`INSERT INTO stack_services (id, name, purpose, template, server_id, script_package, deploy_script, replicas,
 		 deploy_repo_id, template_mode, template_path, template_commit, script_paths, env_script_paths,
 		 tag_mode, tag_value, tag_app_id, tag_app_label, multi_tag, tag_bindings, created_at, updated_at)
@@ -316,7 +317,7 @@ func (s *stackServiceStore) copyToServer(ctx context.Context, sourceServerID, ta
 	if len(selected) == 0 {
 		return created, skipped, nil
 	}
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.conn(ctx).QueryContext(ctx,
 		`SELECT `+stackServiceSelectColumns+` FROM stack_services WHERE server_id=? ORDER BY name, id`, sourceServerID)
 	if err != nil {
 		return nil, nil, err
@@ -339,7 +340,7 @@ func (s *stackServiceStore) copyToServer(ctx context.Context, sourceServerID, ta
 	_ = rows.Close()
 
 	targetNames := map[string]bool{}
-	nameRows, err := s.db.QueryContext(ctx, `SELECT name FROM stack_services WHERE server_id=?`, targetServerID)
+	nameRows, err := s.conn(ctx).QueryContext(ctx, `SELECT name FROM stack_services WHERE server_id=?`, targetServerID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -426,7 +427,7 @@ func (s *stackServiceStore) update(ctx context.Context, id string, in stackServi
 		rec.TagBindings = []stackServiceTagBinding{}
 	}
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	_, err = s.db.ExecContext(ctx,
+	_, err = s.conn(ctx).ExecContext(ctx,
 		`UPDATE stack_services SET name=?, purpose=?, template=?, server_id=?, script_package=?, deploy_script=?, replicas=?,
 		 deploy_repo_id=?, template_mode=?, template_path=?, template_commit=?, script_paths=?, env_script_paths=?,
 		 tag_mode=?, tag_value=?, tag_app_id=?, tag_app_label=?, multi_tag=?, tag_bindings=?, updated_at=? WHERE id=?`,
@@ -441,7 +442,7 @@ func (s *stackServiceStore) update(ctx context.Context, id string, in stackServi
 }
 
 func (s *stackServiceStore) delete(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM stack_services WHERE id=?`, id)
+	res, err := s.conn(ctx).ExecContext(ctx, `DELETE FROM stack_services WHERE id=?`, id)
 	if err != nil {
 		return err
 	}
@@ -686,7 +687,7 @@ func (s *stackServiceStore) tagApplications(ctx context.Context, appUser string)
 	if s == nil || appUser == "" {
 		return out, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, app_name, project_name FROM (
+	rows, err := s.conn(ctx).QueryContext(ctx, `SELECT id, app_name, project_name FROM (
 		SELECT p.id AS id, p.name AS app_name, bp.name AS project_name
 		FROM workspace_business_projects bp
 		JOIN workspace_products wp ON wp.business_project_id = bp.id
@@ -1217,7 +1218,7 @@ func (s *stackServiceStore) latestCheckImageTag(ctx context.Context, projectID s
 		return "", errors.New("未选择项目-应用")
 	}
 	var runID string
-	err := s.db.QueryRowContext(ctx,
+	err := s.conn(ctx).QueryRowContext(ctx,
 		`SELECT id FROM pipeline_runs WHERE project_id=? ORDER BY created_at DESC, id DESC`+store.Limit(store.DialectOf(s.db), "1"),
 		projectID,
 	).Scan(&runID)
@@ -1227,7 +1228,7 @@ func (s *stackServiceStore) latestCheckImageTag(ctx context.Context, projectID s
 	if err != nil {
 		return "", errors.New("读取流水线运行记录失败")
 	}
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.conn(ctx).QueryContext(ctx,
 		`SELECT metadata_json FROM run_artifacts WHERE run_id=? ORDER BY created_at ASC, id ASC`, runID)
 	if err != nil {
 		return "", errors.New("读取流水线运行产物失败")
@@ -1919,4 +1920,11 @@ func makeStackAPINodeLabelsHandler(svc target.Service, aud audit.Recorder) http.
 		})
 		writeJSON(w, http.StatusOK, out)
 	}
+}
+
+// conn resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *stackServiceStore) conn(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
 }

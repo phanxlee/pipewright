@@ -43,7 +43,7 @@ func (s *service) authorizeMetrics(ctx context.Context, snapshot ConnectionSnaps
 	if e := tenancy.VerifyExecution(ctx); e != nil {
 		return e
 	}
-	if e := tenancy.Check(ctx, s.db, "server.inspect", "server", snapshot.Server.ID); e != nil {
+	if e := tenancy.Check(ctx, s.tenantDB(ctx), "server.inspect", "server", snapshot.Server.ID); e != nil {
 		return e
 	}
 	if e := vault.AuthorizeUse(ctx, s.vault, snapshot.Server.CredentialID); e != nil {
@@ -59,7 +59,7 @@ func (s *service) authorizeMetrics(ctx context.Context, snapshot ConnectionSnaps
 	return s.checkExecutionIdentity(ctx, &current.Server)
 }
 func (s *service) approveMetrics(ctx context.Context, id string) error {
-	on, e := tenancy.Enabled(ctx, s.db)
+	on, e := tenancy.Enabled(ctx, s.tenantDB(ctx))
 	if e != nil || !on {
 		return e
 	}
@@ -69,29 +69,29 @@ func (s *service) approveMetrics(ctx context.Context, id string) error {
 	}
 	if e = s.authorizeMetrics(ctx, snapshot); e != nil {
 		if errors.Is(e, tenancy.ErrForbidden) || errors.Is(e, tenancy.ErrConflict) {
-			return tenancy.RevokeAutomation(ctx, s.db, "server_metrics", id)
+			return tenancy.RevokeAutomation(ctx, s.tenantDB(ctx), "server_metrics", id)
 		}
 		return e
 	}
-	digest, e := metricsDigest(ctx, configstate.Queryer(ctx, s.db), id)
+	digest, e := metricsDigest(ctx, configstate.Queryer(ctx, s.tenantDB(ctx)), id)
 	if e != nil {
 		return e
 	}
-	return tenancy.ApproveAutomation(ctx, s.db, "server_metrics", id, "", digest, []tenancy.AutomationPermission{{Action: "server.inspect", ResourceID: id}, {Action: "credential.use", ResourceID: snapshot.Server.CredentialID}})
+	return tenancy.ApproveAutomation(ctx, s.tenantDB(ctx), "server_metrics", id, "", digest, []tenancy.AutomationPermission{{Action: "server.inspect", ResourceID: id}, {Action: "credential.use", ResourceID: snapshot.Server.CredentialID}})
 }
 func (s *service) MetricsAuthorizationState(ctx context.Context, id string) (string, error) {
-	if e := tenancy.Check(ctx, s.db, "server.inspect", "server", id); e != nil {
+	if e := tenancy.Check(ctx, s.tenantDB(ctx), "server.inspect", "server", id); e != nil {
 		return "", e
 	}
-	on, e := tenancy.Enabled(ctx, s.db)
+	on, e := tenancy.Enabled(ctx, s.tenantDB(ctx))
 	if e != nil || !on {
 		return "", e
 	}
-	digest, e := metricsDigest(ctx, configstate.Queryer(ctx, s.db), id)
+	digest, e := metricsDigest(ctx, configstate.Queryer(ctx, s.tenantDB(ctx)), id)
 	if e != nil {
 		return "", e
 	}
-	if tenancy.AutomationReady(ctx, s.db, "server_metrics", id, digest, s.metricsCurrent(id)) {
+	if tenancy.AutomationReady(ctx, s.tenantDB(ctx), "server_metrics", id, digest, s.metricsCurrent(id)) {
 		return "ready", nil
 	}
 	return "required", nil
@@ -100,14 +100,14 @@ func (s *service) CollectApproved(ctx context.Context, consume func(context.Cont
 	if consume == nil || tenancy.HasAuthorizationContext(ctx) {
 		return tenancy.ErrForbidden
 	}
-	on, e := tenancy.Enabled(ctx, s.db)
+	on, e := tenancy.Enabled(ctx, s.tenantDB(ctx))
 	if e != nil {
 		return e
 	}
 	if !on {
 		return tenancy.ErrForbidden
 	}
-	rows, e := s.db.QueryContext(ctx, `SELECT source_id FROM access_automation_authorizations WHERE source_kind='server_metrics' AND revoked_at IS NULL ORDER BY source_id`)
+	rows, e := s.tenantDB(ctx).QueryContext(ctx, `SELECT source_id FROM access_automation_authorizations WHERE source_kind='server_metrics' AND revoked_at IS NULL ORDER BY source_id`)
 	if e != nil {
 		return e
 	}
@@ -134,11 +134,11 @@ func (s *service) CollectApproved(ctx context.Context, consume func(context.Cont
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		digest, e := metricsDigest(ctx, s.db, id)
+		digest, e := metricsDigest(ctx, s.tenantDB(ctx), id)
 		if e != nil {
 			continue
 		}
-		principal, e := tenancy.AutomationContext(ctx, s.db, "server_metrics", id, digest, s.metricsCurrent(id))
+		principal, e := tenancy.AutomationContext(ctx, s.tenantDB(ctx), "server_metrics", id, digest, s.metricsCurrent(id))
 		if e != nil {
 			continue
 		}

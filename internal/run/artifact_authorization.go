@@ -17,7 +17,7 @@ func AuthorizeArtifactDownload(ctx context.Context, svc Service, id string) erro
 	return a.AuthorizeArtifactDownload(ctx, id)
 }
 func (s *service) AuthorizeArtifactDownload(ctx context.Context, id string) error {
-	return tenancy.Check(ctx, s.db, "artifact.download", "run", id)
+	return tenancy.Check(ctx, s.tenantDB(ctx), "artifact.download", "run", id)
 }
 
 type authorizedArtifactReader struct {

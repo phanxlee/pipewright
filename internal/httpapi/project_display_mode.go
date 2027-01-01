@@ -11,6 +11,7 @@ import (
 	"github.com/huangchengsir/pipewright/internal/audit"
 	"github.com/huangchengsir/pipewright/internal/configstate"
 	"github.com/huangchengsir/pipewright/internal/store"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 )
 
 const legacyProjectModeAccount = "instance-owner"
@@ -20,6 +21,14 @@ type projectDisplayMode struct {
 }
 
 // WithProjectDisplayMode wires the authenticated account preference endpoints.
+// WithTenantDB installs request-level tenant database routing. It is additive:
+// services that have not migrated to per-tenant stores continue to use the
+// master connection. The middleware makes the selected tenant available to
+// handlers through tenantdb.FromContext.
+func WithTenantDB(r *tenantdb.Registry) Option {
+	return func(o *options) { o.tenantDB = r }
+}
+
 func WithProjectDisplayMode(db *sql.DB) Option {
 	return func(o *options) { o.projectDisplayModeDB = db }
 }

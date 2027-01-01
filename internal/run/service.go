@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"regexp"
 	"strings"
 	"sync"
@@ -129,7 +130,7 @@ type service struct {
 	// 为 nil(无 pool;如纯单测 Service)时,Create 仅入库不调度。
 	// 返回非 nil 错误(队列满/已停机)时 Create 据此回滚并失败返回(不留挂死)。
 	enqueueMu sync.RWMutex
-	enqueue   func(runID string) error
+	enqueue   func(runID, owner string) error
 
 	// envResolver 可选:手动/定时/串联触发未显式带环境时,据项目分支映射补解析环境
 	// (与 webhook 路径对齐)。nil(纯单测 Service / 未注入)时 Create 不补解析,行为不变。
@@ -142,7 +143,7 @@ type service struct {
 }
 
 // setEnqueue 由 WorkerPool 注入调度回调(Create 入库后调用)。
-func (s *service) setEnqueue(fn func(runID string) error) {
+func (s *service) setEnqueue(fn func(runID, owner string) error) {
 	s.enqueueMu.Lock()
 	s.enqueue = fn
 	s.enqueueMu.Unlock()
@@ -218,7 +219,7 @@ func newService(db *sql.DB, opts ...Option) *service {
 // Create still admits the exact generated run and rechecks in its transaction.
 func AuthorizeManualStart(ctx context.Context, svc Service, projectID string) error {
 	if s, ok := svc.(*service); ok {
-		return tenancy.CheckRunAdmission(ctx, s.db, strings.TrimSpace(projectID), "new-resource")
+		return tenancy.CheckRunAdmission(ctx, s.tenantDB(ctx), strings.TrimSpace(projectID), "new-resource")
 	}
 	if tenancy.HasAuthorizationContext(ctx) {
 		return tenancy.ErrForbidden
@@ -231,7 +232,7 @@ func AuthorizeManualStart(ctx context.Context, svc Service, projectID string) er
 // No HTTP request or workflow configuration can supply the prepared object.
 func CreatePrepared(ctx context.Context, svc Service, projectID string, trigger Trigger, prepared *PreparedExecution, guard func(context.Context) error) (*Run, error) {
 	s, ok := svc.(*service)
-	if !ok || prepared == nil || guard == nil || s.executionAuthorizer == nil || !strings.HasPrefix(trigger.IdempotencyScope, "product-release:") || !validIdempotency(trigger) || configstate.Queryer(ctx, s.db) != s.db {
+	if !ok || prepared == nil || guard == nil || s.executionAuthorizer == nil || !strings.HasPrefix(trigger.IdempotencyScope, "product-release:") || !validIdempotency(trigger) || configstate.Queryer(ctx, s.tenantDB(ctx)) != s.tenantDB(ctx) {
 		return nil, ErrIdempotencyUnavailable
 	}
 	return s.create(ctx, projectID, trigger, prepared, guard)
@@ -282,12 +283,12 @@ func (s *service) create(ctx context.Context, projectID string, trigger Trigger,
 	var created *Run
 	now := time.Now().UTC()
 	id := uuid.NewString()
-	enabled, err := tenancy.Enabled(ctx, s.db)
+	enabled, err := tenancy.Enabled(ctx, s.tenantDB(ctx))
 	if err != nil {
 		return nil, err
 	}
 	if enabled && prepared == nil {
-		if err = tenancy.CheckRunAdmission(ctx, s.db, projectID, id); err != nil {
+		if err = tenancy.CheckRunAdmission(ctx, s.tenantDB(ctx), projectID, id); err != nil {
 			return nil, err
 		}
 		if s.executionAuthorizer == nil {
@@ -295,7 +296,7 @@ func (s *service) create(ctx context.Context, projectID string, trigger Trigger,
 		}
 		trigger.Type = tt
 		if strings.TrimSpace(trigger.Branch) == "" {
-			if err = configstate.Queryer(ctx, s.db).QueryRowContext(ctx, `SELECT default_branch FROM projects WHERE id=?`, projectID).Scan(&trigger.Branch); err != nil {
+			if err = configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx, `SELECT default_branch FROM projects WHERE id=?`, projectID).Scan(&trigger.Branch); err != nil {
 				return nil, err
 			}
 		}
@@ -315,21 +316,21 @@ func (s *service) create(ctx context.Context, projectID string, trigger Trigger,
 			return nil, tenancy.ErrForbidden
 		}
 	}
-	err = configstate.WithWriteTxContext(configstate.WithWriteAdmission(ctx, tenancy.LockAuthorization), s.db, func(txctx context.Context, q configstate.DBTX) error {
-		if err := tenancy.CheckRunAdmission(txctx, s.db, projectID, id); err != nil {
+	err = configstate.WithWriteTxContext(configstate.WithWriteAdmission(ctx, tenancy.LockAuthorization), s.tenantDB(ctx), func(txctx context.Context, q configstate.DBTX) error {
+		if err := tenancy.CheckRunAdmission(txctx, s.tenantDB(ctx), projectID, id); err != nil {
 			return err
 		}
-		enabled, err := tenancy.Enabled(txctx, s.db)
+		enabled, err := tenancy.Enabled(txctx, s.tenantDB(ctx))
 		if err != nil {
 			return err
 		}
 		if enabled && (s.executionAuthorizer == nil || prepared == nil) {
 			return tenancy.ErrForbidden
 		}
-		if err := configstate.LockEpochs(txctx, q, s.db, configstate.EpochPolicy, configstate.EpochSecrets, configstate.EpochExecutor); err != nil {
+		if err := configstate.LockEpochs(txctx, q, s.tenantDB(ctx), configstate.EpochPolicy, configstate.EpochSecrets, configstate.EpochExecutor); err != nil {
 			return err
 		}
-		if _, err := configstate.LockProject(txctx, q, s.db, projectID); err != nil {
+		if _, err := configstate.LockProject(txctx, q, s.tenantDB(ctx), projectID); err != nil {
 			return err
 		}
 		if s.configInitializer != nil {
@@ -384,7 +385,7 @@ func (s *service) create(ctx context.Context, projectID string, trigger Trigger,
 			return err
 		}
 		if enabled {
-			if err = tenancy.RecordOwnership(txctx, s.db, "run", id, projectID); err != nil {
+			if err = tenancy.RecordOwnership(txctx, s.tenantDB(ctx), "run", id, projectID); err != nil {
 				return err
 			}
 		}
@@ -395,12 +396,12 @@ func (s *service) create(ctx context.Context, projectID string, trigger Trigger,
 			}
 			if enabled {
 				permissions = append(permissions, tenancy.ExecutionPermission{Action: "run.start", ResourceID: id})
-				if err = tenancy.ApproveRun(txctx, s.db, id, projectID, digest, permissions); err != nil {
+				if err = tenancy.ApproveRun(txctx, s.tenantDB(ctx), id, projectID, digest, permissions); err != nil {
 					return err
 				}
 			}
 		}
-		_, err = configstate.AcquireActivityTx(txctx, q, s.db, configstate.Activity{ID: id, ProjectID: projectID, RunID: id, OwnerEpoch: s.activityOwner, Kind: "run", Phase: "queued"})
+		_, err = configstate.AcquireActivityTx(txctx, q, s.tenantDB(ctx), configstate.Activity{ID: id, ProjectID: projectID, RunID: id, OwnerEpoch: s.activityOwner, Kind: "run", Phase: "queued"})
 		if err != nil {
 			return err
 		}
@@ -426,9 +427,12 @@ func (s *service) create(ctx context.Context, projectID string, trigger Trigger,
 		return nil, err
 	}
 	// Finish the single dispatch attempt after commit, including caller disconnect.
-	finishCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// WithoutCancel keeps request-scoped values (tenant store) so the dispatch and
+	// post-commit writes still land in the caller's database; cancellation detaches.
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	ctx = finishCtx
+	owner := tenantOwner(ctx)
 
 	// 入队由 worker pool 调度(若已装配 pool)。无 pool 时仅入库(测试/无调度场景)。
 	s.enqueueMu.RLock()
@@ -442,7 +446,7 @@ func (s *service) create(ctx context.Context, projectID string, trigger Trigger,
 			}
 			return created, ErrPoolStopped
 		}
-		if err := fn(id); err != nil {
+		if err := fn(id, owner); err != nil {
 			if errors.Is(err, ErrQueueFull) || errors.Is(err, ErrPoolStopped) {
 				if persistErr := s.rejectDispatch(ctx, created); persistErr != nil {
 					return created, persistErr
@@ -451,14 +455,14 @@ func (s *service) create(ctx context.Context, projectID string, trigger Trigger,
 			return created, err
 		}
 		// Failure to record acknowledgement leaves a durable unknown, not a retry.
-		if _, err := s.db.ExecContext(ctx, `UPDATE mcp_run_requests SET dispatch_state = 'accepted' WHERE run_id = ?`, id); err != nil {
+		if _, err := s.tenantDB(ctx).ExecContext(ctx, `UPDATE mcp_run_requests SET dispatch_state = 'accepted' WHERE run_id = ?`, id); err != nil {
 			return created, err
 		}
 		created.DispatchState = "accepted"
 		return created, nil
 	}
 	if fn != nil {
-		if err := fn(id); err != nil {
+		if err := fn(id, owner); err != nil {
 			if errors.Is(err, ErrQueueFull) || errors.Is(err, ErrPoolStopped) {
 				if rejectErr := s.discardRejectedRun(ctx, created); rejectErr != nil {
 					return created, rejectErr
@@ -474,7 +478,7 @@ func (s *service) create(ctx context.Context, projectID string, trigger Trigger,
 func (s *service) rejectDispatch(ctx context.Context, created *Run) error {
 	finished := time.Now().UTC()
 	rejected := false
-	err := configstate.WithWriteTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
+	err := configstate.WithWriteTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, q configstate.DBTX) error {
 		if _, err := s.lockRunProject(txctx, q, created.ID); err != nil {
 			return err
 		}
@@ -541,7 +545,7 @@ func validIdempotency(t Trigger) bool {
 
 func (s *service) idempotentRun(ctx context.Context, t Trigger) (*Run, bool, error) {
 	var fingerprint, id, state string
-	err := s.db.QueryRowContext(ctx, `SELECT fingerprint, run_id, dispatch_state FROM mcp_run_requests WHERE scope = ? AND request_id = ?`, t.IdempotencyScope, t.IdempotencyKey).Scan(&fingerprint, &id, &state)
+	err := s.tenantDB(ctx).QueryRowContext(ctx, `SELECT fingerprint, run_id, dispatch_state FROM mcp_run_requests WHERE scope = ? AND request_id = ?`, t.IdempotencyScope, t.IdempotencyKey).Scan(&fingerprint, &id, &state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -563,7 +567,7 @@ func (s *service) idempotentRun(ctx context.Context, t Trigger) (*Run, bool, err
 
 func (s *service) Get(ctx context.Context, id string) (*Run, error) {
 	var out *Run
-	err := configstate.WithReadTxContext(ctx, s.db, func(txctx context.Context, _ configstate.DBTX) error {
+	err := configstate.WithReadTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, _ configstate.DBTX) error {
 		var err error
 		out, err = s.getAuthorized(txctx, id)
 		return err
@@ -571,13 +575,13 @@ func (s *service) Get(ctx context.Context, id string) (*Run, error) {
 	return out, err
 }
 func (s *service) getAuthorized(ctx context.Context, id string) (*Run, error) {
-	if predicate, active, err := tenancy.DeploymentMetadataPredicate(ctx, s.db, "pr.id"); active {
+	if predicate, active, err := tenancy.DeploymentMetadataPredicate(ctx, s.tenantDB(ctx), "pr.id"); active {
 		if err != nil {
 			return nil, err
 		}
 		r := &Run{}
 		var created string
-		err = configstate.Queryer(ctx, s.db).QueryRowContext(ctx, `SELECT pr.id,pr.project_id,pr.status,pr.trigger_type,pr.trigger_branch,pr.trigger_commit,pr.trigger_tag,pr.trigger_actor,pr.resolved_environment,pr.created_at FROM pipeline_runs pr WHERE pr.id=? AND `+predicate.SQL, append([]any{id}, predicate.Args...)...).Scan(&r.ID, &r.ProjectID, &r.Status, &r.Trigger.Type, &r.Trigger.Branch, &r.Trigger.Commit, &r.Trigger.Tag, &r.Trigger.Actor, &r.Trigger.ResolvedEnvironment, &created)
+		err = configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx, `SELECT pr.id,pr.project_id,pr.status,pr.trigger_type,pr.trigger_branch,pr.trigger_commit,pr.trigger_tag,pr.trigger_actor,pr.resolved_environment,pr.created_at FROM pipeline_runs pr WHERE pr.id=? AND `+predicate.SQL, append([]any{id}, predicate.Args...)...).Scan(&r.ID, &r.ProjectID, &r.Status, &r.Trigger.Type, &r.Trigger.Branch, &r.Trigger.Commit, &r.Trigger.Tag, &r.Trigger.Actor, &r.Trigger.ResolvedEnvironment, &created)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -590,7 +594,7 @@ func (s *service) getAuthorized(ctx context.Context, id string) (*Run, error) {
 		return r, nil
 	}
 
-	predicate, err := tenancy.QueryPredicate(ctx, s.db, "run.read", "pr.id")
+	predicate, err := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "run.read", "pr.id")
 	if err != nil {
 		return nil, err
 	}
@@ -606,7 +610,7 @@ func (s *service) getAuthorized(ctx context.Context, id string) (*Run, error) {
 		targetIDsJSON sql.NullString
 	)
 	r.ID = id
-	err = configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	err = configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT pr.project_id, COALESCE(p.name, ''), pr.status,
 		        pr.trigger_type, pr.trigger_branch, pr.trigger_commit, pr.trigger_tag, pr.trigger_actor,
 		        pr.created_at, pr.started_at, pr.finished_at,
@@ -635,10 +639,10 @@ func (s *service) getAuthorized(ctx context.Context, id string) (*Run, error) {
 		return nil, fmt.Errorf("run: load run: %w", err)
 	}
 
-	if on, e := tenancy.Enabled(ctx, s.db); e != nil {
+	if on, e := tenancy.Enabled(ctx, s.tenantDB(ctx)); e != nil {
 		return nil, e
 	} else if on && r.Trigger.ResolvedEnvironment != "" {
-		e = configstate.Queryer(ctx, s.db).QueryRowContext(ctx, `SELECT e.id FROM access_environments e JOIN access_ownership o ON o.tenant_id=e.tenant_id AND o.resource_kind='run' AND o.resource_id=? AND o.project_id=e.project_id WHERE e.project_id=? AND e.name=?`, r.ID, r.ProjectID, r.Trigger.ResolvedEnvironment).Scan(&r.AccessEnvironmentID)
+		e = configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx, `SELECT e.id FROM access_environments e JOIN access_ownership o ON o.tenant_id=e.tenant_id AND o.resource_kind='run' AND o.resource_id=? AND o.project_id=e.project_id WHERE e.project_id=? AND e.name=?`, r.ID, r.ProjectID, r.Trigger.ResolvedEnvironment).Scan(&r.AccessEnvironmentID)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return nil, e
 		}
@@ -683,7 +687,7 @@ func (s *service) getAuthorized(ctx context.Context, id string) (*Run, error) {
 }
 
 func (s *service) loadSteps(ctx context.Context, runID string) ([]Step, error) {
-	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
+	rows, err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryContext(ctx,
 		`SELECT id, name, COALESCE(stage, ''), status, ordinal, started_at, finished_at
 		 FROM run_steps WHERE run_id = ? ORDER BY ordinal ASC`, runID)
 	if err != nil {
@@ -717,7 +721,7 @@ func (s *service) loadSteps(ctx context.Context, runID string) ([]Step, error) {
 
 func (s *service) List(ctx context.Context, f ListFilter) (*ListResult, error) {
 	var out *ListResult
-	err := configstate.WithReadTxContext(ctx, s.db, func(txctx context.Context, _ configstate.DBTX) error {
+	err := configstate.WithReadTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, _ configstate.DBTX) error {
 		var err error
 		out, err = s.listAuthorized(txctx, f)
 		return err
@@ -729,7 +733,7 @@ func (s *service) List(ctx context.Context, f ListFilter) (*ListResult, error) {
 // 供管理员按当前页面筛选条件清理历史运行使用。
 func (s *service) ListIDs(ctx context.Context, f ListFilter) ([]string, error) {
 	var ids []string
-	err := configstate.WithReadTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
+	err := configstate.WithReadTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, q configstate.DBTX) error {
 		clause, args, err := s.listFilterClause(txctx, f)
 		if err != nil {
 			return err
@@ -755,7 +759,7 @@ func (s *service) ListIDs(ctx context.Context, f ListFilter) ([]string, error) {
 }
 
 func (s *service) listFilterClause(ctx context.Context, f ListFilter) (string, []any, error) {
-	predicate, authErr := tenancy.QueryPredicate(ctx, s.db, "run.read", "pr.id")
+	predicate, authErr := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "run.read", "pr.id")
 	if authErr != nil {
 		return "", nil, authErr
 	}
@@ -778,7 +782,7 @@ func (s *service) listFilterClause(ctx context.Context, f ListFilter) (string, [
 	if query := strings.TrimSpace(f.Query); query != "" {
 		// Match ASCII case-insensitively and non-ASCII literally on both stores.
 		// MySQL ID/commit columns are ASCII: convert operands before Unicode matching.
-		if store.DialectOf(s.db) == store.MySQL {
+		if store.DialectOf(s.tenantDB(ctx)) == store.MySQL {
 			pattern := literalASCIIRegexp(query)
 			predicates := make([]string, 0, 4)
 			for _, column := range []string{"pr.id", "pr.trigger_branch", "pr.trigger_commit", "pr.resolved_commit_sha"} {
@@ -786,7 +790,7 @@ func (s *service) listFilterClause(ctx context.Context, f ListFilter) (string, [
 				args = append(args, pattern)
 			}
 			where = append(where, "("+strings.Join(predicates, " OR ")+")")
-		} else if store.DialectOf(s.db) == store.PostgreSQL {
+		} else if store.DialectOf(s.tenantDB(ctx)) == store.PostgreSQL {
 			pattern := literalASCIIRegexp(query)
 			predicates := make([]string, 0, 4)
 			for _, column := range []string{"pr.id", "pr.trigger_branch", "pr.trigger_commit", "pr.resolved_commit_sha"} {
@@ -838,16 +842,16 @@ func (s *service) listAuthorized(ctx context.Context, f ListFilter) (*ListResult
 	}
 
 	var total int
-	if err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	if err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		"SELECT COUNT(1) FROM pipeline_runs pr"+clause, args...,
 	).Scan(&total); err != nil {
 		return nil, fmt.Errorf("run: count runs: %w", err)
 	}
 
 	offset := (page - 1) * size
-	pageSQL, pageArgs := store.Page(store.DialectOf(s.db), size, offset)
+	pageSQL, pageArgs := store.Page(store.DialectOf(s.tenantDB(ctx)), size, offset)
 	listArgs := append(append([]any{}, args...), pageArgs...)
-	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
+	rows, err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryContext(ctx,
 		`SELECT pr.id, pr.project_id, COALESCE(p.name, ''), pr.status,
 		        pr.trigger_type, pr.trigger_branch, pr.trigger_commit, pr.trigger_tag, pr.trigger_actor,
 		        pr.created_at, pr.started_at, pr.finished_at,
@@ -895,7 +899,7 @@ func (s *service) listAuthorized(ctx context.Context, f ListFilter) (*ListResult
 
 func (s *service) Cancel(ctx context.Context, id string) (*Run, error) {
 	ctx = configstate.WithWriteAdmission(ctx, tenancy.LockCompletionAuthorization)
-	if err := tenancy.Check(ctx, s.db, "run.cancel", "run", id); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "run.cancel", "run", id); err != nil {
 		return nil, err
 	}
 	r, err := s.Get(ctx, id)
@@ -912,11 +916,11 @@ func (s *service) Cancel(ctx context.Context, id string) (*Run, error) {
 	s.mu.Unlock()
 	if running && r.Status != StatusWaitingAction {
 		// Serialize the permission decision and cancellation request with revocation.
-		if err := configstate.WithWriteTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
-			if err := tenancy.LockCompletionAuthorization(txctx, s.db); err != nil {
+		if err := configstate.WithWriteTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, q configstate.DBTX) error {
+			if err := tenancy.LockCompletionAuthorization(txctx, s.tenantDB(ctx)); err != nil {
 				return err
 			}
-			if err := tenancy.Check(txctx, s.db, "run.cancel", "run", id); err != nil {
+			if err := tenancy.Check(txctx, s.tenantDB(ctx), "run.cancel", "run", id); err != nil {
 				return err
 			}
 			configstate.AfterCommit(txctx, cancel)
@@ -930,12 +934,12 @@ func (s *service) Cancel(ctx context.Context, id string) (*Run, error) {
 
 	// Waiting frontiers and queued continuations settle durably under the same
 	// project lock used by worker claim. Cancel never restores cluster resources.
-	if err := configstate.WithWriteTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
-		if err := tenancy.Check(txctx, s.db, "run.cancel", "run", id); err != nil {
+	if err := configstate.WithWriteTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, q configstate.DBTX) error {
+		if err := tenancy.Check(txctx, s.tenantDB(ctx), "run.cancel", "run", id); err != nil {
 			return err
 		}
 
-		if err := configstate.LockEpochs(txctx, q, s.db, configstate.EpochPolicy, configstate.EpochSecrets, configstate.EpochExecutor); err != nil {
+		if err := configstate.LockEpochs(txctx, q, s.tenantDB(ctx), configstate.EpochPolicy, configstate.EpochSecrets, configstate.EpochExecutor); err != nil {
 			return err
 		}
 		if _, err := s.lockRunProject(txctx, q, id); err != nil {
@@ -1011,7 +1015,7 @@ func (s *service) Cancel(ctx context.Context, id string) (*Run, error) {
 // 选取语义(冻结):同项目 + 同分支 + 更早 + 最近成功。created_at 以 RFC3339 文本存储,
 // 字典序与时间序一致(同一 UTC 格式),故可直接以文本比较取「早于 before」。
 func (s *service) LastSuccessfulRun(ctx context.Context, projectID, branch string, before time.Time) (*Run, error) {
-	predicate, authErr := tenancy.QueryPredicate(ctx, s.db, "run.read", "pr.id")
+	predicate, authErr := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "run.read", "pr.id")
 	if authErr != nil {
 		return nil, authErr
 	}
@@ -1023,10 +1027,10 @@ func (s *service) LastSuccessfulRun(ctx context.Context, projectID, branch strin
 	beforeStr := before.UTC().Format(time.RFC3339)
 
 	var id string
-	err := s.db.QueryRowContext(ctx,
+	err := s.tenantDB(ctx).QueryRowContext(ctx,
 		`SELECT id FROM pipeline_runs pr
 		 WHERE project_id = ? AND trigger_branch = ? AND status = ? AND created_at < ? AND `+predicate.SQL+`
-		 ORDER BY created_at DESC, id DESC`+store.Limit(store.DialectOf(s.db), "1"),
+		 ORDER BY created_at DESC, id DESC`+store.Limit(store.DialectOf(s.tenantDB(ctx)), "1"),
 		append([]any{projectID, branch, StatusSuccess, beforeStr}, predicate.Args...)...,
 	).Scan(&id)
 	if err != nil {
@@ -1051,7 +1055,7 @@ func (s *service) SetCommit(ctx context.Context, id, commit string) error {
 	if _, err := hex.DecodeString(commit); err != nil {
 		return ErrInvalidCommit
 	}
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.tenantDB(ctx).ExecContext(ctx,
 		`UPDATE pipeline_runs SET
 		 resolved_commit_conflict = CASE
 		   WHEN resolved_commit_sha <> '' AND resolved_commit_sha <> ? THEN 1
@@ -1072,7 +1076,7 @@ func (s *service) SetCommit(ctx context.Context, id, commit string) error {
 }
 
 func (s *service) SetFailureLog(ctx context.Context, id, logText string) error {
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.tenantDB(ctx).ExecContext(ctx,
 		`UPDATE pipeline_runs SET failure_log = ? WHERE id = ?`, logText, id)
 	if err != nil {
 		return fmt.Errorf("run: set failure log: %w", err)
@@ -1085,13 +1089,13 @@ func (s *service) SetFailureLog(ctx context.Context, id, logText string) error {
 
 // GetFailureLog 取某次运行的失败日志原文(脱敏前;空串 = 无)。不存在 → ErrNotFound。
 func (s *service) GetFailureLog(ctx context.Context, id string) (string, error) {
-	predicate, authErr := tenancy.QueryPredicate(ctx, s.db, "run.read", "pr.id")
+	predicate, authErr := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "run.read", "pr.id")
 	if authErr != nil {
 		return "", authErr
 	}
 
 	var logText string
-	err := s.db.QueryRowContext(ctx,
+	err := s.tenantDB(ctx).QueryRowContext(ctx,
 		`SELECT failure_log FROM pipeline_runs pr WHERE id = ? AND `+predicate.SQL, append([]any{id}, predicate.Args...)...).Scan(&logText)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1111,7 +1115,7 @@ func (s *service) SaveDiagnosis(ctx context.Context, id string, d *Diagnosis) er
 		return fmt.Errorf("run: encode diagnosis: %w", err)
 	}
 	ctx = configstate.WithWriteAdmission(ctx, tenancy.LockAuthorization)
-	return configstate.WithWriteTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
+	return configstate.WithWriteTxContext(ctx, s.tenantDB(ctx), func(txctx context.Context, q configstate.DBTX) error {
 		if err := s.AuthorizeDiagnosis(txctx, id); err != nil {
 			return err
 		}
@@ -1128,13 +1132,13 @@ func (s *service) SaveDiagnosis(ctx context.Context, id string, d *Diagnosis) er
 
 // GetDiagnosis 取某次运行已持久化的诊断(未诊断 → nil, nil)。不存在 → ErrNotFound。
 func (s *service) GetDiagnosis(ctx context.Context, id string) (*Diagnosis, error) {
-	predicate, authErr := tenancy.QueryPredicate(ctx, s.db, "run.read", "pr.id")
+	predicate, authErr := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "run.read", "pr.id")
 	if authErr != nil {
 		return nil, authErr
 	}
 
 	var diagnosisJSON string
-	err := s.db.QueryRowContext(ctx,
+	err := s.tenantDB(ctx).QueryRowContext(ctx,
 		`SELECT diagnosis_json FROM pipeline_runs pr WHERE id = ? AND `+predicate.SQL, append([]any{id}, predicate.Args...)...).Scan(&diagnosisJSON)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1159,13 +1163,13 @@ func (s *service) AppendLog(ctx context.Context, runID, stream string, stepOrdin
 	defer s.logMu.Unlock()
 
 	var maxSeq int
-	if err := s.db.QueryRowContext(ctx,
+	if err := s.tenantDB(ctx).QueryRowContext(ctx,
 		`SELECT COALESCE(MAX(seq), 0) FROM run_logs WHERE run_id = ?`, runID).Scan(&maxSeq); err != nil {
 		return 0, fmt.Errorf("run: max log seq: %w", err)
 	}
 	seq := maxSeq + 1
 
-	if _, err := s.db.ExecContext(ctx,
+	if _, err := s.tenantDB(ctx).ExecContext(ctx,
 		`INSERT INTO run_logs (id, run_id, seq, ts, stream, step_ordinal, text)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		uuid.NewString(), runID, seq, now, stream, stepOrdinal, text,
@@ -1177,7 +1181,7 @@ func (s *service) AppendLog(ctx context.Context, runID, stream string, stepOrdin
 
 // GetLogs 取 sinceSeq 之后的日志行(升序)。sinceSeq<=0 取全部。参数化 SQL;不全量驻留。
 func (s *service) GetLogs(ctx context.Context, runID string, sinceSeq int) ([]LogLine, error) {
-	predicate, authErr := tenancy.QueryPredicate(ctx, s.db, "run.read", "rl.run_id")
+	predicate, authErr := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "run.read", "rl.run_id")
 	if authErr != nil {
 		return nil, authErr
 	}
@@ -1185,7 +1189,7 @@ func (s *service) GetLogs(ctx context.Context, runID string, sinceSeq int) ([]Lo
 	if sinceSeq < 0 {
 		sinceSeq = 0
 	}
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.tenantDB(ctx).QueryContext(ctx,
 		`SELECT seq, ts, stream, step_ordinal, text
 		 FROM run_logs rl WHERE run_id = ? AND seq > ? AND `+predicate.SQL+` ORDER BY seq ASC`, append([]any{runID, sinceSeq}, predicate.Args...)...)
 	if err != nil {
@@ -1229,7 +1233,7 @@ func (s *service) ResumeFromApproval(ctx context.Context, id string) error {
 // FailOrphanedRuns 实现 Service:启动时把残留非终态运行清为 failed(孤儿,不可恢复)。
 func (s *service) FailOrphanedRuns(ctx context.Context) (int, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.tenantDB(ctx).ExecContext(ctx,
 		`UPDATE pipeline_runs SET status = ?, finished_at = ?
 		 WHERE status IN (?, ?, ?) AND NOT (EXISTS(SELECT 1 FROM k8s_release_continuations c WHERE c.run_id=pipeline_runs.id AND c.state IN ('pending','delivering','running')))`,
 		StatusFailed, now, StatusQueued, StatusRunning, StatusWaitingApproval,
@@ -1264,7 +1268,7 @@ func (s *service) transition(ctx context.Context, id, from, to string, requireFr
 		args = append(args, from)
 	}
 
-	res, err := configstate.Queryer(ctx, s.db).ExecContext(ctx, q, args...)
+	res, err := configstate.Queryer(ctx, s.tenantDB(ctx)).ExecContext(ctx, q, args...)
 	if err != nil {
 		return fmt.Errorf("run: transition: %w", err)
 	}
@@ -1282,9 +1286,9 @@ func (s *service) transition(ctx context.Context, id, from, to string, requireFr
 // failToTerminal 幂等地把运行置为 failed:先读当前状态,已是终态则不动,
 // 否则按当前状态合法转移到 failed(queued→failed 或 running→failed)。
 // 用于 worker panic/加载失败兜底:不假定来源是 running(避免破坏 started_at 语义)。
-func (s *service) failToTerminal(runID string) {
+func (s *service) failToTerminal(ctx context.Context, runID string) {
 	var status string
-	err := s.db.QueryRowContext(context.Background(),
+	err := s.tenantDB(context.WithoutCancel(ctx)).QueryRowContext(context.WithoutCancel(ctx),
 		`SELECT status FROM pipeline_runs WHERE id = ?`, runID).Scan(&status)
 	if err != nil {
 		// 不存在/读失败:无可兜底(记录已删或库异常)。
@@ -1293,7 +1297,7 @@ func (s *service) failToTerminal(runID string) {
 	if IsTerminal(status) {
 		return // 已终态:幂等返回。
 	}
-	if err := s.transition(context.Background(), runID, status, StatusFailed, true); err != nil {
+	if err := s.transition(context.WithoutCancel(ctx), runID, status, StatusFailed, true); err != nil {
 		// 竞态(状态在读后被改):非致命,SSE/轮询仍可见最终态。
 		_ = err
 	}
@@ -1302,7 +1306,7 @@ func (s *service) failToTerminal(runID string) {
 // ensureProjectExists 校验项目存在(运行依附项目)。
 func (s *service) ensureProjectExists(ctx context.Context, projectID string) error {
 	var one int
-	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM projects WHERE id = ?`, projectID).Scan(&one)
+	err := s.tenantDB(ctx).QueryRowContext(ctx, `SELECT 1 FROM projects WHERE id = ?`, projectID).Scan(&one)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrProjectNotFound
@@ -1350,4 +1354,21 @@ func literalASCIIRegexp(query string) string {
 		}
 	}
 	return pattern.String()
+}
+
+// tenantDB resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *service) tenantDB(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
+}
+
+// tenantOwner returns the tenant username carried by ctx ("" = master
+// database). Background jobs and legacy single-administrator deployments pass
+// no tenant store and therefore own runs on the master database.
+func tenantOwner(ctx context.Context) string {
+	if st, ok := tenantdb.FromContext(ctx); ok {
+		return st.Username()
+	}
+	return ""
 }

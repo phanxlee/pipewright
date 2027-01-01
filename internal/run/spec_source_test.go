@@ -26,7 +26,7 @@ func TestSpecSourceRoundTrip(t *testing.T) {
 		t.Fatalf("新建运行不应有 spec_source, got %q", got.SpecSource.Source)
 	}
 
-	sink := &dbStepSink{svc: svc.(*service), runID: rn.ID}
+	sink := &dbStepSink{svc: svc.(*service), runID: rn.ID, ctx: context.Background()}
 
 	// 仓库来源写入 → 回读 repo + ref + file。
 	if err := sink.SetSpecSource(context.Background(),

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"github.com/huangchengsir/pipewright/internal/configstate"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"strings"
 )
 
@@ -35,7 +36,7 @@ func (r *EnvironmentResolver) ResolveEnv(ctx context.Context, projectID, branch 
 	}
 
 	var mappingsJSON string
-	err := configstate.Queryer(ctx, r.db).QueryRowContext(ctx,
+	err := configstate.Queryer(ctx, r.conn(ctx)).QueryRowContext(ctx,
 		`SELECT branch_mappings_json FROM pipeline_triggers WHERE project_id = ?`, projectID,
 	).Scan(&mappingsJSON)
 	if err != nil || strings.TrimSpace(mappingsJSON) == "" {
@@ -52,4 +53,10 @@ func (r *EnvironmentResolver) ResolveEnv(ctx context.Context, projectID, branch 
 		return "", nil
 	}
 	return m.Environment, m.TargetServerIDs
+}
+
+// conn resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store.
+func (r *EnvironmentResolver) conn(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, r.db)
 }

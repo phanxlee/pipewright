@@ -40,7 +40,7 @@ func TestReview106PausedCancelCommitsFrontierAndCallbackAtomically(t *testing.T)
 				if _, e = st.DB.Exec("UPDATE pipeline_runs SET status='waiting_action' WHERE id=?", r.ID); e != nil {
 					t.Fatal(e)
 				}
-				sink := &dbStepSink{svc: svc, runID: r.ID}
+				sink := &dbStepSink{svc: svc, runID: r.ID, ctx: context.Background()}
 				if e = sink.Plan(ctx, []StepDecl{{Name: "done"}, {Name: "pause"}, {Name: "later"}}); e != nil {
 					t.Fatal(e)
 				}

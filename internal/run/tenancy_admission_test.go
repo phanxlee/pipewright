@@ -106,7 +106,7 @@ func TestTenancyRunAdmissionAndPersistentDispatch(t *testing.T) {
 	runner := &accessProbeRunner{}
 	pool := NewWorkerPool(svc, WithRunner(runner))
 	pool.ctx = ctx
-	pool.execute(created.ID)
+	pool.execute(pendingRun{runID: created.ID})
 	if !runner.called {
 		t.Fatal("logout prevented approved dispatch")
 	}
@@ -125,7 +125,7 @@ func TestTenancyRunAdmissionAndPersistentDispatch(t *testing.T) {
 	suspended := &suspendedAccessRunner{db: db}
 	pausePool := NewWorkerPool(pausedService, WithRunner(suspended))
 	pausePool.ctx = ctx
-	pausePool.execute(paused.ID)
+	pausePool.execute(pendingRun{runID: paused.ID})
 	if err = db.QueryRow(`SELECT status FROM pipeline_runs WHERE id=?`, paused.ID).Scan(&status); err != nil || status != StatusWaitingAction {
 		t.Fatal("suspension lost", status, err)
 	}
@@ -145,7 +145,7 @@ func TestTenancyRunAdmissionAndPersistentDispatch(t *testing.T) {
 	denied := &accessProbeRunner{}
 	blockedPool := NewWorkerPool(other, WithRunner(denied))
 	blockedPool.ctx = ctx
-	blockedPool.execute(second.ID)
+	blockedPool.execute(pendingRun{runID: second.ID})
 	if denied.called {
 		t.Fatal("missing capability executed")
 	}

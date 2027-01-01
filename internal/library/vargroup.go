@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/huangchengsir/pipewright/internal/configstate"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"strings"
 	"time"
 
@@ -84,11 +85,11 @@ func NewVarGroupService(db *sql.DB, v vault.Vault) VarGroupService {
 }
 
 func (s *varGroupService) List(ctx context.Context) ([]VarGroup, error) {
-	predicate, err := tenancy.QueryPredicate(ctx, s.db, "variable_group.read", "variable_groups.id")
+	predicate, err := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "variable_group.read", "variable_groups.id")
 	if err != nil {
 		return nil, err
 	}
-	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
+	rows, err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryContext(ctx,
 		`SELECT id, name, description, vars_json, created_at, updated_at
 		 FROM variable_groups WHERE `+predicate.SQL+` ORDER BY name ASC`, predicate.Args...)
 	if err != nil {
@@ -112,7 +113,7 @@ func (s *varGroupService) List(ctx context.Context) ([]VarGroup, error) {
 
 	// rows 关闭后再回算掩码(每个 secret 引用单独查 credentials.masked_value)。
 	for i := range out {
-		if err := pipeline.ApplyVarMasks(ctx, s.db, out[i].Vars); err != nil {
+		if err := pipeline.ApplyVarMasks(ctx, s.tenantDB(ctx), out[i].Vars); err != nil {
 			return nil, err
 		}
 	}
@@ -120,12 +121,12 @@ func (s *varGroupService) List(ctx context.Context) ([]VarGroup, error) {
 }
 
 func (s *varGroupService) Get(ctx context.Context, id string) (*VarGroup, error) {
-	predicate, err := tenancy.QueryPredicate(ctx, s.db, "variable_group.read", "variable_groups.id")
+	predicate, err := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "variable_group.read", "variable_groups.id")
 	if err != nil {
 		return nil, err
 	}
 	args := append([]any{strings.TrimSpace(id)}, predicate.Args...)
-	row := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	row := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT id, name, description, vars_json, created_at, updated_at
 		 FROM variable_groups WHERE id = ? AND `+predicate.SQL, args...)
 	g, err := scanGroupRow(row)
@@ -135,7 +136,7 @@ func (s *varGroupService) Get(ctx context.Context, id string) (*VarGroup, error)
 	if err != nil {
 		return nil, err
 	}
-	if err := pipeline.ApplyVarMasks(ctx, s.db, g.Vars); err != nil {
+	if err := pipeline.ApplyVarMasks(ctx, s.tenantDB(ctx), g.Vars); err != nil {
 		return nil, err
 	}
 	return g, nil
@@ -143,7 +144,7 @@ func (s *varGroupService) Get(ctx context.Context, id string) (*VarGroup, error)
 
 func (s *varGroupService) create(ctx context.Context, in VarGroupInput) (*VarGroup, error) {
 	id := uuid.NewString()
-	if err := tenancy.CheckNew(ctx, s.db, "variable_group.create", "variable_group", id); err != nil {
+	if err := tenancy.CheckNew(ctx, s.tenantDB(ctx), "variable_group.create", "variable_group", id); err != nil {
 		return nil, err
 	}
 	name, varsJSON, err := s.validate(ctx, in)
@@ -151,12 +152,12 @@ func (s *varGroupService) create(ctx context.Context, in VarGroupInput) (*VarGro
 		return nil, err
 	}
 
-	namespace, err := availableName(ctx, s.db, "variable_groups", id, name, ErrVarGroupNameTaken)
+	namespace, err := availableName(ctx, s.tenantDB(ctx), "variable_groups", id, name, ErrVarGroupNameTaken)
 	if err != nil {
 		return nil, err
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	_, err = configstate.Queryer(ctx, s.db).ExecContext(ctx,
+	_, err = configstate.Queryer(ctx, s.tenantDB(ctx)).ExecContext(ctx,
 		`INSERT INTO variable_groups (id, name_scope, name, description, vars_json, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		id, namespace, name, strings.TrimSpace(in.Description), varsJSON, nowStr, nowStr,
@@ -167,14 +168,14 @@ func (s *varGroupService) create(ctx context.Context, in VarGroupInput) (*VarGro
 		}
 		return nil, fmt.Errorf("library: insert variable group: %w", err)
 	}
-	if err = tenancy.RecordOwnership(ctx, s.db, "variable_group", id, ""); err != nil {
+	if err = tenancy.RecordOwnership(ctx, s.tenantDB(ctx), "variable_group", id, ""); err != nil {
 		return nil, err
 	}
 	return s.created(ctx, id)
 }
 
 func (s *varGroupService) update(ctx context.Context, id string, in VarGroupInput) (*VarGroup, error) {
-	if err := tenancy.Check(ctx, s.db, "variable_group.edit", "variable_group", strings.TrimSpace(id)); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "variable_group.edit", "variable_group", strings.TrimSpace(id)); err != nil {
 		return nil, err
 	}
 	id = strings.TrimSpace(id)
@@ -187,11 +188,11 @@ func (s *varGroupService) update(ctx context.Context, id string, in VarGroupInpu
 		return nil, err
 	}
 
-	if _, err = availableName(ctx, s.db, "variable_groups", id, name, ErrVarGroupNameTaken); err != nil {
+	if _, err = availableName(ctx, s.tenantDB(ctx), "variable_groups", id, name, ErrVarGroupNameTaken); err != nil {
 		return nil, err
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	_, err = configstate.Queryer(ctx, s.db).ExecContext(ctx,
+	_, err = configstate.Queryer(ctx, s.tenantDB(ctx)).ExecContext(ctx,
 		`UPDATE variable_groups SET name = ?, description = ?, vars_json = ?, updated_at = ?
 		 WHERE id = ?`,
 		name, strings.TrimSpace(in.Description), varsJSON, nowStr, id,
@@ -206,10 +207,10 @@ func (s *varGroupService) update(ctx context.Context, id string, in VarGroupInpu
 }
 
 func (s *varGroupService) delete(ctx context.Context, id string) error {
-	if err := tenancy.Check(ctx, s.db, "variable_group.delete", "variable_group", strings.TrimSpace(id)); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "variable_group.delete", "variable_group", strings.TrimSpace(id)); err != nil {
 		return err
 	}
-	res, err := configstate.Queryer(ctx, s.db).ExecContext(ctx,
+	res, err := configstate.Queryer(ctx, s.tenantDB(ctx)).ExecContext(ctx,
 		`DELETE FROM variable_groups WHERE id = ?`, strings.TrimSpace(id))
 	if err != nil {
 		return fmt.Errorf("library: delete variable group: %w", err)
@@ -221,7 +222,7 @@ func (s *varGroupService) delete(ctx context.Context, id string) error {
 	if n == 0 {
 		return ErrVarGroupNotFound
 	}
-	return removeOwnership(ctx, s.db, "variable_group", strings.TrimSpace(id))
+	return removeOwnership(ctx, s.tenantDB(ctx), "variable_group", strings.TrimSpace(id))
 }
 
 // validate 校验名称 + 经 pipeline.NormalizeVars 规范化变量(key 非空不重复;secret 引用存在性),
@@ -231,7 +232,7 @@ func (s *varGroupService) validate(ctx context.Context, in VarGroupInput) (strin
 	if name == "" {
 		return "", "", fmt.Errorf("%w: name must not be empty", ErrInvalidVarGroup)
 	}
-	if err := pipeline.AuthorizeReusableReferences(ctx, s.db, in.Vars); err != nil {
+	if err := pipeline.AuthorizeReusableReferences(ctx, s.tenantDB(ctx), in.Vars); err != nil {
 		return "", "", err
 	}
 	vars, err := pipeline.NormalizeVars(vault.WithContext(ctx, s.vault), in.Vars)
@@ -282,21 +283,21 @@ func scanGroupRow(row rowScanner) (*VarGroup, error) {
 }
 
 func (s *varGroupService) Create(ctx context.Context, in VarGroupInput) (out *VarGroup, err error) {
-	err = mutate(ctx, s.db, func(c context.Context) error { var e error; out, e = s.create(c, in); return e })
+	err = mutate(ctx, s.tenantDB(ctx), func(c context.Context) error { var e error; out, e = s.create(c, in); return e })
 	return
 }
 
 func (s *varGroupService) Update(ctx context.Context, id string, in VarGroupInput) (out *VarGroup, err error) {
-	err = mutate(ctx, s.db, func(c context.Context) error { var e error; out, e = s.update(c, id, in); return e })
+	err = mutate(ctx, s.tenantDB(ctx), func(c context.Context) error { var e error; out, e = s.update(c, id, in); return e })
 	return
 }
 
 func (s *varGroupService) Delete(ctx context.Context, id string) error {
-	return mutate(ctx, s.db, func(c context.Context) error { return s.delete(c, id) })
+	return mutate(ctx, s.tenantDB(ctx), func(c context.Context) error { return s.delete(c, id) })
 }
 
 func (s *varGroupService) created(ctx context.Context, id string) (*VarGroup, error) {
-	row := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	row := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT id, name, description, vars_json, created_at, updated_at
 		 FROM variable_groups WHERE id = ?`, id)
 	g, err := scanGroupRow(row)
@@ -306,8 +307,15 @@ func (s *varGroupService) created(ctx context.Context, id string) (*VarGroup, er
 	if err != nil {
 		return nil, err
 	}
-	if err := pipeline.ApplyVarMasks(ctx, s.db, g.Vars); err != nil {
+	if err := pipeline.ApplyVarMasks(ctx, s.tenantDB(ctx), g.Vars); err != nil {
 		return nil, err
 	}
 	return g, nil
+}
+
+// tenantDB resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *varGroupService) tenantDB(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
 }

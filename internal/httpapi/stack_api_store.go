@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"strings"
 	"sync"
 	"time"
@@ -41,7 +42,7 @@ func (c *stackAPICache) loadServicesLocked(ctx context.Context, serverID string)
 		return out, false, nil
 	}
 	var payload string
-	err := c.db.QueryRowContext(ctx,
+	err := c.conn(ctx).QueryRowContext(ctx,
 		`SELECT payload_json FROM stack_api_services WHERE server_id=?`, serverID).Scan(&payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, false, nil
@@ -75,7 +76,7 @@ func (c *stackAPICache) saveServicesLocked(ctx context.Context, serverID, server
 	if err != nil {
 		return err
 	}
-	tx, err := c.db.BeginTx(ctx, nil)
+	tx, err := c.conn(ctx).BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -99,7 +100,7 @@ func (c *stackAPICache) deleteServicesForServer(ctx context.Context, serverID st
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, err := c.db.ExecContext(ctx, `DELETE FROM stack_api_services WHERE server_id=?`, serverID)
+	_, err := c.conn(ctx).ExecContext(ctx, `DELETE FROM stack_api_services WHERE server_id=?`, serverID)
 	return err
 }
 
@@ -110,7 +111,7 @@ func (c *stackAPICache) loadNodes(ctx context.Context, serverID string) ([]stack
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	rows, err := c.db.QueryContext(ctx,
+	rows, err := c.conn(ctx).QueryContext(ctx,
 		`SELECT server_ip, node_id, node_ip, hostname, labels_json, status, availability, manager_status, engine_version, collected_at
 		 FROM stack_api_nodes WHERE server_id=? ORDER BY hostname, node_id`, serverID)
 	if err != nil {
@@ -144,7 +145,7 @@ func (c *stackAPICache) replaceNodes(ctx context.Context, serverID, serverIP str
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	tx, err := c.db.BeginTx(ctx, nil)
+	tx, err := c.conn(ctx).BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -286,7 +287,7 @@ func (c *stackAPICache) deleteServer(ctx context.Context, serverID string) error
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	tx, err := c.db.BeginTx(ctx, nil)
+	tx, err := c.conn(ctx).BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -298,4 +299,11 @@ func (c *stackAPICache) deleteServer(ctx context.Context, serverID string) error
 		return err
 	}
 	return tx.Commit()
+}
+
+// conn resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (c *stackAPICache) conn(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, c.db)
 }

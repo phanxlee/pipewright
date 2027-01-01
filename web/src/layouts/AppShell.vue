@@ -23,6 +23,8 @@ import ContinueOnboarding from '../components/onboarding/ContinueOnboarding.vue'
 import { useOnboardingPreferences } from '../composables/useOnboarding'
 import { logout } from '../api/auth'
 import { useSessionStore } from '../stores/session'
+import { access, type AccessUser } from '../api/access'
+import { setTenantUser } from '../api/http'
 import { useConfirm } from '../composables/useConfirm'
 import { useToast } from '../composables/useToast'
 import {useNavigationStore} from '../stores/navigation'
@@ -37,6 +39,18 @@ const sessionStore = useSessionStore()
 const navigation=useNavigationStore(),permissionStore=usePermissionStore()
 const teamOptions=computed(()=>navigation.teams.map(team=>({value:team.id,label:team.name})))
 const changingTeam=ref(false)
+const tenantUsers=ref<AccessUser[]>([])
+const tenantUser=ref(localStorage.getItem('pipewright-tenant-user') ?? '')
+const canSwitchTenantUser=computed(()=>sessionStore.user?.multiTenant===true&&sessionStore.user?.instanceAdmin===true)
+async function loadTenantUsers(){
+ if(!canSwitchTenantUser.value)return
+ try{tenantUsers.value=(await access.users()).users}catch{tenantUsers.value=[]}
+}
+function changeTenantUser(event:Event){
+ const username=(event.target as HTMLSelectElement).value
+ tenantUser.value=username
+ setTenantUser(username||null)
+}
 async function changeTeam(team:string){
  if(changingTeam.value||team===permissionStore.activeTeam||!navigation.teams.some(t=>t.id===team))return
  changingTeam.value=true
@@ -241,6 +255,16 @@ function toggleExpanded(): void {
       <div class="main-inner">
         <div v-if="sessionStore.user?.multiTenant && !sessionStore.user.mustChangePassword" class="team-switcher">
           <AppSelect :model-value="permissionStore.activeTeam" :options="teamOptions" :aria-label="t('access.team')" :disabled="changingTeam" portal @update:model-value="changeTeam" />
+          <select
+            v-if="canSwitchTenantUser"
+            class="tenant-user-switcher"
+            :value="tenantUser"
+            @focus="loadTenantUsers"
+            @change="changeTenantUser"
+          >
+            <option value="">Master / global</option>
+            <option v-for="user in tenantUsers" :key="user.id" :value="user.username">{{ user.username }}</option>
+          </select>
         </div>
         <router-view v-if="navigation.allows(route.path)" />
       </div>
@@ -253,7 +277,8 @@ function toggleExpanded(): void {
 </template>
 
 <style scoped>
-.team-switcher { display:flex; justify-content:flex-end; flex:0 0 auto; padding-bottom:12px; }
+.team-switcher { display:flex; justify-content:flex-end; flex:0 0 auto; gap:10px; padding-bottom:12px; }
+.tenant-user-switcher { height:36px; min-width:180px; border:1px solid var(--color-border-strong); border-radius:var(--rounded,8px); background:var(--color-card); color:var(--color-text); padding:0 10px; font-size:13px; }
 .team-switcher :deep(.app-select) { width:min(260px,100%); }
 .app-shell {
   display: grid;

@@ -73,7 +73,7 @@ func TestContinuationPlanReusesStepIdentityAndCannotReplayCompletedNode(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	sink := &dbStepSink{svc: svc, runID: rn.ID}
+	sink := &dbStepSink{svc: svc, runID: rn.ID, ctx: context.Background()}
 	ctx := context.Background()
 	decls := []StepDecl{{Name: "source", Stage: "source"}, {Name: "release", Stage: "deploy"}}
 	if err = sink.Plan(ctx, decls); err != nil {
@@ -84,7 +84,7 @@ func TestContinuationPlanReusesStepIdentityAndCannotReplayCompletedNode(t *testi
 	sink.StepDone(ctx, 0, StepSuccess)
 	sink.StepRunning(ctx, 1)
 	sink.StepDone(ctx, 1, StepWaitingAction)
-	resumed := &dbStepSink{svc: svc, runID: rn.ID}
+	resumed := &dbStepSink{svc: svc, runID: rn.ID, ctx: context.Background()}
 	decls[0].SeedStatus = StepSuccess
 	if err = resumed.Plan(ctx, decls); err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestContinuationPlanReusesStepIdentityAndCannotReplayCompletedNode(t *testi
 		t.Fatal("duplicated step rows", count)
 	}
 	decls[0].SeedStatus = ""
-	if err = (&dbStepSink{svc: svc, runID: rn.ID}).Plan(ctx, decls); err == nil {
+	if err = (&dbStepSink{svc: svc, runID: rn.ID, ctx: context.Background()}).Plan(ctx, decls); err == nil {
 		t.Fatal("completed source could be replayed")
 	}
 }

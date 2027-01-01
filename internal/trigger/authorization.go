@@ -13,10 +13,10 @@ import (
 // Legacy single-administrator mode retains its lazy default behavior.
 func (s *service) Get(ctx context.Context, projectID string) (*Config, error) {
 	projectID = strings.TrimSpace(projectID)
-	if err := tenancy.Check(ctx, s.db, "pipeline.read", "project", projectID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.read", "project", projectID); err != nil {
 		return nil, err
 	}
-	enabled, err := tenancy.Enabled(ctx, s.db)
+	enabled, err := tenancy.Enabled(ctx, s.tenantDB(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -34,28 +34,28 @@ func (s *service) Get(ctx context.Context, projectID string) (*Config, error) {
 	} else {
 		cfg.WebhookSecretMasked = masked
 	}
-	if err = tenancy.Check(ctx, s.db, "pipeline.read", "project", projectID); err != nil {
+	if err = tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.read", "project", projectID); err != nil {
 		return nil, err
 	}
 	if cfg.Events.Push || cfg.Events.Tag || cfg.Events.PullRequest || cfg.Events.Release {
 		cfg.AuthorizationState = "required"
-		digest, e := triggerDigest(ctx, configstate.Queryer(ctx, s.db), projectID)
-		if e == nil && tenancy.AutomationReady(ctx, s.db, "trigger", projectID, digest, func(c context.Context, q configstate.DBTX) (string, error) { return triggerDigest(c, q, projectID) }) {
+		digest, e := triggerDigest(ctx, configstate.Queryer(ctx, s.tenantDB(ctx)), projectID)
+		if e == nil && tenancy.AutomationReady(ctx, s.tenantDB(ctx), "trigger", projectID, digest, func(c context.Context, q configstate.DBTX) (string, error) { return triggerDigest(c, q, projectID) }) {
 			cfg.AuthorizationState = "ready"
 		}
 	}
 	return cfg, nil
 }
 func (s *service) mutateAuthorized(ctx context.Context, projectID string, fn func(context.Context) error) error {
-	if err := tenancy.Check(ctx, s.db, "pipeline.edit", "project", projectID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.edit", "project", projectID); err != nil {
 		return err
 	}
 	ctx = configstate.WithWriteAdmission(ctx, tenancy.LockAuthorization)
-	return configstate.WithWriteTxContext(ctx, s.db, func(c context.Context, _ configstate.DBTX) error {
-		if err := tenancy.LockAuthorization(c, s.db); err != nil {
+	return configstate.WithWriteTxContext(ctx, s.tenantDB(ctx), func(c context.Context, _ configstate.DBTX) error {
+		if err := tenancy.LockAuthorization(c, s.tenantDB(ctx)); err != nil {
 			return err
 		}
-		if err := tenancy.Check(c, s.db, "pipeline.edit", "project", projectID); err != nil {
+		if err := tenancy.Check(c, s.tenantDB(ctx), "pipeline.edit", "project", projectID); err != nil {
 			return err
 		}
 		return fn(c)
@@ -71,10 +71,10 @@ func (s *service) Save(ctx context.Context, projectID string, in SaveInput) (*Co
 		}
 		for _, m := range mappings {
 			for _, id := range m.TargetServerIDs {
-				if err := tenancy.CheckSameTeam(c, s.db, authz.ResourceRef{Kind: "server", ID: id}); err != nil {
+				if err := tenancy.CheckSameTeam(c, s.tenantDB(ctx), authz.ResourceRef{Kind: "server", ID: id}); err != nil {
 					return err
 				}
-				if err := tenancy.Check(c, s.db, "server.use", "server", id); err != nil {
+				if err := tenancy.Check(c, s.tenantDB(ctx), "server.use", "server", id); err != nil {
 					return err
 				}
 			}
@@ -86,7 +86,7 @@ func (s *service) Save(ctx context.Context, projectID string, in SaveInput) (*Co
 		}
 		for _, m := range mappings {
 			if m.Environment != "" {
-				if err = tenancy.RegisterEnvironment(c, s.db, projectID, m.Environment); err != nil {
+				if err = tenancy.RegisterEnvironment(c, s.tenantDB(ctx), projectID, m.Environment); err != nil {
 					return err
 				}
 			}

@@ -9,6 +9,7 @@ import (
 	"github.com/huangchengsir/pipewright/internal/configstate"
 	"github.com/huangchengsir/pipewright/internal/pipeline"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"strings"
 	"time"
 
@@ -82,11 +83,11 @@ func NewCustomNodeService(db *sql.DB) CustomNodeService {
 }
 
 func (s *customNodeService) List(ctx context.Context) ([]CustomNode, error) {
-	predicate, err := tenancy.QueryPredicate(ctx, s.db, "custom_node.read", "custom_nodes.id")
+	predicate, err := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "custom_node.read", "custom_nodes.id")
 	if err != nil {
 		return nil, err
 	}
-	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
+	rows, err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryContext(ctx,
 		`SELECT id, name, description, node_type, summary, config_json, created_at, updated_at
 		 FROM custom_nodes WHERE `+predicate.SQL+` ORDER BY name ASC`, predicate.Args...)
 	if err != nil {
@@ -109,12 +110,12 @@ func (s *customNodeService) List(ctx context.Context) ([]CustomNode, error) {
 }
 
 func (s *customNodeService) Get(ctx context.Context, id string) (*CustomNode, error) {
-	predicate, err := tenancy.QueryPredicate(ctx, s.db, "custom_node.read", "custom_nodes.id")
+	predicate, err := tenancy.QueryPredicate(ctx, s.tenantDB(ctx), "custom_node.read", "custom_nodes.id")
 	if err != nil {
 		return nil, err
 	}
 	args := append([]any{strings.TrimSpace(id)}, predicate.Args...)
-	row := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	row := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT id, name, description, node_type, summary, config_json, created_at, updated_at
 		 FROM custom_nodes WHERE id = ? AND `+predicate.SQL, args...)
 	n, err := scanCustomNode(row)
@@ -126,10 +127,10 @@ func (s *customNodeService) Get(ctx context.Context, id string) (*CustomNode, er
 
 func (s *customNodeService) create(ctx context.Context, in CustomNodeInput) (*CustomNode, error) {
 	id := uuid.NewString()
-	if err := tenancy.CheckNew(ctx, s.db, "custom_node.create", "custom_node", id); err != nil {
+	if err := tenancy.CheckNew(ctx, s.tenantDB(ctx), "custom_node.create", "custom_node", id); err != nil {
 		return nil, err
 	}
-	if err := pipeline.AuthorizeReusableReferences(ctx, s.db, in.Config); err != nil {
+	if err := pipeline.AuthorizeReusableReferences(ctx, s.tenantDB(ctx), in.Config); err != nil {
 		return nil, err
 	}
 	name, nodeType, configJSON, err := validateCustomNode(in)
@@ -137,12 +138,12 @@ func (s *customNodeService) create(ctx context.Context, in CustomNodeInput) (*Cu
 		return nil, err
 	}
 
-	namespace, err := availableName(ctx, s.db, "custom_nodes", id, name, ErrCustomNodeNameTaken)
+	namespace, err := availableName(ctx, s.tenantDB(ctx), "custom_nodes", id, name, ErrCustomNodeNameTaken)
 	if err != nil {
 		return nil, err
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	_, err = configstate.Queryer(ctx, s.db).ExecContext(ctx,
+	_, err = configstate.Queryer(ctx, s.tenantDB(ctx)).ExecContext(ctx,
 		`INSERT INTO custom_nodes (id, name_scope, name, description, node_type, summary, config_json, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, namespace, name, strings.TrimSpace(in.Description), nodeType, strings.TrimSpace(in.Summary), configJSON, nowStr, nowStr,
@@ -153,14 +154,14 @@ func (s *customNodeService) create(ctx context.Context, in CustomNodeInput) (*Cu
 		}
 		return nil, fmt.Errorf("library: insert custom node: %w", err)
 	}
-	if err = tenancy.RecordOwnership(ctx, s.db, "custom_node", id, ""); err != nil {
+	if err = tenancy.RecordOwnership(ctx, s.tenantDB(ctx), "custom_node", id, ""); err != nil {
 		return nil, err
 	}
 	return s.created(ctx, id)
 }
 
 func (s *customNodeService) update(ctx context.Context, id string, in CustomNodeInput) (*CustomNode, error) {
-	if err := tenancy.Check(ctx, s.db, "custom_node.edit", "custom_node", strings.TrimSpace(id)); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "custom_node.edit", "custom_node", strings.TrimSpace(id)); err != nil {
 		return nil, err
 	}
 	id = strings.TrimSpace(id)
@@ -168,7 +169,7 @@ func (s *customNodeService) update(ctx context.Context, id string, in CustomNode
 	if _, err := s.Get(ctx, id); err != nil {
 		return nil, err
 	}
-	if err := pipeline.AuthorizeReusableReferences(ctx, s.db, in.Config); err != nil {
+	if err := pipeline.AuthorizeReusableReferences(ctx, s.tenantDB(ctx), in.Config); err != nil {
 		return nil, err
 	}
 	name, nodeType, configJSON, err := validateCustomNode(in)
@@ -176,11 +177,11 @@ func (s *customNodeService) update(ctx context.Context, id string, in CustomNode
 		return nil, err
 	}
 
-	if _, err = availableName(ctx, s.db, "custom_nodes", id, name, ErrCustomNodeNameTaken); err != nil {
+	if _, err = availableName(ctx, s.tenantDB(ctx), "custom_nodes", id, name, ErrCustomNodeNameTaken); err != nil {
 		return nil, err
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	_, err = configstate.Queryer(ctx, s.db).ExecContext(ctx,
+	_, err = configstate.Queryer(ctx, s.tenantDB(ctx)).ExecContext(ctx,
 		`UPDATE custom_nodes SET name = ?, description = ?, node_type = ?, summary = ?, config_json = ?, updated_at = ?
 		 WHERE id = ?`,
 		name, strings.TrimSpace(in.Description), nodeType, strings.TrimSpace(in.Summary), configJSON, nowStr, id,
@@ -195,10 +196,10 @@ func (s *customNodeService) update(ctx context.Context, id string, in CustomNode
 }
 
 func (s *customNodeService) delete(ctx context.Context, id string) error {
-	if err := tenancy.Check(ctx, s.db, "custom_node.delete", "custom_node", strings.TrimSpace(id)); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "custom_node.delete", "custom_node", strings.TrimSpace(id)); err != nil {
 		return err
 	}
-	res, err := configstate.Queryer(ctx, s.db).ExecContext(ctx,
+	res, err := configstate.Queryer(ctx, s.tenantDB(ctx)).ExecContext(ctx,
 		`DELETE FROM custom_nodes WHERE id = ?`, strings.TrimSpace(id))
 	if err != nil {
 		return fmt.Errorf("library: delete custom node: %w", err)
@@ -210,7 +211,7 @@ func (s *customNodeService) delete(ctx context.Context, id string) error {
 	if n == 0 {
 		return ErrCustomNodeNotFound
 	}
-	return removeOwnership(ctx, s.db, "custom_node", strings.TrimSpace(id))
+	return removeOwnership(ctx, s.tenantDB(ctx), "custom_node", strings.TrimSpace(id))
 }
 
 // validateCustomNode 校验名称 + 类型非空,返回 trim 后名称/类型 + config 快照 JSON(nil 补 {})。
@@ -272,21 +273,21 @@ func scanCustomNode(row rowScanner) (*CustomNode, error) {
 }
 
 func (s *customNodeService) Create(ctx context.Context, in CustomNodeInput) (out *CustomNode, err error) {
-	err = mutate(ctx, s.db, func(c context.Context) error { var e error; out, e = s.create(c, in); return e })
+	err = mutate(ctx, s.tenantDB(ctx), func(c context.Context) error { var e error; out, e = s.create(c, in); return e })
 	return
 }
 
 func (s *customNodeService) Update(ctx context.Context, id string, in CustomNodeInput) (out *CustomNode, err error) {
-	err = mutate(ctx, s.db, func(c context.Context) error { var e error; out, e = s.update(c, id, in); return e })
+	err = mutate(ctx, s.tenantDB(ctx), func(c context.Context) error { var e error; out, e = s.update(c, id, in); return e })
 	return
 }
 
 func (s *customNodeService) Delete(ctx context.Context, id string) error {
-	return mutate(ctx, s.db, func(c context.Context) error { return s.delete(c, id) })
+	return mutate(ctx, s.tenantDB(ctx), func(c context.Context) error { return s.delete(c, id) })
 }
 
 func (s *customNodeService) created(ctx context.Context, id string) (*CustomNode, error) {
-	row := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	row := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT id, name, description, node_type, summary, config_json, created_at, updated_at
 		 FROM custom_nodes WHERE id = ?`, id)
 	n, err := scanCustomNode(row)
@@ -294,4 +295,11 @@ func (s *customNodeService) created(ctx context.Context, id string) (*CustomNode
 		return nil, ErrCustomNodeNotFound
 	}
 	return n, err
+}
+
+// tenantDB resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *customNodeService) tenantDB(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
 }

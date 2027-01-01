@@ -12,6 +12,7 @@ import (
 	"github.com/huangchengsir/pipewright/internal/audit"
 	"github.com/huangchengsir/pipewright/internal/consolelog"
 	"github.com/huangchengsir/pipewright/internal/run"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"github.com/huangchengsir/pipewright/internal/trigger"
 )
 
@@ -75,10 +76,33 @@ func webhookProvider(r *http.Request) string {
 	return "gitee"
 }
 
+// webhookTenantUsername 从 webhook 请求体顶层提取租户用户名。
+// 多租户部署下,调用方在请求体 JSON 中携带 "username"(或 "user_name")字段,
+// 平台据此直接路由到该用户的库,无需遍历所有用户库。缺失/非法 → 空串(主库,
+// 兼容 legacy 单管理员部署)。注意:仅凭 username 选中库并不能通过校验——
+// 目标库内的触发配置仍要验签通过才会创建运行。
+func webhookTenantUsername(body []byte) string {
+	var probe struct {
+		Username string `json:"username"`
+		UserName string `json:"user_name"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return ""
+	}
+	name := strings.TrimSpace(probe.Username)
+	if name == "" {
+		name = strings.TrimSpace(probe.UserName)
+	}
+	if name == "" || tenantdb.ValidateUsername(name) != nil {
+		return ""
+	}
+	return name
+}
+
 // makeWebhookHandler 返回 POST /api/webhooks/{token} handler(公开;靠签名校验;豁免 auth/CSRF）。
 // 验签失败 → 401(不创建);命中 → 200 {accepted:true,runId};否则 200 {accepted:false,ignored}.
 // 绝不回显密钥明文/密文;错误体永不含 secret。
-func makeWebhookHandler(rc *trigger.Receiver) http.HandlerFunc {
+func makeWebhookHandler(rc *trigger.Receiver, registry *tenantdb.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if rc == nil {
 			writeError(w, http.StatusServiceUnavailable, "internal", "webhook 接收服务未初始化")
@@ -86,7 +110,7 @@ func makeWebhookHandler(rc *trigger.Receiver) http.HandlerFunc {
 		}
 		token := chi.URLParam(r, "token")
 
-		// 限体积后读取原始 body(验签 + 解析所需)。
+		// 限体积后读取原始 body(验签 + 解析 + 租户路由所需)。
 		r.Body = http.MaxBytesReader(w, r.Body, webhookMaxBody)
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -97,7 +121,16 @@ func makeWebhookHandler(rc *trigger.Receiver) http.HandlerFunc {
 			return
 		}
 
-		res, err := rc.Handle(r.Context(), trigger.Delivery{
+		// 多租户路由:请求体携带 username → 注入该用户的库;否则走主库。
+		ctx := r.Context()
+		if registry != nil {
+			if username := webhookTenantUsername(body); username != "" {
+				consolelog.Debugf("[webhook] tenant=%q event=%q delivery=%q", username, webhookFirstHeader(r, "X-Gitlab-Event", trigger.HeaderGiteeEvent), webhookFirstHeader(r, trigger.HeaderGiteeDelivery, "Idempotency-Key", "X-Gitlab-Event-Uuid", "X-Gitlab-Webhook-Uuid"))
+				ctx = tenantdb.WithStore(ctx, tenantdb.NewStore(registry, username))
+			}
+		}
+
+		res, err := rc.Handle(ctx, trigger.Delivery{
 			Token:      token,
 			Provider:   webhookProvider(r),
 			Event:      webhookFirstHeader(r, "X-Gitlab-Event", trigger.HeaderGiteeEvent),

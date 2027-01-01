@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/huangchengsir/pipewright/internal/configstate"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
+	"github.com/huangchengsir/pipewright/internal/tenantdb"
 	"strings"
 	"time"
 
@@ -67,7 +68,7 @@ func (s *concurrencyService) get(ctx context.Context, projectID string) (*Concur
 		maxc    int
 		updated string
 	)
-	err := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
+	err := configstate.Queryer(ctx, s.tenantDB(ctx)).QueryRowContext(ctx,
 		`SELECT max_concurrent, updated_at FROM project_concurrency WHERE project_id = ?`,
 		strings.TrimSpace(projectID),
 	).Scan(&maxc, &updated)
@@ -87,9 +88,9 @@ func (s *concurrencyService) save(ctx context.Context, projectID string, maxConc
 		return nil, ErrInvalidConcurrency
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	err := configstate.MutateProject(ctx, s.db, projectID, func(txctx context.Context, q configstate.DBTX) error {
+	err := configstate.MutateProject(ctx, s.tenantDB(ctx), projectID, func(txctx context.Context, q configstate.DBTX) error {
 		_, writeErr := q.ExecContext(txctx,
-			store.InsertSQL(store.DialectOf(s.db), "project_concurrency",
+			store.InsertSQL(store.DialectOf(s.tenantDB(ctx)), "project_concurrency",
 				[]string{"project_id", "max_concurrent", "created_at", "updated_at"}, []string{"?", "?", "?", "?"},
 				[]string{"project_id"}, []string{"max_concurrent", "updated_at"}),
 			projectID, maxConcurrent, now, now,
@@ -119,14 +120,14 @@ func (s *concurrencyService) LimitFor(ctx context.Context, projectID string) int
 
 func (s *concurrencyService) Get(ctx context.Context, projectID string) (*ConcurrencyConfig, error) {
 	projectID = strings.TrimSpace(projectID)
-	if err := tenancy.Check(ctx, s.db, "pipeline.read", "project", projectID); err != nil {
+	if err := tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.read", "project", projectID); err != nil {
 		return nil, err
 	}
 	cfg, err := s.get(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
-	if err = tenancy.Check(ctx, s.db, "pipeline.read", "project", projectID); err != nil {
+	if err = tenancy.Check(ctx, s.tenantDB(ctx), "pipeline.read", "project", projectID); err != nil {
 		return nil, err
 	}
 	return cfg, nil
@@ -134,7 +135,7 @@ func (s *concurrencyService) Get(ctx context.Context, projectID string) (*Concur
 func (s *concurrencyService) Save(ctx context.Context, projectID string, maxConcurrent int) (*ConcurrencyConfig, error) {
 	projectID = strings.TrimSpace(projectID)
 	var cfg *ConcurrencyConfig
-	err := editProjectConfiguration(ctx, s.db, projectID, func(c context.Context) error {
+	err := editProjectConfiguration(ctx, s.tenantDB(ctx), projectID, func(c context.Context) error {
 		var err error
 		cfg, err = s.save(c, projectID, maxConcurrent)
 		return err
@@ -143,4 +144,11 @@ func (s *concurrencyService) Save(ctx context.Context, projectID string, maxConc
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// tenantDB resolves the caller's per-tenant database for the current request,
+// falling back to the master connection when ctx carries no tenant store
+// (background jobs and legacy single-administrator sessions).
+func (s *concurrencyService) tenantDB(ctx context.Context) *sql.DB {
+	return tenantdb.Select(ctx, s.db)
 }
