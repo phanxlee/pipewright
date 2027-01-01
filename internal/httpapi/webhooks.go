@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/huangchengsir/pipewright/internal/audit"
+	"github.com/huangchengsir/pipewright/internal/consolelog"
 	"github.com/huangchengsir/pipewright/internal/run"
 	"github.com/huangchengsir/pipewright/internal/trigger"
 )
@@ -72,6 +73,7 @@ func makeWebhookHandler(rc *trigger.Receiver) http.HandlerFunc {
 		r.Body = http.MaxBytesReader(w, r.Body, webhookMaxBody)
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
+			consolelog.Debugf("[webhook] request error event=%q delivery=%q error=%v", r.Header.Get(trigger.HeaderGiteeEvent), r.Header.Get(trigger.HeaderGiteeDelivery), err)
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体过大或读取失败")
 			return
 		}

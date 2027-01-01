@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/huangchengsir/pipewright/internal/consolelog"
 	"github.com/huangchengsir/pipewright/internal/store"
 	"github.com/huangchengsir/pipewright/internal/vault"
 )
@@ -124,8 +125,10 @@ func NewReceiver(db *sql.DB, v vault.Vault, runner RunCreator) *Receiver {
 //   - 事件未勾选 / 分支不匹配 / 重复投递 / 未匹配策略=ignore → Result{Accepted:false, Ignored:...}。
 //   - 命中 → 创建运行,Result{Accepted:true, RunID:...}。
 func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
+	consolelog.Debugf("[webhook] received event=%q delivery=%q timestamp=%q bodyBytes=%d", d.Event, d.DeliveryID, d.Timestamp, len(d.RawBody))
 	cfg, secret, err := rc.loadForVerify(ctx, d.Token)
 	if err != nil {
+		consolelog.Debugf("[webhook] rejected event=%q delivery=%q error=%v", d.Event, d.DeliveryID, err)
 		return nil, err
 	}
 	// 解密后的明文密钥用完即清零(防驻留)。
@@ -133,17 +136,21 @@ func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
 
 	mode, ok := verifySignature(d, secret)
 	if !ok {
+		consolelog.Debugf("[webhook] unauthorized project=%s event=%q delivery=%q reason=signature", cfg.ProjectID, d.Event, d.DeliveryID)
 		return nil, ErrUnauthorized
 	}
 	// 防重放时间窗:签名模式必须带新鲜 timestamp(缺失/超窗 → 401);
 	// 密码模式若带 timestamp 也校验(Gitee 密码模式通常不带,缺失则放行)。
 	if !timestampFresh(d.Timestamp, mode) {
+		consolelog.Debugf("[webhook] unauthorized project=%s event=%q delivery=%q reason=timestamp", cfg.ProjectID, d.Event, d.DeliveryID)
 		return nil, ErrUnauthorized
 	}
 
 	// 解析事件 → 是否订阅。
 	subscribed := eventSubscribed(d.Event, cfg.Events)
 	parsed := parsePayload(d.RawBody)
+	consolelog.Debugf("[webhook] parsed project=%s event=%q delivery=%q branch=%q commit=%q tag=%q subscribed=%t",
+		cfg.ProjectID, d.Event, d.DeliveryID, parsed.Branch, parsed.Commit, parsed.Tag, subscribed)
 
 	// 去重键:优先 X-Gitee-Delivery;缺失时回退 event+branch+commit 派生键。
 	deliveryKey := strings.TrimSpace(d.DeliveryID)
@@ -159,11 +166,14 @@ func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
 		return nil, err
 	}
 	if dup {
+		consolelog.Debugf("[webhook] result project=%s event=%q delivery=%q outcome=%s runId=", cfg.ProjectID, d.Event, d.DeliveryID, IgnoredDuplicate)
 		return &Result{Accepted: false, Ignored: IgnoredDuplicate}, nil
 	}
 
 	if !subscribed {
 		rc.setOutcome(ctx, recID, IgnoredEventNotSubscribed)
+		consolelog.Debugf("[webhook] result project=%s event=%q delivery=%q branch=%q commit=%q tag=%q outcome=%s runId=",
+			cfg.ProjectID, d.Event, d.DeliveryID, parsed.Branch, parsed.Commit, parsed.Tag, IgnoredEventNotSubscribed)
 		return &Result{Accepted: false, Ignored: IgnoredEventNotSubscribed}, nil
 	}
 
@@ -177,6 +187,8 @@ func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
 			reason = IgnoredUnmatchedIgnored
 		}
 		rc.setOutcome(ctx, recID, reason)
+		consolelog.Debugf("[webhook] result project=%s event=%q delivery=%q branch=%q commit=%q tag=%q outcome=%s runId=",
+			cfg.ProjectID, d.Event, d.DeliveryID, parsed.Branch, parsed.Commit, parsed.Tag, reason)
 		return &Result{Accepted: false, Ignored: reason}, nil
 	}
 
@@ -184,11 +196,15 @@ func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
 	// 拿不到改动文件列表(非 push 事件 / 畸形 payload / 无 commits)→ 放行不拦(诚实降级,见 matchPathFilters)。
 	if len(cfg.PathFilters) > 0 && len(parsed.ChangedFiles) > 0 && !matchPathFilters(cfg.PathFilters, parsed.ChangedFiles) {
 		rc.setOutcome(ctx, recID, IgnoredPathNoMatch)
+		consolelog.Debugf("[webhook] result project=%s event=%q delivery=%q branch=%q commit=%q tag=%q outcome=%s runId=",
+			cfg.ProjectID, d.Event, d.DeliveryID, parsed.Branch, parsed.Commit, parsed.Tag, IgnoredPathNoMatch)
 		return &Result{Accepted: false, Ignored: IgnoredPathNoMatch}, nil
 	}
 
 	runCtx, authorizationErr := triggerContext(ctx, rc.db, cfg.ProjectID)
 	if authorizationErr != nil {
+		consolelog.Debugf("[webhook] failed project=%s event=%q delivery=%q branch=%q commit=%q tag=%q error=%v",
+			cfg.ProjectID, d.Event, d.DeliveryID, parsed.Branch, parsed.Commit, parsed.Tag, authorizationErr)
 		if _, rollbackErr := rc.db.ExecContext(ctx, `DELETE FROM webhook_deliveries WHERE id=?`, recID); rollbackErr != nil {
 			return nil, rollbackErr
 		}
@@ -203,6 +219,8 @@ func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
 		ResolvedTargetServerIDs: mapping.TargetServerIDs,
 	})
 	if err != nil {
+		consolelog.Debugf("[webhook] failed project=%s event=%q delivery=%q branch=%q commit=%q tag=%q error=%v",
+			cfg.ProjectID, d.Event, d.DeliveryID, parsed.Branch, parsed.Commit, parsed.Tag, err)
 		// 创建失败:回滚去重占位,允许重试。回滚 DELETE 的错误不吞,合并进返回错误
 		// (否则占位残留会把后续重试误判为 duplicate)。
 		if _, derr := rc.db.ExecContext(ctx, `DELETE FROM webhook_deliveries WHERE id = ?`, recID); derr != nil {
@@ -211,6 +229,8 @@ func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
 		return nil, err
 	}
 
+	consolelog.Debugf("[webhook] result project=%s event=%q delivery=%q branch=%q commit=%q tag=%q outcome=%s runId=%s",
+		cfg.ProjectID, d.Event, d.DeliveryID, parsed.Branch, parsed.Commit, parsed.Tag, OutcomeAccepted, runID)
 	// 回填运行 id 与结果。运行已真实创建(幂等占位已落库),回填仅是注解;
 	// 回填失败不再 `_,_=` 静默丢弃 —— 做一次最佳努力重试,仍失败也不把已成功的创建翻成 500
 	// (去重占位仍在,后续重投会被正确判为 duplicate,不会重复创建)。

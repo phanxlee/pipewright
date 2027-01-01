@@ -5,7 +5,9 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -547,5 +549,40 @@ func TestGlobMatch(t *testing.T) {
 		if got := globMatch(c.pattern, c.s); got != c.want {
 			t.Errorf("globMatch(%q,%q)=%v want %v", c.pattern, c.s, got, c.want)
 		}
+	}
+}
+
+func TestWebhookDebugLogWritesConsoleLogOnlyWhenDebugEnabled(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	rc, _, token, secret := newReceiver(t)
+	delivery := func(id string) Delivery {
+		return Delivery{Token: token, Event: eventPush, TokenHdr: secret, DeliveryID: id, RawBody: pushBody("main", "abc123")}
+	}
+
+	t.Setenv("DEBUG", "")
+	if _, err := rc.Handle(context.Background(), delivery("debug-off")); err != nil {
+		t.Fatalf("handle with debug off: %v", err)
+	}
+	if _, err := os.Stat("console.log"); !os.IsNotExist(err) {
+		t.Fatalf("console.log should not be written when DEBUG is unset: %v", err)
+	}
+
+	t.Setenv("DEBUG", "1")
+	if _, err := rc.Handle(context.Background(), delivery("debug-on")); err != nil {
+		t.Fatalf("handle with debug on: %v", err)
+	}
+	raw, err := os.ReadFile("console.log")
+	if err != nil {
+		t.Fatalf("read console.log: %v", err)
+	}
+	log := string(raw)
+	for _, want := range []string{"[webhook] received", "event=\"Push Hook\"", "delivery=\"debug-on\"", "[webhook] parsed", "branch=\"main\"", "outcome=accepted", "runId=run-1"} {
+		if !strings.Contains(log, want) {
+			t.Fatalf("console.log missing %q://n%s", want, log)
+		}
+	}
+	if strings.Contains(log, secret) || strings.Contains(log, token) {
+		t.Fatalf("console.log leaked webhook secret or token")
 	}
 }

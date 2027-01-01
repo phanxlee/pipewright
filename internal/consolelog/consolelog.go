@@ -6,6 +6,7 @@ package consolelog
 import (
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -24,4 +25,12 @@ func Printf(format string, args ...any) {
 	}
 	defer func() { _ = f.Close() }()
 	_, _ = f.WriteString(line)
+}
+
+// Debugf writes like Printf only when the process environment has DEBUG=1.
+func Debugf(format string, args ...any) {
+	if strings.TrimSpace(os.Getenv("DEBUG")) != "1" {
+		return
+	}
+	Printf(format, args...)
 }
