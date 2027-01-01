@@ -67,6 +67,14 @@ func webhookFirstHeader(r *http.Request, names ...string) string {
 	return ""
 }
 
+func webhookProvider(r *http.Request) string {
+	if webhookFirstHeader(r, "X-Gitlab-Event", "X-Gitlab-Token", "X-Gitlab-Event-Uuid", "X-Gitlab-Webhook-Uuid") != "" ||
+		strings.HasPrefix(strings.TrimSpace(r.Header.Get("User-Agent")), "GitLab/") {
+		return "gitlab"
+	}
+	return "gitee"
+}
+
 // makeWebhookHandler 返回 POST /api/webhooks/{token} handler(公开;靠签名校验;豁免 auth/CSRF）。
 // 验签失败 → 401(不创建);命中 → 200 {accepted:true,runId};否则 200 {accepted:false,ignored}.
 // 绝不回显密钥明文/密文;错误体永不含 secret。
@@ -91,6 +99,7 @@ func makeWebhookHandler(rc *trigger.Receiver) http.HandlerFunc {
 
 		res, err := rc.Handle(r.Context(), trigger.Delivery{
 			Token:      token,
+			Provider:   webhookProvider(r),
 			Event:      webhookFirstHeader(r, "X-Gitlab-Event", trigger.HeaderGiteeEvent),
 			TokenHdr:   webhookFirstHeader(r, "X-Gitlab-Token", trigger.HeaderGiteeToken),
 			Timestamp:  webhookFirstHeader(r, trigger.HeaderGiteeTimestamp),

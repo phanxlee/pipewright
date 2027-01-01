@@ -96,6 +96,7 @@ type Result struct {
 // 不依赖 body;但 body 仍用于解析事件)。
 type Delivery struct {
 	Token      string
+	Provider   string // 代码平台:"gitee" / "gitlab";空按 gitee 兼容旧调用
 	Event      string
 	TokenHdr   string // X-Gitee-Token 头(密码模式=明文密钥;签名模式=base64 HMAC)
 	Timestamp  string
@@ -234,7 +235,7 @@ func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
 		Branch:                  runBranch,
 		Commit:                  parsed.Commit,
 		Tag:                     parsed.Tag,
-		Actor:                   "gitee",
+		Actor:                   webhookProviderActor(d.Provider),
 		ResolvedEnvironment:     mapping.Environment,
 		ResolvedTargetServerIDs: mapping.TargetServerIDs,
 	})
@@ -584,6 +585,13 @@ func parsePayload(body []byte) parsedPayload {
 		tag = rt
 	}
 	return parsedPayload{Branch: branch, Commit: commit, Tag: tag, Deleted: deleted, ChangedFiles: changedFiles(p.Commits)}
+}
+
+func webhookProviderActor(provider string) string {
+	if strings.EqualFold(strings.TrimSpace(provider), "gitlab") {
+		return "gitlab"
+	}
+	return "gitee"
 }
 
 // isZeroOID 判断 Git 全零对象 ID(删除引用事件 before/after 为全零)。

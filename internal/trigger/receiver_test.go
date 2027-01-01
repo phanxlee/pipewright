@@ -628,3 +628,35 @@ func TestWebhookDebugLogWritesConsoleLogOnlyWhenDebugEnabled(t *testing.T) {
 		t.Fatalf("console.log leaked webhook secret or token")
 	}
 }
+
+func TestWebhookProviderSetsRunActor(t *testing.T) {
+	rc, fake, token, secret := newReceiver(t)
+	res, err := rc.Handle(context.Background(), Delivery{
+		Token:      token,
+		Provider:   "gitlab",
+		Event:      eventPush,
+		TokenHdr:   secret,
+		DeliveryID: "d-gitlab-actor",
+		RawBody:    pushBody("main", "abc123"),
+	})
+	if err != nil || !res.Accepted {
+		t.Fatalf("gitlab handle: %+v err=%v", res, err)
+	}
+	if got := fake.calls[0].Actor; got != "gitlab" {
+		t.Fatalf("expected actor gitlab, got %q", got)
+	}
+	res, err = rc.Handle(context.Background(), Delivery{
+		Token:      token,
+		Provider:   "gitee",
+		Event:      eventPush,
+		TokenHdr:   secret,
+		DeliveryID: "d-gitee-actor",
+		RawBody:    pushBody("main", "def456"),
+	})
+	if err != nil || !res.Accepted {
+		t.Fatalf("gitee handle: %+v err=%v", res, err)
+	}
+	if got := fake.calls[1].Actor; got != "gitee" {
+		t.Fatalf("expected actor gitee, got %q", got)
+	}
+}
