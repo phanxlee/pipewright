@@ -266,3 +266,56 @@ func TestProjectRequiresAuth(t *testing.T) {
 		t.Fatalf("status = %d, want 401", resp.StatusCode)
 	}
 }
+
+func TestProjectListAndUpdateIncludeLatestRunStatus(t *testing.T) {
+	st := testStoreAuth(t)
+	svc := auth.NewService(st.DB, nil)
+	if err := svc.Bootstrap("admin", "testpass"); err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	v := vault.New(st.DB, testMasterKey())
+	psvc := project.New(st.DB, v, stubProber{branch: "main"})
+	srv := httptest.NewServer(New(testWebFSAuth(), svc, WithVault(v), WithProjects(psvc)))
+	t.Cleanup(srv.Close)
+	client := newTestClient(t)
+	csrf := loginWithClient(t, client, srv.URL)
+	credID := newGitCred(t, client, srv.URL, csrf, "ghp_status_token")
+
+	resp := doJSON(t, client, http.MethodPost, srv.URL+"/api/projects", csrf,
+		`{"name":"status-shop","repoUrl":"https://gitee.com/acme/status.git","credentialId":"`+credID+`"}`)
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	var created map[string]any
+	_ = json.Unmarshal(raw, &created)
+	projID, _ := created["id"].(string)
+	if projID == "" {
+		t.Fatalf("create project failed: %s", raw)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO pipeline_runs (id, project_id, status, trigger_type, trigger_branch, trigger_commit, trigger_actor, created_at) VALUES (?, ?, 'success', 'manual', 'main', 'abc123', 'admin', '2027-01-01T00:00:00Z')`, "run-ok", projID); err != nil {
+		t.Fatalf("insert run: %v", err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO pipeline_runs (id, project_id, status, trigger_type, trigger_branch, trigger_commit, trigger_actor, created_at) VALUES (?, ?, 'failed', 'manual', 'main', 'abc124', 'admin', '2026-12-31T00:00:00Z')`, "run-old", projID); err != nil {
+		t.Fatalf("insert old run: %v", err)
+	}
+
+	resp = doJSON(t, client, http.MethodGet, srv.URL+"/api/projects", "", "")
+	raw, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	var list []map[string]any
+	_ = json.Unmarshal(raw, &list)
+	if len(list) != 1 || list[0]["lastRunStatus"] != "成功" {
+		t.Fatalf("list lastRunStatus = %v, want 成功", list)
+	}
+
+	resp = doJSON(t, client, http.MethodPatch, srv.URL+"/api/projects/"+projID, csrf, `{"name":"status-shop-renamed"}`)
+	raw, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update status = %d: %s", resp.StatusCode, raw)
+	}
+	var updated map[string]any
+	_ = json.Unmarshal(raw, &updated)
+	if updated["lastRunStatus"] != "成功" {
+		t.Fatalf("updated lastRunStatus = %v, want 成功", updated["lastRunStatus"])
+	}
+}

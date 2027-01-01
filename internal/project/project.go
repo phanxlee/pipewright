@@ -17,6 +17,7 @@ import (
 	"github.com/huangchengsir/pipewright/internal/authz"
 	"github.com/huangchengsir/pipewright/internal/configstate"
 	"github.com/huangchengsir/pipewright/internal/tenancy"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -328,6 +329,46 @@ func (s *service) ListPaged(ctx context.Context, page, pageSize int) (*ListResul
 		return err
 	})
 	return result, err
+}
+
+// LatestRunStatusMap 返回各项目最近一次（按创建时间倒序）且当前调用者有权
+// 读取的流水线运行状态（原始领域状态，如 success/failed/running）。无运行或
+// 无 run.read 权限的项目不出现在结果中；调用方负责映射为前端展示状态。
+func (s *service) LatestRunStatusMap(ctx context.Context, projectIDs []string) (map[string]string, error) {
+	out := make(map[string]string, len(projectIDs))
+	if len(projectIDs) == 0 {
+		return out, nil
+	}
+	err := configstate.WithReadTxContext(ctx, s.db, func(txctx context.Context, q configstate.DBTX) error {
+		predicate, err := tenancy.QueryPredicate(txctx, s.db, "run.read", "r.id")
+		if err != nil {
+			return err
+		}
+		order := ` ORDER BY r.created_at DESC, r.id DESC` + store.Limit(store.DialectOf(s.db), "1")
+		for _, projectID := range projectIDs {
+			projectID = strings.TrimSpace(projectID)
+			if projectID == "" {
+				continue
+			}
+			if _, seen := out[projectID]; seen {
+				continue
+			}
+			var status string
+			err := q.QueryRowContext(txctx,
+				`SELECT r.status FROM pipeline_runs r WHERE r.project_id=? AND (`+predicate.SQL+`)`+order,
+				append([]any{projectID}, predicate.Args...)...,
+			).Scan(&status)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			out[projectID] = status
+		}
+		return nil
+	})
+	return out, err
 }
 
 // ListFiltered applies a server-generated storage predicate after application

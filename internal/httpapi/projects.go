@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,6 +37,31 @@ type projectDTO struct {
 	TargetServers   []string `json:"targetServers"`
 	CreatedAt       string   `json:"createdAt"`
 	UpdatedAt       string   `json:"updatedAt"`
+}
+
+type projectLatestRunStatusReader interface {
+	LatestRunStatusMap(context.Context, []string) (map[string]string, error)
+}
+
+func projectLatestRunStatuses(ctx context.Context, svc project.Service, ids []string) map[string]string {
+	reader, ok := svc.(projectLatestRunStatusReader)
+	if !ok {
+		return nil
+	}
+	statuses, err := reader.LatestRunStatusMap(ctx, ids)
+	if err != nil {
+		return nil
+	}
+	return statuses
+}
+
+func applyProjectLastRunStatus(dto *projectDTO, domainStatus string) {
+	if dto == nil || domainStatus == "" {
+		return
+	}
+	if status := workspaceCardRunStatus(domainStatus); status != "" {
+		dto.LastRunStatus = &status
+	}
 }
 
 // toProjectDTO 把领域 Project 转为契约 DTO。
@@ -123,9 +149,16 @@ func makeListProjectsHandler(svc project.Service) http.HandlerFunc {
 			writeProjectError(w, err)
 			return
 		}
+		ids := make([]string, 0, len(res.Items))
+		for i := range res.Items {
+			ids = append(ids, res.Items[i].ID)
+		}
+		statuses := projectLatestRunStatuses(r.Context(), svc, ids)
 		out := make([]projectDTO, 0, len(res.Items))
 		for i := range res.Items {
-			out = append(out, toProjectDTO(&res.Items[i]))
+			dto := toProjectDTO(&res.Items[i])
+			applyProjectLastRunStatus(&dto, statuses[res.Items[i].ID])
+			out = append(out, dto)
 		}
 		// 分页元信息经响应头暴露(不破坏数组契约;前端可选读取)。
 		w.Header().Set("X-Total-Count", strconv.Itoa(res.Total))
@@ -228,7 +261,10 @@ func makeUpdateProjectHandler(svc project.Service, aud audit.Recorder) http.Hand
 			Detail:     map[string]any{"name": p.Name, "repoUrl": p.RepoURL, "defaultBranch": p.DefaultBranch},
 			IP:         clientIP(r),
 		})
-		writeJSON(w, http.StatusOK, toProjectDTO(p))
+		dto := toProjectDTO(p)
+		statuses := projectLatestRunStatuses(r.Context(), svc, []string{p.ID})
+		applyProjectLastRunStatus(&dto, statuses[p.ID])
+		writeJSON(w, http.StatusOK, dto)
 	}
 }
 
