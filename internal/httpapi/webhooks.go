@@ -58,6 +58,15 @@ type webhookIgnoredDTO struct {
 	Ignored  string `json:"ignored"`
 }
 
+func webhookFirstHeader(r *http.Request, names ...string) string {
+	for _, name := range names {
+		if value := strings.TrimSpace(r.Header.Get(name)); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 // makeWebhookHandler 返回 POST /api/webhooks/{token} handler(公开;靠签名校验;豁免 auth/CSRF）。
 // 验签失败 → 401(不创建);命中 → 200 {accepted:true,runId};否则 200 {accepted:false,ignored}.
 // 绝不回显密钥明文/密文;错误体永不含 secret。
@@ -73,17 +82,19 @@ func makeWebhookHandler(rc *trigger.Receiver) http.HandlerFunc {
 		r.Body = http.MaxBytesReader(w, r.Body, webhookMaxBody)
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
-			consolelog.Debugf("[webhook] request error event=%q delivery=%q error=%v", r.Header.Get(trigger.HeaderGiteeEvent), r.Header.Get(trigger.HeaderGiteeDelivery), err)
+			consolelog.Debugf("[webhook] request error event=%q delivery=%q error=%v",
+				webhookFirstHeader(r, "X-Gitlab-Event", trigger.HeaderGiteeEvent),
+				webhookFirstHeader(r, trigger.HeaderGiteeDelivery, "Idempotency-Key", "X-Gitlab-Event-Uuid", "X-Gitlab-Webhook-Uuid"), err)
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体过大或读取失败")
 			return
 		}
 
 		res, err := rc.Handle(r.Context(), trigger.Delivery{
 			Token:      token,
-			Event:      r.Header.Get(trigger.HeaderGiteeEvent),
-			TokenHdr:   r.Header.Get(trigger.HeaderGiteeToken),
-			Timestamp:  r.Header.Get(trigger.HeaderGiteeTimestamp),
-			DeliveryID: r.Header.Get(trigger.HeaderGiteeDelivery),
+			Event:      webhookFirstHeader(r, "X-Gitlab-Event", trigger.HeaderGiteeEvent),
+			TokenHdr:   webhookFirstHeader(r, "X-Gitlab-Token", trigger.HeaderGiteeToken),
+			Timestamp:  webhookFirstHeader(r, trigger.HeaderGiteeTimestamp),
+			DeliveryID: webhookFirstHeader(r, trigger.HeaderGiteeDelivery, "Idempotency-Key", "X-Gitlab-Event-Uuid", "X-Gitlab-Webhook-Uuid"),
 			RawBody:    body,
 		})
 		if err != nil {

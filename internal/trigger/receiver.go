@@ -473,6 +473,18 @@ type giteePayload struct {
 			SHA string `json:"sha"`
 		} `json:"head"`
 	} `json:"pull_request"`
+	// GitLab 事件兼容字段:tag_push/push 复用上面的 ref/after/commits;
+	// release 用 tag + commit.id;merge_request 用 object_attributes.source_branch + last_commit.id。
+	Tag    string `json:"tag"`
+	Commit struct {
+		ID string `json:"id"`
+	} `json:"commit"`
+	ObjectAttributes struct {
+		SourceBranch string `json:"source_branch"`
+		LastCommit   struct {
+			ID string `json:"id"`
+		} `json:"last_commit"`
+	} `json:"object_attributes"`
 	// Release 是 Gitee「Release Hook」/ GitHub「release」事件载荷:tag 名在 tag_name,
 	// 目标 commit-ish(分支名或 SHA)在 target_commitish(Story 8-11 / FR-8-11)。
 	Release struct {
@@ -492,10 +504,17 @@ func parsePayload(body []byte) parsedPayload {
 	var p giteePayload
 	_ = json.Unmarshal(body, &p)
 
-	// 触发引用名:push/tag 取 ref 末段;release 事件 ref 缺省,取 release.tag_name。
+	// 触发引用名:push/tag 取 ref 末段;release 事件 ref 缺省,取 release.tag_name / GitLab tag;
+	// GitLab merge_request 取 object_attributes.source_branch。
 	branch := refToBranch(p.Ref)
 	if branch == "" {
 		branch = strings.TrimSpace(p.Release.TagName)
+	}
+	if branch == "" {
+		branch = strings.TrimSpace(p.Tag)
+	}
+	if branch == "" {
+		branch = strings.TrimSpace(p.ObjectAttributes.SourceBranch)
 	}
 	if branch == "" {
 		branch = strings.TrimSpace(p.PullRequest.Head.Ref)
@@ -511,6 +530,13 @@ func parsePayload(body []byte) parsedPayload {
 	if commit == "" {
 		commit = strings.TrimSpace(p.PullRequest.Head.SHA)
 	}
+	// GitLab merge_request 的提交在 object_attributes.last_commit.id,release 在 commit.id。
+	if commit == "" {
+		commit = strings.TrimSpace(p.ObjectAttributes.LastCommit.ID)
+	}
+	if commit == "" {
+		commit = strings.TrimSpace(p.Commit.ID)
+	}
 	// release 事件无 head_commit:回退到 target_commitish(分支名或 SHA)作为 commit 上下文。
 	if commit == "" {
 		commit = strings.TrimSpace(p.Release.TargetCommitish)
@@ -520,6 +546,8 @@ func parsePayload(body []byte) parsedPayload {
 	if strings.HasPrefix(strings.TrimSpace(p.Ref), "refs/tags/") {
 		tag = strings.TrimPrefix(strings.TrimSpace(p.Ref), "refs/tags/")
 	} else if rt := strings.TrimSpace(p.Release.TagName); rt != "" {
+		tag = rt
+	} else if rt := strings.TrimSpace(p.Tag); rt != "" {
 		tag = rt
 	}
 	return parsedPayload{Branch: branch, Commit: commit, Tag: tag, ChangedFiles: changedFiles(p.Commits)}

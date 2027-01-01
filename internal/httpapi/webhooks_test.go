@@ -238,3 +238,48 @@ func TestWebhookBranchNoMatch(t *testing.T) {
 		t.Fatalf("expected unmatched_ignored, got %v", out["ignored"])
 	}
 }
+
+// TestWebhookGitLabTagPushHeaders 验证 GitLab 认证头(X-Gitlab-Event/X-Gitlab-Token/
+// Idempotency-Key)与 tag_push 载荷可创建运行,并保持重复投递幂等。
+func TestWebhookGitLabTagPushHeaders(t *testing.T) {
+	srv, client, csrf, projID, token, secret := setupWebhookServer(t)
+
+	resp := doJSON(t, client, http.MethodPut, srv.URL+"/api/projects/"+projID+"/trigger", csrf,
+		`{"events":{"push":false,"tag":true,"pullRequest":false,"release":false},"branchMappings":[{"branchPattern":"p*","environment":"prod","targetServerIds":["srv-1"]}],"unmatchedPolicy":"ignore"}`)
+	_ = resp.Body.Close()
+
+	body := []byte(`{"object_kind":"tag_push","event_name":"tag_push","before":"73146e3f92c945e20520006ed58dc0a9860f0974","after":"c8e423a97fb5b86cfc0a25232bb37363041e7548","ref":"refs/tags/p20261225-01","checkout_sha":"c8e423a97fb5b86cfc0a25232bb37363041e7548","commits":[{"id":"c8e423a97fb5b86cfc0a25232bb37363041e7548","added":[],"modified":[".gitlab-ci.yml"],"removed":[]}],"total_commits_count":1}`)
+	post := func() map[string]any {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/webhooks/"+token, bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", "GitLab/18.11.15")
+		req.Header.Set("X-Gitlab-Event", "Tag Push Hook")
+		req.Header.Set("X-Gitlab-Token", secret)
+		req.Header.Set("Idempotency-Key", "gitlab-tag-delivery-1")
+		req.Header.Set("X-Gitlab-Event-Uuid", "gitlab-tag-event-1")
+		resp, err := (&http.Client{}).Do(req)
+		if err != nil {
+			t.Fatalf("do webhook: %v", err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", resp.StatusCode, raw)
+		}
+		var out map[string]any
+		_ = json.Unmarshal(raw, &out)
+		return out
+	}
+
+	first := post()
+	if first["accepted"] != true || first["runId"] == "" {
+		t.Fatalf("expected accepted run, got %v", first)
+	}
+	second := post()
+	if second["accepted"] != false || second["ignored"] != "duplicate" {
+		t.Fatalf("expected duplicate ignored, got %v", second)
+	}
+}
