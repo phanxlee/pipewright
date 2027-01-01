@@ -19,10 +19,6 @@ func TestDatabasePortabilityContract(t *testing.T) {
 		ctx := context.Background()
 		blobType := "BLOB"
 		textType := "VARCHAR(255)"
-		if st.Dialect == store.SQLServer {
-			blobType = "VARBINARY(MAX)"
-			textType = "NVARCHAR(255) COLLATE Latin1_General_100_BIN2"
-		}
 		if st.Dialect == store.PostgreSQL {
 			blobType = "BYTEA"
 		}

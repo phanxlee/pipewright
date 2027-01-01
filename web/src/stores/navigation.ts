@@ -9,9 +9,9 @@ import {usePermissionStore} from './permissions'
 export function routePages(path:string):string[]|null {
  path=path.replace(/\/+$/," ").trim().toLowerCase()||"/"
  if(path==='/settings/account'||path==='/settings')return []
- const settings:Record<string,string[]>={kubernetes:['page.kubernetes'],vault:['page.vault'],access:['page.roles','page.members'],mcp:['page.mcp'],'diagnosis-stats':['page.runs'],database:['page.database'],ai:['page.system'],oauth:['page.system'],notifications:['page.system'],'dns-providers':['page.system'],'deployment-repos':['page.system'],system:['page.system']}
+ const settings:Record<string,string[]>={kubernetes:['page.kubernetes'],vault:['page.vault'],access:['page.roles','page.members'],'diagnosis-stats':['page.runs'],database:['page.database'],ai:['page.system'],oauth:['page.system'],notifications:['page.system'],'deployment-repos':['page.system'],system:['page.system']}
  if(path.startsWith('/settings/'))return settings[path.slice(10)]??null
- const exact:Record<string,string[]>={'/dashboard':['page.dashboard'],'/projects':['page.projects'],'/runs':['page.runs'],'/library':['page.library'],'/metrics/dora':['page.dora'],'/environments':['page.environments'],'/servers':['page.servers'],'/server-status':['page.servers'],'/containers':['page.containers'],'/stack-services':['page.containers'],'/stacks-api':['page.containers'],'/stacks':['page.containers'],'/proxy':['page.certificates'],'/previews':['page.previews'],'/anomaly':['page.anomalies'],'/notifications':['page.system'],'/onboarding':['page.system'],'/':['page.dashboard'],'/mcp/config-maintenance':['page.mcp']}
+ const exact:Record<string,string[]>={'/dashboard':['page.dashboard'],'/projects':['page.projects'],'/runs':['page.runs'],'/library':['page.library'],'/metrics/dora':['page.dora'],'/environments':['page.environments'],'/servers':['page.servers'],'/server-status':['page.servers'],'/containers':['page.containers'],'/stack-services':['page.containers'],'/stacks-api':['page.containers'],'/stacks':['page.containers'],'/anomaly':['page.anomalies'],'/notifications':['page.system'],'/onboarding':['page.system'],'/':['page.dashboard'],}
  if(exact[path])return exact[path]!
  if(/^\/projects\/[^/]+\/(pipeline|triggers)$/.test(path))return ['page.pipeline']
  if(/^\/projects\/[^/]+\/code$/.test(path))return ['page.projects']
@@ -19,8 +19,7 @@ export function routePages(path:string):string[]|null {
  if(/^\/runs\/[^/]+$/.test(path))return ['page.runs']
  if(/^\/library\/studio(?:\/[^/]+)?$/.test(path))return ['page.library']
  if(/^\/servers\/[^/]+\/terminal$/.test(path))return ['page.servers']
- if(/^\/mcp\/config-drafts\/[^/]+\/review$/.test(path))return ['page.mcp']
- return null
+  return null
 }
 export const useNavigationStore=defineStore('navigation',()=>{
  const session=useSessionStore(),permissions=usePermissionStore()

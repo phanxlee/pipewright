@@ -130,7 +130,7 @@ async function request<T>(
       }
     }
     if (apiError && ['config_revision_required', 'precondition_required', 'revision_conflict', 'snapshot_stale'].includes(apiError.code)) {
-      apiError = { ...apiError, message: t('mcpConfig.reloadRequired') }
+      apiError = { ...apiError, message: t('pipelineHistory.draftConflict') }
     }
     const error = new HttpError(
       response.status,

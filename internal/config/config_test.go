@@ -82,8 +82,8 @@ func TestStoreConfig(t *testing.T) {
 		{"mysql without dsn errors", Config{DBDriver: "mysql"}, "", "", true},
 		{"postgres with dsn", Config{DBDriver: "postgres", DBDSN: "postgres://localhost/example"}, "postgres", "postgres://localhost/example", false},
 		{"postgres without dsn", Config{DBDriver: "postgres"}, "", "", true},
-		{"dm with dsn", Config{DBDriver: "dm", DBDSN: "dm://localhost/example"}, "dm", "dm://localhost/example", false},
-		{"dm without dsn", Config{DBDriver: "dm"}, "", "", true},
+		{"sqlserver rejected", Config{DBDriver: "sqlserver", DBDSN: "sqlserver://localhost/example"}, "", "", true},
+		{"dm rejected", Config{DBDriver: "dm", DBDSN: "dm://localhost/example"}, "", "", true},
 		{"unknown driver errors", Config{DBDriver: "unsupported"}, "", "", true},
 	}
 	for _, c := range cases {

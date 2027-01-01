@@ -794,21 +794,6 @@ func (s *service) listFilterClause(ctx context.Context, f ListFilter) (string, [
 				args = append(args, pattern)
 			}
 			where = append(where, "("+strings.Join(predicates, " OR ")+")")
-		} else if store.DialectOf(s.db) == store.SQLServer {
-			var folded strings.Builder
-			for _, ch := range query {
-				if ch >= 'A' && ch <= 'Z' {
-					ch += 'a' - 'A'
-				}
-				folded.WriteRune(ch)
-			}
-			pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_", "[", "![").Replace(folded.String()) + "%"
-			predicates := make([]string, 0, 4)
-			for _, column := range []string{"pr.id", "pr.trigger_branch", "pr.trigger_commit", "pr.resolved_commit_sha"} {
-				predicates = append(predicates, "TRANSLATE("+column+" COLLATE Latin1_General_100_BIN2, N'ABCDEFGHIJKLMNOPQRSTUVWXYZ', N'abcdefghijklmnopqrstuvwxyz') LIKE ? COLLATE Latin1_General_100_BIN2 ESCAPE '!' ")
-				args = append(args, pattern)
-			}
-			where = append(where, "("+strings.Join(predicates, " OR ")+")")
 		} else {
 			pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(query) + "%"
 			where = append(where, "(LOWER(pr.id) LIKE LOWER(?) ESCAPE '!' OR LOWER(pr.trigger_branch) LIKE LOWER(?) ESCAPE '!' OR LOWER(pr.trigger_commit) LIKE LOWER(?) ESCAPE '!' OR LOWER(pr.resolved_commit_sha) LIKE LOWER(?) ESCAPE '!')")

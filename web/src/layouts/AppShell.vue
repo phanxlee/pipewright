@@ -9,14 +9,12 @@ import GitFork from "@vicons/tabler/es/GitFork"
 import ChartBar from "@vicons/tabler/es/ChartBar"
 import Server from "@vicons/tabler/es/Server"
 import Box from "@vicons/tabler/es/Box"
-import Certificate from "@vicons/tabler/es/Certificate"
 import AlertTriangle from "@vicons/tabler/es/AlertTriangle"
 import Bell from "@vicons/tabler/es/Bell"
 import Settings from "@vicons/tabler/es/Settings"
 import Stack2 from "@vicons/tabler/es/Stack2"
 import Servicemark from "@vicons/tabler/es/Servicemark"
 import Rocket from "@vicons/tabler/es/Rocket"
-import Browser from "@vicons/tabler/es/Browser"
 import ChevronRight from "@vicons/tabler/es/ChevronRight"
 import Logout from "@vicons/tabler/es/Logout"
 import { NIcon } from 'naive-ui'
@@ -109,10 +107,6 @@ const navItems: NavItem[] = [
   { name: 'stack-services', to: '/stack-services', icon: Servicemark, labelKey: 'nav.stackServices', ariaKey: 'nav.stackServices' },
   // Stack-API:同 Stack 页面能力,数据与动作改走 Docker Engine API。
   { name: 'stack-api',     to: '/stacks-api',    icon: Stack2,     labelKey: 'nav.stackApi',      ariaKey: 'nav.stackApi' },
-  // R2 / E2.4: 证书总览大盘(跨主机跨域名一张表 + 到期高亮)。
-  { name: 'proxy-overview', to: '/proxy',        icon: Certificate, labelKey: 'nav.proxyOverview', ariaKey: 'nav.proxyOverview' },
-  // R4 / E4.1: PR 预览环境大盘(临时环境列表 + 手动回收)。
-  { name: 'previews',      to: '/previews',      icon: Browser,    labelKey: 'nav.previews',      ariaKey: 'nav.previews' },
   // Story 6-5: configurable anomaly detection & alerts (FR-23)
   { name: 'anomaly',       to: '/anomaly',       icon: AlertTriangle, labelKey: 'nav.anomaly',    ariaKey: 'nav.anomaly' },
   { name: 'notifications', to: '/settings/notifications', icon: Bell, labelKey: 'nav.notifications', ariaKey: 'nav.notifications' },

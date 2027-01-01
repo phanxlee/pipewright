@@ -34,12 +34,6 @@ var mysqlMigrationFS embed.FS
 //go:embed migrations/postgres/*.sql
 var postgresMigrationFS embed.FS
 
-//go:embed migrations/sqlserver/*.sql
-var sqlserverMigrationFS embed.FS
-
-//go:embed migrations/dm/*.sql
-var dmMigrationFS embed.FS
-
 // Store holds the shared database/sql pool and its explicit SQL dialect.
 type Store struct {
 	DB *sql.DB
@@ -86,16 +80,12 @@ func ConnectContext(ctx context.Context, c OpenConfig) (*Store, error) {
 	switch c.Driver {
 	case "mysql":
 		return openMySQL(ctx, c.DSN)
-	case "sqlserver":
-		return openSQLServer(ctx, c.DSN)
 	case "postgres":
 		return openPostgres(ctx, c.DSN)
-	case "dm":
-		return openDM(ctx, c.DSN)
 	case "", "sqlite":
 		return connectSQLite(ctx, c.DSN)
 	default:
-		return nil, fmt.Errorf("store: unknown db driver %q (want sqlite|mysql|postgres|sqlserver|dm)", c.Driver)
+		return nil, fmt.Errorf("store: unknown db driver %q (want sqlite|mysql|postgres)", c.Driver)
 	}
 }
 
@@ -149,8 +139,12 @@ func openMySQL(ctx context.Context, dsn string) (*Store, error) {
 	return s, nil
 }
 
-// ErrDriverUnavailable is explicit until an approved DM connector is linked.
-var ErrDriverUnavailable = errors.New("store: DM driver is not available in this build")
+// ConnectProbeContext opens a short-lived connection bounded by ctx for
+// preflight checks. Supported drivers use the ordinary ConnectContext path;
+// callers must close the returned Store and cancel the bounded context.
+func ConnectProbeContext(ctx context.Context, cfg OpenConfig) (*Store, error) {
+	return ConnectContext(ctx, cfg)
+}
 
 func openPostgres(ctx context.Context, dsn string) (*Store, error) {
 	if strings.TrimSpace(dsn) == "" {
@@ -182,12 +176,6 @@ func openPostgres(ctx context.Context, dsn string) (*Store, error) {
 
 // migrationFS 返回当前方言对应的内嵌迁移文件系统与 glob。
 func (s *Store) migrationFS() (fs.FS, string) {
-	if s.Dialect == DM {
-		return dmMigrationFS, "migrations/dm/*.sql"
-	}
-	if s.Dialect == SQLServer {
-		return sqlserverMigrationFS, "migrations/sqlserver/*.sql"
-	}
 	if s.Dialect == PostgreSQL {
 		return postgresMigrationFS, "migrations/postgres/*.sql"
 	}
@@ -232,22 +220,8 @@ func (s *Store) Identity(ctx context.Context) (string, error) {
 // 领域表由各自 story 在需要时通过新增迁移创建。bootstrap DDL 与每条迁移的执行
 // 方式按方言分叉(见 schemaMigrationsDDL / applyMigration)。
 func (s *Store) migrate() error {
-	if s.Dialect != SQLite && s.Dialect != MySQL && s.Dialect != PostgreSQL && s.Dialect != SQLServer && s.Dialect != DM {
+	if s.Dialect != SQLite && s.Dialect != MySQL && s.Dialect != PostgreSQL {
 		return errors.New("store: migrations unavailable for this dialect")
-	}
-	if s.Dialect == DM {
-		release, err := s.lockDMMigrations()
-		if err != nil {
-			return err
-		}
-		defer release()
-	}
-	if s.Dialect == SQLServer {
-		release, err := s.lockSQLServerMigrations()
-		if err != nil {
-			return err
-		}
-		defer release()
 	}
 	// A session advisory lock serializes startup for this PostgreSQL schema.
 	if s.Dialect == PostgreSQL {
@@ -305,13 +279,6 @@ func (s *Store) migrate() error {
 
 // schemaMigrationsDDL 返回方言对应的版本跟踪表 DDL。MySQL 主键不能用 TEXT,改 VARCHAR。
 func (s *Store) schemaMigrationsDDL() string {
-	if s.Dialect == SQLServer {
-		return "IF OBJECT_ID(N'schema_migrations', N'U') IS NULL CREATE TABLE schema_migrations (version VARCHAR(255) PRIMARY KEY,applied_at VARCHAR(64) NOT NULL)"
-	}
-
-	if s.Dialect == DM {
-		return `CREATE TABLE IF NOT EXISTS schema_migrations(version VARCHAR(255) PRIMARY KEY,applied_at VARCHAR(64) NOT NULL)`
-	}
 	if s.Dialect == MySQL {
 		return `CREATE TABLE IF NOT EXISTS schema_migrations (
 			version    VARCHAR(255) PRIMARY KEY,
@@ -358,11 +325,8 @@ func (s *Store) applyMigration(version, sqlText string) error {
 		}
 	}
 
-	if s.Dialect == MySQL || s.Dialect == DM {
+	if s.Dialect == MySQL {
 		statements := splitStatements(sqlText)
-		if s.Dialect == DM {
-			statements = strings.Split(strings.ReplaceAll(sqlText, "\r\n", "\n"), "\n-- pipewright:statement\n")
-		}
 		for _, stmt := range statements {
 			if !hasSQLCode(stmt) {
 				continue
@@ -393,9 +357,6 @@ func (s *Store) applyMigration(version, sqlText string) error {
 		return fmt.Errorf("begin migration %s: %w", version, err)
 	}
 	statements := []string{sqlText}
-	if s.Dialect == SQLServer {
-		statements = splitSQLServerBatches(sqlText)
-	}
 	if s.Dialect == PostgreSQL {
 		statements, err = splitSQLStatements(sqlText)
 		if err != nil {

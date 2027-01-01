@@ -14,44 +14,13 @@ import (
 	"github.com/huangchengsir/pipewright/internal/version"
 )
 
-func TestPublicUpdateRequiresCompatibleActiveDatabase(t *testing.T) {
+func TestPublicUpdateAllowsSupportedActiveDatabases(t *testing.T) {
 	storetest.ForEachDialect(t, func(t *testing.T, st *store.Store) {
 		ctx := context.Background()
-		s := &Service{db: st.DB, ctx: ctx, instance: "policy-fixture", opts: Options{TotalTimeout: time.Second, Capabilities: func() (version.DeploymentMode, bool) { return version.ModeBinary, true }, Install: func(string, string) error { t.Fatal("private DM installed public binary"); return nil }}}
+		s := &Service{db: st.DB, ctx: ctx, instance: "policy-fixture", opts: Options{TotalTimeout: time.Second, Capabilities: func() (version.DeploymentMode, bool) { return version.ModeBinary, true }, Install: func(string, string) error { return nil }}}
 		_, can := s.Capabilities()
-		if st.Dialect != store.DM {
-			if !can || s.RequiresPrivateBuild() {
-				t.Fatal("ordinary database upgrade disabled")
-			}
-			return
-		}
-		if can || !s.RequiresPrivateBuild() {
-			t.Fatal("active DM was not detected")
-		}
-		if _, e := s.Submit(ctx, Request{RequestID: "private-update", Target: "2.0.0"}); !errors.Is(e, ErrPrivateBuild) {
-			t.Fatal(e)
-		}
-		if _, e := s.Resume(ctx, "old-task", "resume-private"); !errors.Is(e, ErrPrivateBuild) {
-			t.Fatal(e)
-		}
-		var count int
-		if e := st.DB.QueryRow("SELECT COUNT(*) FROM selfupdate_tasks").Scan(&count); e != nil || count != 0 {
-			t.Fatal("rejected update changed tasks", count, e)
-		}
-		// Even a persisted task reaching the worker cannot install a public build.
-		task := Task{ID: "old-task", RequestID: "old-request", Target: "2.0.0", State: "accepted", Source: "github"}
-		raw, e := encoded(&task)
-		if e != nil {
-			t.Fatal(e)
-		}
-		_, e = st.DB.Exec("INSERT INTO selfupdate_tasks(id,instance_id,request_id,target_tag,status,active_key,record_json,created_at) VALUES(?,?,?,?,?,?,?,?)", task.ID, s.instance, task.RequestID, task.Target, task.State, s.instance, raw, 1)
-		if e != nil {
-			t.Fatal(e)
-		}
-		s.work(task)
-		got, e := s.Get(ctx, task.ID)
-		if e != nil || got.State != "failed" || got.Reason != "private_driver_build" {
-			t.Fatal("worker did not refuse public build", e)
+		if !can {
+			t.Fatal("ordinary database upgrade disabled")
 		}
 	})
 }

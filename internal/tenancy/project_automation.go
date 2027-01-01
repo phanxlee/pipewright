@@ -22,29 +22,17 @@ func ApproveProjectAutomation(ctx context.Context, db *sql.DB, kind, id, project
 	if q == db {
 		return ErrConflict
 	}
-	if kind != "preview" {
-		if err = CheckRunAdmission(ctx, db, project, uuid.NewString()); err != nil {
-			return err
-		}
+	if err = CheckRunAdmission(ctx, db, project, uuid.NewString()); err != nil {
+		return err
 	}
 	authority, request, err := authorityForRequest(ctx, db)
 	if err != nil {
 		return err
 	}
 	permissions := []AutomationPermission{{Action: "run.start", ProjectID: project}}
-	if kind == "preview" {
-		if err = Check(ctx, db, "preview.provision", "project", project); err != nil {
-			return err
-		}
-		permissions = []AutomationPermission{{Action: "preview.provision", ResourceID: project}, {Action: "preview.read", ProjectID: project}, {Action: "preview.reclaim", ProjectID: project}}
-	}
-
 	// Configuration reads are limited to this project; ordinary pipeline edits
 	// do not grant any execution credential or execution node implicitly.
-	for _, action := range []string{"project.read", "pipeline.read", "pipeline.edit", "preview.provision"} {
-		if kind == "preview" && action == "pipeline.edit" {
-			continue
-		}
+	for _, action := range []string{"project.read", "pipeline.read", "pipeline.edit"} {
 		if err = Check(ctx, db, action, "project", project); err == nil {
 			permissions = append(permissions, AutomationPermission{Action: action, ResourceID: project})
 		}

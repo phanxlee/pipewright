@@ -116,12 +116,6 @@ func withTx(ctx context.Context, db *sql.DB, readOnly bool, fn func(DBTX) error)
 		if readOnly {
 			opts.Isolation = sql.LevelRepeatableRead
 		}
-		if store.DialectOf(db) == store.DM && readOnly {
-			opts.Isolation = sql.LevelSerializable
-		}
-		if store.DialectOf(db) == store.SQLServer {
-			opts.ReadOnly = false
-		}
 		tx, err := db.BeginTx(ctx, opts)
 		if err != nil {
 			return err

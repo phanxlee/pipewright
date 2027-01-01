@@ -27,8 +27,6 @@ const en: typeof zhCN = {
     containers: 'Containers',
     stackServices: 'Stack Services',
     stackApi: 'Stack-API',
-    proxyOverview: 'Certificates',
-    previews: 'Previews',
     anomaly: 'Anomaly Detection',
     notifications: 'Notifications',
     settings: 'Settings',

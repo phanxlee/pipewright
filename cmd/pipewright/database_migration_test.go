@@ -33,7 +33,7 @@ func TestDatabaseManagedCredentialOverride(t *testing.T) {
 
 func TestManagedDatabaseIgnoresStaleSameEngineEnvironment(t *testing.T) {
 	t.Setenv("PIPEWRIGHT_DB_CREDENTIAL_ROTATION", "")
-	for _, driver := range []string{"sqlite", "mysql", "postgres", "dm", "sqlserver"} {
+	for _, driver := range []string{"sqlite", "mysql", "postgres"} {
 		active := &dbmigration.ActiveConfig{Managed: true, Connection: dbmigration.Connection{Driver: driver, DSN: "new-current"}}
 		if databaseCredentialOverride(&config.Config{DBDriver: driver, DBDSN: "old-original-source"}, active, &dbmigration.State{Phase: dbmigration.Completed}) {
 			t.Fatal("stale environment overrode managed", driver)

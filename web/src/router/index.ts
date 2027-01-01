@@ -23,10 +23,6 @@ const Containers = () => import('../views/Containers.vue')
 // Stack 节点:Docker Stack 部署节点的 docker service ls 服务总览
 const StackServices = () => import('../views/StackServices.vue')
 const StackApi = () => import('../views/StackApi.vue')
-// R2 / E2.4: 证书总览大盘(跨主机跨域名一张表 + 到期高亮;只读聚合)
-const ProxyOverview = () => import('../views/ProxyOverview.vue')
-// R4 / E4.1: PR 预览环境大盘(临时环境列表 + 手动回收;对标 Vercel preview deployments)
-const Previews = () => import('../views/Previews.vue')
 // Story 6-5: configurable anomaly detection & alerts (FR-23)
 const AnomalyDetection = () => import('../views/AnomalyDetection.vue')
 const Settings    = () => import('../views/Settings.vue')
@@ -35,14 +31,10 @@ const SettingsAI  = () => import('../views/settings/SettingsAI.vue')
 const SettingsOAuth = () => import('../views/settings/SettingsOAuth.vue')
 const SettingsVault = () => import('../views/settings/SettingsVault.vue')
 // R3 / E3.1: DNS providers (Cloudflare / DNSPod / 阿里云 DNS) — unlocks DNS-01 wildcard + instant subdomains
-const SettingsDnsProviders = () => import('../views/settings/SettingsDnsProviders.vue')
 const SettingsAccess = () => import('../views/settings/SettingsAccess.vue')
 const SettingsAccount = () => import('../views/settings/SettingsAccount.vue')
 const SettingsKubernetes = () => import('../views/settings/SettingsKubernetes.vue')
 const SettingsDeploymentRepos = () => import('../views/settings/SettingsDeploymentRepos.vue')
-const SettingsMCP = () => import('../views/settings/SettingsMCP.vue')
-const MCPConfigReview = () => import('../views/MCPConfigReview.vue')
-const MCPConfigMaintenance = () => import('../views/MCPConfigMaintenance.vue')
 // Story 5-1: notification channels (FR-19)
 const SettingsNotifications = () => import('../views/settings/SettingsNotifications.vue')
 // Story 7-5: diagnosis feedback-loop stats (FR-26)
@@ -115,8 +107,6 @@ const router = createRouter({
         // Story 1-7: first-run onboarding guide (inside shell, auth-required)
         { path: 'onboarding', name: 'onboarding', component: Onboarding, meta: { title: '快速上手' } },
         { path: 'projects', name: 'projects', component: Projects, meta: { title: '项目' } },
-        { path: 'mcp/config-drafts/:id/review', name: 'mcp-config-review', component: MCPConfigReview, meta: { title: 'MCP 配置审阅', navSection: 'settings' } },
-        { path: 'mcp/config-maintenance', name: 'mcp-config-maintenance', component: MCPConfigMaintenance, meta: { title: 'MCP 配置维护', navSection: 'settings' } },
         // Story 2-2: 4-tab pipeline editor (primary config entry point)
         { path: 'projects/:id/pipeline', name: 'project-pipeline', component: ProjectPipeline, meta: { title: '流水线' } },
         // Story 2-3: backward-compat standalone triggers page
@@ -143,10 +133,6 @@ const router = createRouter({
         // 兼容旧 Stack 页地址:不再保留旧页面,重定向到 Stack服务页。
         { path: 'stacks', redirect: { name: 'stack-services' } },
         { path: 'stacks-api', name: 'stack-api', component: StackApi, meta: { title: 'Stack-API' } },
-        // R2 / E2.4: 证书总览大盘(跨主机跨域名 + 到期高亮)
-        { path: 'proxy', name: 'proxy-overview', component: ProxyOverview, meta: { title: '证书总览' } },
-        // R4 / E4.1: PR 预览环境大盘(临时环境列表 + 手动回收)
-        { path: 'previews', name: 'previews', component: Previews, meta: { title: '预览环境' } },
         // Story 6-5: configurable anomaly detection & alerts (FR-23)
         { path: 'anomaly', name: 'anomaly', component: AnomalyDetection, meta: { title: '异常检测' } },
         // 顶层「通知」占位页 → 重定向到真实的通知配置页。
@@ -164,11 +150,9 @@ const router = createRouter({
             { path: 'vault', name: 'settings-vault', component: SettingsVault, meta: { title: '凭据保险库' } },
             // R3 / E3.1: DNS 提供商(DNS-01 通配符 + 一键分配子域名)
             { path: 'deployment-repos', name: 'settings-deployment-repos', component: SettingsDeploymentRepos, meta: { title: '部署仓库' } },
-            { path: 'dns-providers', name: 'settings-dns-providers', component: SettingsDnsProviders, meta: { title: 'DNS 提供商' } },
             { path: 'account', name: 'settings-account', component: SettingsAccount, meta: { title: '账户设置' } },
             { path: 'access', name: 'settings-access', component: SettingsAccess },
             { path: 'kubernetes', name: 'settings-kubernetes', component: SettingsKubernetes, meta: { title: 'Kubernetes' } },
-            { path: 'mcp', name: 'settings-mcp', component: SettingsMCP, meta: { title: 'MCP' } },
             // 系统信息 + 一键检查更新
             {path:'database',name:'settings-database',component:SettingsDatabase},
             { path: 'system', name: 'settings-system', component: SettingsSystem, meta: { title: '系统信息' } },

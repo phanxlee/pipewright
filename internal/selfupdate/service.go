@@ -152,9 +152,6 @@ func (s *Service) Submit(ctx context.Context, in Request) (*Task, error) {
 		return nil, ErrConflict
 	}
 
-	if s.RequiresPrivateBuild() {
-		return nil, ErrPrivateBuild
-	}
 	if !requestPattern.MatchString(in.RequestID) || !tagPattern.MatchString(in.Target) {
 		return nil, ErrInvalid
 	}
@@ -281,9 +278,6 @@ func (s *Service) Resume(ctx context.Context, id, requestID string) (*Task, erro
 		return nil, ErrConflict
 	}
 
-	if s.RequiresPrivateBuild() {
-		return nil, ErrPrivateBuild
-	}
 	if !requestPattern.MatchString(requestID) {
 		return nil, ErrInvalid
 	}

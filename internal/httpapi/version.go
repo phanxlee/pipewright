@@ -42,10 +42,6 @@ type updateResult struct {
 }
 
 func manualUpdate(w http.ResponseWriter, s *selfupdate.Service) bool {
-	if s != nil && s.RequiresPrivateBuild() {
-		writeJSON(w, 200, updateResult{Mode: "binary", Status: "manual", Reason: "private_driver_build"})
-		return true
-	}
 	mode, can := version.Mode(), version.CanSelfReplace()
 	if s != nil {
 		mode, can = s.Capabilities()
@@ -70,9 +66,6 @@ func updateError(w http.ResponseWriter, e error) {
 	}
 	if errors.Is(e, selfupdate.ErrNotFound) {
 		code, status = "not_found", 404
-	}
-	if errors.Is(e, selfupdate.ErrPrivateBuild) {
-		code, status = "update_private_driver", 409
 	}
 	if errors.Is(e, configstate.ErrMaintenance) {
 		code, status = "update_migration_active", 409

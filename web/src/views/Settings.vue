@@ -20,10 +20,6 @@ const allGroups = computed(() => [
         path: "/settings/deployment-repos",
         label: t("settingsHub.navDeploymentRepos"),
       },
-      {
-        path: "/settings/dns-providers",
-        label: t("settingsHub.navDnsProviders"),
-      },
     ],
   },
   {
@@ -31,7 +27,6 @@ const allGroups = computed(() => [
     sections: [
       { path: "/settings/ai", label: t("settingsHub.navAi") },
       { path: "/settings/oauth", label: t("settingsHub.navOauth") },
-      { path: "/settings/mcp", label: "MCP" },
     ],
   },
   {

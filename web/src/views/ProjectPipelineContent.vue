@@ -44,7 +44,6 @@ import RiskAnnotationPanel from '../components/pipeline/RiskAnnotationPanel.vue'
 import YamlImportModal from '../components/pipeline/YamlImportModal.vue'
 import TemplatePickerModal from '../components/pipeline/TemplatePickerModal.vue'
 import PacPreviewModal from '../components/pipeline/PacPreviewModal.vue'
-import ProjectPreviewConfig from '../components/pipeline/ProjectPreviewConfig.vue'
 import { usePipelineDraftSave, type PipelineDraftParticipant, type PipelineSaveContext, type PipelineSaveState } from '../composables/usePipelineDraftSave'
 import { useConfirm } from '../composables/useConfirm'
 import {usePermission} from '../composables/usePermission'
@@ -263,7 +262,6 @@ function handleCanvasUpdate(stages: PipelineStage[]): void {
 // ─── Save pipeline ────────────────────────────────────────────────────────────
 
 const triggersRef = ref<InstanceType<typeof TriggersPanel> | null>(null)
-const previewRef = ref<InstanceType<typeof ProjectPreviewConfig> | null>(null)
 const confirm = useConfirm()
 const pipelineRevisionSync = revisionCoordinator.register({ projectId: () => projectId.value, read: () => configRevisionOf(pipeline.value), advance: (_from, to) => bindConfigRevision(pipeline.value, to), ready: () => loadState.value === 'idle' && !!pipeline.value, reload: loadPipeline })
 const settingsRevisionSync = revisionCoordinator.register({ projectId: () => projectId.value, read: () => configRevisionOf(settings.value), advance: (_from, to) => bindConfigRevision(settings.value, to), ready: () => settingsLoadState.value === 'idle' && !!settings.value, reload: loadSettings })
@@ -318,7 +316,6 @@ const draftSave = usePipelineDraftSave({
       save: saveSettingsDraft,
     },
     triggerParticipant(triggersRef.value, 'triggers'),
-    triggerParticipant(previewRef.value, 'preview'),
   ],
   confirmDiscard: () => confirm.open({
     title: t('opsChat.unsaved'),
@@ -334,7 +331,7 @@ const tabDirty = computed<Record<TabKey, boolean>>(() => ({
   canvas: stagesDirty.value,
   vars: buildDirty.value,
   envs: environmentsDirty.value,
-  triggers: !!triggersRef.value?.dirty || !!previewRef.value?.dirty,
+  triggers: !!triggersRef.value?.dirty,
   history: false,
 }))
 const scopeLabels = computed<Record<string, string>>(() => ({
@@ -342,20 +339,17 @@ const scopeLabels = computed<Record<string, string>>(() => ({
   vars: t('projectPipeline.tabVars'),
   envs: t('projectPipeline.tabEnvs'),
   triggers: t('projectPipeline.tabTriggers'),
-  preview: t('previewEnvs.config.title'),
 }))
 const pendingScopeKeys = computed(() => [
   ...(stagesDirty.value ? ['canvas'] : []),
   ...(buildDirty.value ? ['vars'] : []),
   ...(environmentsDirty.value ? ['envs'] : []),
   ...(triggersRef.value?.dirty ? ['triggers'] : []),
-  ...(previewRef.value?.dirty ? ['preview'] : []),
 ])
 const unavailableScopeKeys = computed(() => [
   ...(loadState.value !== 'idle' || !pipeline.value ? ['canvas'] : []),
   ...(settingsLoadState.value !== 'idle' || !editBuild.value ? ['vars', 'envs'] : []),
   ...(!triggersRef.value?.ready ? ['triggers'] : []),
-  ...(!previewRef.value?.ready ? ['preview'] : []),
 ])
 function labelScopes(scopes: readonly string[]): string[] {
   return scopes.map((scope) => scopeLabels.value[scope] ?? scope)
@@ -437,7 +431,7 @@ async function handleSave(): Promise<void> {
     if (!await draftSave.save()) {
       // Acknowledged writes with newer local edits are pending, not a failed save.
       if (draftSave.outcome.value?.state === 'error' || draftSave.outcome.value?.state === 'partial') {
-        saveBanner.value = draftSave.outcome.value.reason === 'revision_mismatch' ? t('mcpConfig.reloadRequired') : t('projectPipeline.errSaveFailedRetry')
+        saveBanner.value = draftSave.outcome.value.reason === 'revision_mismatch' ? t('pipelineHistory.draftConflict') : t('projectPipeline.errSaveFailedRetry')
       }
       return
     }
@@ -614,7 +608,6 @@ function clearDraftValidation(): void {
 watch([
   editStages, editBuild, editEnvs,
   () => triggersRef.value?.dirty,
-  () => previewRef.value?.dirty,
 ], clearDraftValidation, { deep: true })
 
 async function fetchValidation(): Promise<void> {
@@ -798,7 +791,7 @@ async function restoreHistoryDraft(versionId: string, sequence: number): Promise
   }
 }
 
-revisionCoordinator.synchronizeInitial(() => !initialTouched.value && !stagesDirty.value && !settingsDirty.value && !triggersRef.value?.dirty && !previewRef.value?.dirty && !draftSave.busy.value)
+revisionCoordinator.synchronizeInitial(() => !initialTouched.value && !stagesDirty.value && !settingsDirty.value && !triggersRef.value?.dirty && !draftSave.busy.value)
 </script>
 
 <template>
@@ -1078,8 +1071,6 @@ revisionCoordinator.synchronizeInitial(() => !initialTouched.value && !stagesDir
         >
           <div class="triggers-stack">
             <TriggersPanel ref="triggersRef" :project-id="projectId" :disabled="saveSubmitting" />
-            <!-- R4 / E4.1: 每项目 PR 预览环境配置 -->
-            <ProjectPreviewConfig ref="previewRef" :project-id="projectId" :disabled="saveSubmitting" />
           </div>
         </div>
 

@@ -50,11 +50,7 @@ func (c *bindingConn) Prepare(query string) (driver.Stmt, error) {
 	if err != nil {
 		return nil, err
 	}
-	stmt, err := c.Conn.Prepare(bound)
-	if err == nil && c.dialect == DM {
-		return &dmStmt{Stmt: stmt, ctx: context.Background()}, nil
-	}
-	return stmt, err
+	return c.Conn.Prepare(bound)
 }
 func (c *bindingConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
 	bound, err := Bind(c.dialect, query)
@@ -62,11 +58,7 @@ func (c *bindingConn) PrepareContext(ctx context.Context, query string) (driver.
 		return nil, err
 	}
 	if conn, ok := c.Conn.(driver.ConnPrepareContext); ok {
-		stmt, err := conn.PrepareContext(ctx, bound)
-		if err == nil && c.dialect == DM {
-			return &dmStmt{Stmt: stmt, ctx: ctx}, nil
-		}
-		return stmt, err
+		return conn.PrepareContext(ctx, bound)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -75,9 +67,6 @@ func (c *bindingConn) PrepareContext(ctx context.Context, query string) (driver.
 	if err == nil && ctx.Err() != nil {
 		_ = stmt.Close()
 		return nil, ctx.Err()
-	}
-	if err == nil && c.dialect == DM {
-		return &dmStmt{Stmt: stmt, ctx: ctx}, nil
 	}
 	return stmt, err
 }
@@ -104,22 +93,14 @@ func (c *bindingConn) QueryContext(ctx context.Context, query string, args []dri
 		return nil, err
 	}
 	if conn, ok := c.Conn.(driver.QueryerContext); ok {
-		rows, err := conn.QueryContext(ctx, bound, args)
-		if c.dialect == DM {
-			return adaptDMRows(ctx, rows, err)
-		}
-		return rows, err
+		return conn.QueryContext(ctx, bound, args)
 	}
 	if conn, ok := c.Conn.(driver.Queryer); ok {
 		values, err := legacyValues(ctx, args)
 		if err != nil {
 			return nil, err
 		}
-		rows, err := conn.Query(bound, values)
-		if c.dialect == DM {
-			return adaptDMRows(ctx, rows, err)
-		}
-		return rows, err
+		return conn.Query(bound, values)
 	}
 	return nil, driver.ErrSkip
 }
@@ -138,23 +119,7 @@ func legacyValues(ctx context.Context, args []driver.NamedValue) ([]driver.Value
 }
 func (c *bindingConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	if conn, ok := c.Conn.(driver.ConnBeginTx); ok {
-		tx, err := conn.BeginTx(ctx, opts)
-		if err == nil && c.dialect == DM {
-			exec, ok := c.Conn.(driver.ExecerContext)
-			if !ok {
-				tx.Rollback()
-				return nil, errors.New("store: DM transaction capability unavailable")
-			}
-			command := "SP_SET_SESSION_READONLY(0)"
-			if opts.ReadOnly {
-				command = "SP_SET_SESSION_READONLY(1)"
-			}
-			if _, err = exec.ExecContext(ctx, command, nil); err != nil {
-				tx.Rollback()
-				return nil, errors.New("store: DM transaction read-only setting failed")
-			}
-		}
-		return tx, err
+		return conn.BeginTx(ctx, opts)
 	}
 	if opts.ReadOnly || opts.Isolation != 0 {
 		return nil, errors.New("store: driver does not support transaction options")
@@ -172,7 +137,7 @@ func (c *bindingConn) BeginTx(ctx context.Context, opts driver.TxOptions) (drive
 func (c *bindingConn) CheckNamedValue(v *driver.NamedValue) error {
 	// Pipewright stores booleans as integers in all schema variants. Do not
 	// normalize nil, byte slices, strings, Valuer errors or driver-specific types.
-	if c.dialect == PostgreSQL || c.dialect == DM {
+	if c.dialect == PostgreSQL {
 		if err := normalizeBooleanArgument(v); err != nil {
 			return err
 		}
@@ -191,18 +156,7 @@ func (c *bindingConn) Ping(ctx context.Context) error {
 }
 func (c *bindingConn) ResetSession(ctx context.Context) error {
 	if conn, ok := c.Conn.(driver.SessionResetter); ok {
-		if err := conn.ResetSession(ctx); err != nil {
-			return err
-		}
-	}
-	if c.dialect == DM {
-		exec, ok := c.Conn.(driver.ExecerContext)
-		if !ok {
-			return driver.ErrBadConn
-		}
-		if _, err := exec.ExecContext(ctx, "SP_SET_SESSION_READONLY(0)", nil); err != nil {
-			return driver.ErrBadConn
-		}
+		return conn.ResetSession(ctx)
 	}
 	return ctx.Err()
 }

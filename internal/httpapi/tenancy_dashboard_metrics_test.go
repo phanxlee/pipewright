@@ -66,7 +66,7 @@ func TestDashboardReadOnlyServerDoesNotDialOrClaimOffline(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	router := New(testWebFSAuth(), tenancy.NewAuthenticator(accounts, mode.Epoch), WithTenancyAccounts(accounts), WithConfigManagement(db, nil, false), WithServers(targets))
+	router := New(testWebFSAuth(), tenancy.NewAuthenticator(accounts, mode.Epoch), WithTenancyAccounts(accounts), WithServers(targets))
 	request := func(section string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", "/api/dashboard/"+section, nil)
 		r.Header.Set("X-Pipewright-Team", team)

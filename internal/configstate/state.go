@@ -60,7 +60,7 @@ func LockProject(ctx context.Context, q DBTX, db *sql.DB, id string) (int64, err
 		return 0, err
 	}
 	stmt := "SELECT revision,deleted_at FROM project_config_versions" + store.LockHint(store.DialectOf(db), true) + " WHERE project_id=?"
-	if store.DialectOf(db).RowLocks() && store.DialectOf(db) != store.SQLServer {
+	if store.DialectOf(db).RowLocks() {
 		stmt += " FOR UPDATE"
 	}
 	var rev int64
@@ -133,7 +133,7 @@ func LockEpochs(ctx context.Context, q DBTX, db *sql.DB, names ...string) error 
 			continue
 		}
 		stmt := "SELECT value FROM config_control_epochs" + store.LockHint(store.DialectOf(db), true) + " WHERE name=?"
-		if store.DialectOf(db).RowLocks() && store.DialectOf(db) != store.SQLServer {
+		if store.DialectOf(db).RowLocks() {
 			stmt += " FOR UPDATE"
 		}
 		var value int64

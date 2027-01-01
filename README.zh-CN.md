@@ -33,8 +33,6 @@
 | 多服务器部署(SSH,免 Agent) | ✅ 内置 | 插件 | Ansible |
 | 服务器 / 容器运维 | ✅ 内置 | ❌ | Portainer |
 | 零停机 + 失败回滚 | ✅ | 插件 | 自己写 |
-| 自动 HTTPS + 域名反向代理 | ✅ 内置 | ❌ | ❌ |
-| Per-PR 预览环境 | ✅ 内置 | ❌ | ❌ |
 | DORA 指标 | ✅ 内置 | 插件 | ❌ |
 | AI 失败诊断 | ✅ 可选 | ❌ | ❌ |
 | 一键自更新 | ✅ | ❌ | ❌ |
@@ -64,8 +62,6 @@
 - **📝 流水线即代码** —— 把流水线结构写进 `.pipewright.yml`、按分支各自演进,画布配置始终作为兜底回退([详见下文](#流水线即代码gitops))。
 - **🏗 隔离构建与产物** —— 版本钉死的容器内隔离构建(docker/nerdctl/podman)· 代码管理区:本地 bare 镜像 + 增量 fetch,秒级出工作区 · 构建依赖缓存(按分支 + lockfile hash 寻址)· 内容寻址制品库,jar/dist 存**真字节**供部署(而非占位 reference)· 镜像构建 + 推送私有仓库 + 镜像 GC · 每项目可指定远程构建机(构建经 SSH 下沉到远程,token 只留控制机)· JUnit + Cobertura 测试报告喂质量门禁,不过则阶段失败、阻断下游部署 · 实时终端日志(SSE)+ 历史回放 · 只读代码浏览(Monaco)。
 - **🚀 多服务器部署** —— 经 SSH 免 Agent 部署 · 健康门控 · 零停机切换 + 失败回滚 · 多机并行扇出 + 部分失败可见 · 命令型部署(无产物,直接重启服务)· **环境一等公民**:逐环境部署时间线、当前活跃版本、一键回滚到上一次全成功部署 · 环境晋级流(dev→staging→prod)+ 逐环境变量/密钥 + 审批门。
-- **🌐 自动 HTTPS + 域名反向代理** —— 每台目标主机一个托管 Caddy 容器,复用与容器运维同一套 SSH + docker 手法编排(渲染 Caddyfile → `docker cp` → 优雅 reload)。证书经 Let's Encrypt 自动签发/续期:HTTP-01,或**经 Cloudflare / DNSPod / 阿里云 DNS 走 DNS-01**(通配符必需)。另有:多域名别名、路径路由(`/api`→A、`/`→B)、重定向、访问控制(basic auth、IP 允许/拒绝 CIDR)、HSTS / 安全头 / 压缩、多上游负载均衡 + 主动健康检查故障转移、WebSocket / gRPC(h2c) / TCP 透传(caddy-l4)、按真实 443 握手探测的证书大盘、一键子域名。
-- **🔎 Per-PR 预览环境** —— 某 PR 的运行成功部署后,自动分配一次性域名 `pr-<n>-<proj>.<base>`(带自己的证书与路由),评审者点开链接就能看到这条 PR 真实跑起来的样子。同一 PR 幂等复用;自动回收,但**仅在**确证 PR 已关闭/合并时才回收。
 - **📣 通知** —— 企业微信 / 钉钉 / 飞书 / Slack / 邮件 / 自定义 webhook · 事件→渠道细粒度路由 · 模板 + 变量自定义 · 飞书富卡片(审批/详情行动按钮 + 发版汇总)· 流水线内通知节点。
 - **🖥 服务器与容器运维** —— 多机状态总览(CPU/内存/磁盘)+ 指标时序趋势图 · 容器/镜像/Stacks/卷/网络管理 · 容器创建/inspect/prune · 实时 + 历史服务日志 · 实时 stats · 容器交互终端 · Web 运维终端(主机 shell,完整复制粘贴/信号支持)· 可配置异常检测:定时自动跑、冷却去重、命中走通知渠道。
 - **🤖 AI 辅助(可选,完全可降级)** —— 自带 Claude / OpenAI / Ollama 端点(apiKey 密文入保险库)。构建/部署失败自动根因诊断 + 👍/👎 反馈飞轮与准确率统计 · 仓库分析 → 生成流水线草案 · 成功/失败提交差异 · 脚本风险标注 · 运维终端的自然语言→shell 助手与容器诊断。核心 CI/CD 路径完全不依赖它(NFR-10)。
@@ -179,7 +175,7 @@ make build          # 前端构建 → go:embed → 单个静态二进制 ./pipe
 
 ### Kubernetes 部署
 
-v2 节点通过本地 Linux Docker 或固定 SSH 执行器支持镜像 digest 更新、YAML、Helm 4.3.1 和分批发布。精确资源授权、冻结输入、人工审批、工作负载/Pod/容器检查与显式探测共同决定执行和完结，未知写入不会自动重发。请按 [发布套件指南](docs/kubernetes-release-suite.md) 在既有仓库中准备经核验的工具镜像；原 v1 节点继续遵循 [旧版镜像更新规则](docs/kubernetes-deploy.md)。[MCP 配置](docs/mcp.md#kubernetes-configuration-tools) 使用新显式授权和人工审阅。
+v2 节点通过本地 Linux Docker 或固定 SSH 执行器支持镜像 digest 更新、YAML、Helm 4.3.1 和分批发布。精确资源授权、冻结输入、人工审批、工作负载/Pod/容器检查与显式探测共同决定执行和完结，未知写入不会自动重发。请按 [发布套件指南](docs/kubernetes-release-suite.md) 在既有仓库中准备经核验的工具镜像；原 v1 节点继续遵循 [旧版镜像更新规则](docs/kubernetes-deploy.md)。
 
 ### 配置(环境变量)
 
@@ -247,8 +243,6 @@ Maven 脚本或工具链构建启用 `.m2/repository`（或 `.m2`）缓存后，
 | `PIPEWRIGHT_PR_STATUS` | `1` 对**所有项目**强开 PR 状态回写,无视各项目开关 | 关 |
 | `PIPEWRIGHT_PR_STATUS_GITHUB_BASE` | GitHub API 基址(GitHub Enterprise 用) | 公有 GitHub |
 | `PIPEWRIGHT_PR_STATUS_GITEE_BASE` | Gitee API 基址(自建 Gitee 用) | 公有 Gitee |
-| `PIPEWRIGHT_CADDY_IMAGE` | 反代镜像。默认是自构建的 Caddy(含 DNS-01 / ratelimit / layer4 插件);用原版 `caddy:2` 也能跑,但会失去 DNS-01/通配符/TCP 能力 | `ghcr.io/huangchengsir/pipewright-caddy:latest` |
-| `PIPEWRIGHT_PREVIEW_SWEEP_INTERVAL` | 预览环境回收扫描间隔(Go duration,如 `10m`) | `5m` |
 
 **运维监控**
 
@@ -361,10 +355,10 @@ script:
 
 ## 技术栈
 
-- **后端**:Go · Chi(路由)· modernc/sqlite(纯 Go,无 CGO)+ go-sql-driver/mysql · go-git(不依赖宿主 git)· NaCl secretbox(保险库)· argon2id + bcrypt · golang.org/x/crypto/ssh(免 Agent 部署)· coder/websocket(终端)· Caddy(在目标主机上编排,提供自动 HTTPS)
+- **后端**:Go · Chi(路由)· modernc/sqlite(纯 Go,无 CGO)+ go-sql-driver/mysql · go-git(不依赖宿主 git)· NaCl secretbox(保险库)· argon2id + bcrypt · golang.org/x/crypto/ssh(免 Agent 部署)· coder/websocket(终端)
 - **前端**:Vue 3 `<script setup>` · Vite · naive-ui · OKLCH 双主题 · Monaco(只读代码浏览)· Vitest + Playwright · 经 `go:embed` 内嵌进二进制
 
-依赖刻意保持精简:cron 解析器、DAG 引擎、DNS 厂商客户端、制品库/构建缓存、Caddyfile 渲染器全部自己实现,不引三方库。
+依赖刻意保持精简:cron 解析器、DAG 引擎、制品库/构建缓存全部自己实现,不引三方库。
 
 ## 架构
 
@@ -414,9 +408,6 @@ script:
 │  ├── internal/environments  环境一等公民 + 回滚目标定位
 │  ├── internal/promotion     环境晋级流 + 逐环境变量
 │  ├── internal/prstatus      PR / 提交状态回写(GitHub / Gitee)
-│  ├── internal/proxy         自动 HTTPS + 域名反向代理(Caddy 编排)
-│  ├── internal/dnsprovider   Cloudflare / DNSPod / 阿里云 DNS(DNS-01 + 子域名)
-│  └── internal/previewenv    Per-PR 预览环境 + 自动回收
 │
 ├─ 可观测
 │  ├── internal/notify        多渠道通知 + 事件路由 + 模板
@@ -428,13 +419,6 @@ script:
 ├── internal/httpapi          唯一对外 HTTP 面(约 188 条路由)
 └── web/                      Vue3 前端(go:embed 内嵌)
 ```
-
-## MCP 接入
-
-MCP 与 Pipewright 本体同进程、同端口启动，入口 `/mcp`。在「设置 > MCP」创建有
-有效期的项目级令牌，可供外部 AI 客户端查询、触发现有流水线、等待运行及查看各机
-部署记录。默认只读，触发需显式授权，人工审批不可绕过。接入方式与安全边界见
-[MCP 文档](docs/mcp.md)。
 
 ## 开发状态
 

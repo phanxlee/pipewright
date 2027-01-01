@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -149,3 +150,5 @@ func makePipelineHistoryDraftHandler(svc pipeline.Service) http.HandlerFunc {
 		writeJSON(w, http.StatusOK, toPipelineDTO(draft))
 	}
 }
+
+func configRevision(v int64) string { return fmt.Sprintf("cfg-%d", v) }

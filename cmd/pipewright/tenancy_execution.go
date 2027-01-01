@@ -13,7 +13,6 @@ import (
 	"github.com/huangchengsir/pipewright/internal/notify"
 	"github.com/huangchengsir/pipewright/internal/pipeline"
 	"github.com/huangchengsir/pipewright/internal/pipelineyaml"
-	"github.com/huangchengsir/pipewright/internal/previewenv"
 	"github.com/huangchengsir/pipewright/internal/project"
 	"github.com/huangchengsir/pipewright/internal/run"
 	"github.com/huangchengsir/pipewright/internal/runner"
@@ -287,16 +286,6 @@ func (c *runAccessCompiler) VerifyPrepared(ctx context.Context, runID string) er
 			}
 			continue
 		}
-		if strings.HasPrefix(key, "preview/") {
-			version, e := previewenv.ExecutionVersion(ctx, c.db, strings.TrimPrefix(key, "preview/"))
-			if e != nil {
-				return e
-			}
-			if version != expected {
-				return tenancy.ErrConflict
-			}
-			continue
-		}
 		if strings.HasPrefix(key, "notification/") {
 			version, e := notify.DeliveryVersion(ctx, c.db, strings.TrimPrefix(key, "notification/"))
 			if e != nil {
@@ -461,25 +450,6 @@ func (c *runAccessCompiler) planPermissions(ctx context.Context, proj *project.P
 						add("kubernetes.deploy", connection, env)
 					}
 				}
-			}
-		}
-	}
-	if deploy && previewenv.PRNumber(trigger.Branch) > 0 {
-		inputs, e := previewenv.PlanInputs(ctx, c.db, proj.ID, previewenv.PRNumber(trigger.Branch))
-		if e != nil {
-			return nil, e
-		}
-		snap.RunnerRefs["preview/"+proj.ID] = inputs.Version
-		if inputs.Enabled {
-			add("preview.provision", proj.ID, "")
-			add("dns.use", inputs.ProviderID, "")
-			add("credential.use", inputs.CredentialID, "")
-			add("preview.reclaim", inputs.ExistingPreviewID, "")
-			for _, serverID := range trigger.ResolvedTargetServerIDs {
-				add("server.use", serverID, "")
-				add("proxy.read", serverID, "")
-				add("proxy.manage", serverID, "")
-				add("proxy.install", serverID, "")
 			}
 		}
 	}

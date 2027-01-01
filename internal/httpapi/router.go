@@ -29,11 +29,9 @@ import (
 	"github.com/huangchengsir/pipewright/internal/auth"
 	"github.com/huangchengsir/pipewright/internal/authlogin"
 	"github.com/huangchengsir/pipewright/internal/chain"
-	"github.com/huangchengsir/pipewright/internal/configdraft"
 	"github.com/huangchengsir/pipewright/internal/cron"
 	"github.com/huangchengsir/pipewright/internal/dbmigration"
 	"github.com/huangchengsir/pipewright/internal/deploy"
-	"github.com/huangchengsir/pipewright/internal/dnsprovider"
 	"github.com/huangchengsir/pipewright/internal/environments"
 	"github.com/huangchengsir/pipewright/internal/i18n"
 	"github.com/huangchengsir/pipewright/internal/kubernetes"
@@ -45,7 +43,6 @@ import (
 	"github.com/huangchengsir/pipewright/internal/pipeline"
 	"github.com/huangchengsir/pipewright/internal/project"
 	"github.com/huangchengsir/pipewright/internal/promotion"
-	"github.com/huangchengsir/pipewright/internal/proxy"
 	"github.com/huangchengsir/pipewright/internal/releaseguard"
 	"github.com/huangchengsir/pipewright/internal/retention"
 	"github.com/huangchengsir/pipewright/internal/run"
@@ -91,11 +88,7 @@ type options struct {
 	platformLogin          *authlogin.Service
 	selfUpdate             *selfupdate.Service
 	configDB               *sql.DB
-	configDrafts           *configdraft.Service
-	configRequireMatch     bool
 	terminalHTTP           *terminalhttp.Manager
-	mcpHandler             http.Handler
-	mcpTokens              *auth.MCPTokenStore
 	opsChat                *opschat.Service
 	onboarding             onboardingStatusReader
 	vault                  vault.Vault
@@ -141,9 +134,6 @@ type options struct {
 	customNodes            library.CustomNodeService
 	artifactStore          *artifactstore.Store
 	retention              *retention.Service
-	proxy                  proxy.Service
-	dnsProviders           dnsprovider.Service
-	previewEnvs            PreviewService
 	stackAPICacheDB        *sql.DB
 	stackServicesDB        *sql.DB
 	deploymentReposDB      *sql.DB
@@ -152,11 +142,6 @@ type options struct {
 func WithSelfUpdate(s *selfupdate.Service) Option { return func(o *options) { o.selfUpdate = s } }
 func WithReleaseSources(c *releasesource.Catalog, s *releasesource.Settings) Option {
 	return func(o *options) { o.releaseSources = c; o.releaseSourceSettings = s }
-}
-
-// WithMCP adds the embedded Bearer-authenticated MCP route and admin token management.
-func WithMCP(handler http.Handler, tokens *auth.MCPTokenStore) Option {
-	return func(o *options) { o.mcpHandler, o.mcpTokens = handler, tokens }
 }
 
 // WithArtifactStore 注入制品库(Story 8-16):挂载产物下载端点
@@ -400,28 +385,6 @@ func WithRetention(s *retention.Service) Option {
 	return func(o *options) { o.retention = s }
 }
 
-// WithProxy 注入自动 HTTPS + 域名反向代理服务(R1),挂载 /api/proxy/routes* 路由
-// (GET auth;POST/DELETE auth + CSRF + 审计)。经已注入的 target.Service 在目标主机上编排 Caddy。
-// 不传则相关端点返回 503(服务未初始化)。
-func WithProxy(s proxy.Service) Option {
-	return func(o *options) { o.proxy = s }
-}
-
-// WithDNSProviders 注入 DNS 提供商集成层服务(R3 E3.1–E3.4),挂载 /api/dns/providers* 与
-// POST /api/proxy/subdomains 路由(GET auth;POST/DELETE/verify auth + CSRF + 审计)。
-// DNS token 经已注入的 vault 加密入库、apply 时即用即弃,响应/审计/日志绝无明文 token。
-// 不传则相关端点返回 503(服务未初始化)。
-func WithDNSProviders(s dnsprovider.Service) Option {
-	return func(o *options) { o.dnsProviders = s }
-}
-
-// WithPreviewEnvs 注入 Per-PR 预览环境服务(R4 E4.1),挂载 /api/preview-envs* 与
-// /api/projects/{id}/preview-config 路由(GET auth;reclaim/config-PUT auth + CSRF + 审计)。
-// 不传则相关端点返回 503(服务未初始化)。
-func WithPreviewEnvs(s PreviewService) Option {
-	return func(o *options) { o.previewEnvs = s }
-}
-
 // WithAnomaly 注入可配置异常检测服务(Story 6.5;FR-23),挂载 /api/anomaly/* 路由
 // (GET rules/alerts auth;POST rules/check + DELETE rules/{id} auth + CSRF)。检测复用 6-1
 // 指标采集(metricsCollector 适配 collectServerMetrics);不可达/指标 null 的服务器跳过(不误报)。
@@ -479,10 +442,6 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 	// 解析请求 locale 并包装 writer,使 writeError 能按 UI 语言本地化错误消息
 	// (包装器转发 Flush/Hijack/Unwrap,不影响 SSE 日志流与 WS 终端)。
 	r.Use(localeMiddleware)
-	if o.mcpHandler != nil {
-		r.Handle("/mcp", o.mcpHandler)
-	}
-
 	mountDatabaseRecovery(r, o.databaseMigration)
 	r.Get("/healthz", handleHealthz)
 	// /version 公开只读:暴露构建版本元数据,供升级检查与运维探针使用(非敏感)。
@@ -528,10 +487,6 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		} else if o.databaseMigration != nil {
 			ar.Use(workAdmissionMiddleware(o.databaseMigration.Admit))
 		}
-		if o.configDB != nil {
-			ar.Use(configRevisionMiddleware(o.configDB, o.configRequireMatch))
-			mountConfigManagement(ar, o.configDB, o.configDrafts)
-		}
 		mountDatabaseMigration(ar, o.databaseMigration)
 		mountPlatformAccount(ar, o.platformLogin, svc, o.audit)
 		mountTenancyAccounts(ar, o.accessAccounts, o.audit, policy)
@@ -547,10 +502,6 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		// 为 nil 时 handler 跳过审计(不阻断业务)。
 		aud := o.audit
 		mountReleaseGuard(ar, o.releaseGuard, svc, aud)
-		mcpTokens := NewMCPTokenHandlers(o.mcpTokens, aud)
-		ar.Get("/settings/mcp/tokens", mcpTokens.List)
-		ar.Post("/settings/mcp/tokens", mcpTokens.Create)
-		ar.Delete("/settings/mcp/tokens/{id}", mcpTokens.Revoke)
 
 		// 检查更新:鉴权只读,查 GitHub 最新发布并与当前版本比对(GET 免 CSRF)。
 		ar.Get("/version/check", requireInstanceSettings(o.accessAccounts, makeCheckUpdateHandler(updateChecker)))
@@ -970,54 +921,6 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		// 运行数据保留策略(全局)。GET 过 auth;PUT 写方法过 auth + CSRF。
 		ar.Get("/retention/config", makeGetRetentionConfigHandler(o.retention))
 		ar.Put("/retention/config", makeSetRetentionConfigHandler(o.retention))
-
-		// 自动 HTTPS + 域名反向代理(R1):路由 CRUD;经已装配的 target.Service 在目标主机上编排
-		// Caddy(渲染 Caddyfile + reload),Caddy 自动经 Let's Encrypt(HTTP-01)签发/续期证书。
-		// px 为 nil → handler 返回 503。GET(列表)过 auth;POST/DELETE/enabled/refresh 为写方法,
-		// 过 auth + CSRF;写操作记审计(detail 仅域名/容器/端口,无敏感信息)。enabled/refresh 比
-		// /proxy/routes/{id} 多一段,不会被吞。
-		px := o.proxy
-		ar.Get("/proxy/routes", makeListProxyRoutesHandler(px))
-		ar.Post("/proxy/routes", makeCreateProxyRouteHandler(px, aud))
-		// 跨主机证书总览大盘(R2 E2.4):聚合全部路由 + 主机展示名 + 证书状态(只读,无审计)。
-		// 字面段 /proxy/overview 与 /proxy/routes 不同首段,不会被吞。
-		ar.Get("/proxy/overview", makeProxyOverviewHandler(px))
-		// 更新高级配置(R2:多域名 / 访问控制 / 安全头 / 压缩 / 重定向)。写方法,过 auth + CSRF + 审计。
-		ar.Put("/proxy/routes/{id}", makeUpdateProxyRouteHandler(px, aud))
-		ar.Post("/proxy/routes/{id}/enabled", makeSetProxyRouteEnabledHandler(px, aud))
-		ar.Post("/proxy/routes/{id}/refresh", makeRefreshProxyRouteHandler(px))
-		ar.Delete("/proxy/routes/{id}", makeDeleteProxyRouteHandler(px, aud))
-		// 反代环境(pipewright-caddy 容器)知情同意 + 移除:GET 探测状态(auth);DELETE 移除容器
-		// (auth + CSRF + 审计;保留证书卷)。字面段 /proxy/caddy 与 /proxy/routes 不同尾段,不会被吞。
-		ar.Get("/proxy/caddy", makeProxyCaddyStatusHandler(px))
-		// POST 显式部署反代环境(ensureCaddy,无需先绑域名;写方法,过 auth + CSRF + 审计)。
-		ar.Post("/proxy/caddy", makeProxyCaddyPrepareHandler(px, aud))
-		ar.Delete("/proxy/caddy", makeRemoveProxyCaddyHandler(px, aud))
-
-		// DNS 提供商集成层(R3 E3.1–E3.4):Cloudflare / DNSPod / 阿里云 DNS 接入(凭据走 vault)。
-		// dp 为 nil → handler 返回 503。GET(列表)过 auth;POST/DELETE/verify 为写方法,过 auth + CSRF + 审计。
-		// DNS token 经 vault 密文、apply 时即用即弃,响应/审计/日志绝无明文 token。
-		// 字面段 /proxy/subdomains 与 /proxy/routes 不同尾段,不会被吞。
-		dp := o.dnsProviders
-		ar.Get("/dns/providers", makeListDNSProvidersHandler(dp))
-		ar.Get("/dns/providers/usable", makeUsableDNSProvidersHandler(dp))
-		ar.Post("/dns/providers", makeCreateDNSProviderHandler(dp, o.vault, aud))
-		ar.Post("/dns/providers/{id}/verify", makeVerifyDNSProviderHandler(dp, aud))
-		ar.Delete("/dns/providers/{id}", makeDeleteDNSProviderHandler(dp, aud))
-		// 瞬时子域名分配(R3 E3.3 + E3.4):建 A 记录 + 建 DNS-01 反代路由 → 普通 Route DTO。
-		ar.Post("/proxy/subdomains", makeAllocateSubdomainHandler(subdomainDeps{dns: dp, servers: sv, proxy: px}, aud))
-
-		// Per-PR 预览环境(R4 E4.1 · 差异化王牌):列预览环境 / 手动回收 / 项目级预览配置。
-		// pv 为 nil → handler 返回 503。GET 过 auth;reclaim + config-PUT 为写方法,过 auth + CSRF + 审计。
-		// /preview-envs/{id}/reclaim 比 /preview-envs 多两段、/projects/{id}/preview-config 比 /projects/{id}
-		// 多一段,均不会被吞。DNS token 全程走 R3 vault,DTO/审计/日志绝无密钥。
-		pv := o.previewEnvs
-		ar.Get("/preview-envs", makeListPreviewEnvsHandler(pv))
-		ar.Get("/preview-envs/projects", makePreviewProjectsHandler(pv))
-		ar.Post("/preview-envs/{id}/reclaim", makeReclaimPreviewEnvHandler(pv, aud))
-		ar.Get("/projects/{id}/preview-config", makeGetPreviewConfigHandler(pv))
-		ar.Get("/projects/{id}/preview-providers", makePreviewProvidersHandler(pv))
-		ar.Put("/projects/{id}/preview-config", makeSetPreviewConfigHandler(pv, aud))
 
 		ar.Get("/notifications/channel-options", makeChannelOptionsHandler(nf))
 		ar.Get("/notifications/channels", makeListChannelsHandler(nf))

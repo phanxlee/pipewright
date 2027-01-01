@@ -136,11 +136,18 @@ const teamOptions = computed(() =>
 const roleOptions = computed(() =>
   roles.value.map((role) => ({ value: role.id, label: roleName(role) })),
 );
+const removedPages = new Set(['page.mcp', 'page.previews', 'page.certificates']);
+const removedActions = new Set([
+  'mcp.approve', 'mcp.issue',
+  'preview.provision', 'preview.reclaim', 'preview.read',
+  'proxy.read', 'proxy.manage', 'proxy.install', 'dns.use',
+  'certificate.read', 'certificate.refresh',
+]);
 const pages = computed(() => [
-  ...new Set(catalog.value.map((action) => action.page)),
+  ...new Set(catalog.value.map((action) => action.page).filter((page) => !removedPages.has(page))),
 ]);
 const visibleActions = computed(() =>
-  catalog.value.filter((action) => action.page === selectedPage.value),
+  catalog.value.filter((action) => action.page === selectedPage.value && !removedActions.has(action.id)),
 );
 const scopes = computed(() =>
   ["none", "team", "selected", "own"].map((value) => ({
@@ -167,7 +174,7 @@ const previewBusy = ref(false),
   previewError = ref("");
 const previewActions = computed(() =>
   catalog.value
-    .filter((action) => action.id !== "project.create")
+    .filter((action) => action.id !== "project.create" && !removedActions.has(action.id))
     .map((action) => ({ value: action.id, label: actionName(action.id) })),
 );
 const previewMembers = computed(() =>

@@ -26,9 +26,6 @@ func TestBindSQLLexicalBoundaries(t *testing.T) {
 			t.Errorf("unterminated SQL accepted: %s", q)
 		}
 	}
-	if got, err := Bind(DM, "SELECT ?, '?' FROM DUAL WHERE x=?"); err != nil || got != "SELECT :1, '?' FROM DUAL WHERE x=:2" {
-		t.Fatalf("DM: %q %v", got, err)
-	}
 	for _, d := range []Dialect{SQLite, MySQL} {
 		if got, err := Bind(d, "SELECT ??, '?' "); err != nil || got != "SELECT ??, '?' " {
 			t.Fatalf("existing dialect changed")
@@ -53,15 +50,6 @@ func TestStructuredInsert(t *testing.T) {
 	pg := InsertSQL(PostgreSQL, "sample", cols, values, conflict, update)
 	if pg != "INSERT INTO sample (id, scope, name, state) VALUES (?, ?, ?, 'pending') ON CONFLICT(id, scope) DO UPDATE SET name = excluded.name, state = excluded.state" {
 		t.Fatal(pg)
-	}
-	dm := InsertSQL(DM, "sample", cols, values, conflict, update)
-	for _, part := range []string{"MERGE INTO sample target", "SELECT ? AS id, ? AS scope, ? AS name, 'pending' AS state FROM DUAL", "target.id=incoming.id AND target.scope=incoming.scope", "WHEN MATCHED THEN UPDATE SET target.name=incoming.name, target.state=incoming.state", "WHEN NOT MATCHED THEN INSERT (id, scope, name, state)"} {
-		if !strings.Contains(dm, part) {
-			t.Fatalf("missing %s: %s", part, dm)
-		}
-	}
-	if strings.Contains(InsertSQL(DM, "sample", cols, values, conflict, nil), "WHEN MATCHED") {
-		t.Fatal("do-nothing updates existing row")
 	}
 }
 func TestPostgresMigrationSet(t *testing.T) {

@@ -12,16 +12,13 @@ func Bind(d Dialect, query string) (string, error) {
 	if d == SQLite || d == MySQL {
 		return query, nil
 	}
-	if d != PostgreSQL && d != DM && d != SQLServer {
+	if d != PostgreSQL {
 		return "", fmt.Errorf("store: unsupported dialect")
 	}
 	var b strings.Builder
 	n := 0
 	for i := 0; i < len(query); {
 		end, opaque, err := sqlToken(query, i)
-		if d == SQLServer && query[i] == '[' {
-			end, opaque, err = sqlServerBracket(query, i)
-		}
 		if err != nil {
 			return "", err
 		}
@@ -32,13 +29,7 @@ func Bind(d Dialect, query string) (string, error) {
 				continue
 			}
 			n++
-			if d == PostgreSQL {
-				b.WriteByte('$')
-			} else if d == SQLServer {
-				b.WriteString("@p")
-			} else {
-				b.WriteByte(':')
-			}
+			b.WriteByte('$')
 			b.WriteString(strconv.Itoa(n))
 		} else {
 			b.WriteString(query[i:end])
@@ -131,17 +122,4 @@ func splitSQLStatements(s string) ([]string, error) {
 		statements = append(statements, part)
 	}
 	return statements, nil
-}
-
-func sqlServerBracket(s string, i int) (int, bool, error) {
-	for j := i + 1; j < len(s); j++ {
-		if s[j] == ']' {
-			if j+1 < len(s) && s[j+1] == ']' {
-				j++
-				continue
-			}
-			return j + 1, true, nil
-		}
-	}
-	return 0, false, fmt.Errorf("store: unterminated quoted identifier")
 }

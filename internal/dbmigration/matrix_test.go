@@ -25,7 +25,7 @@ import (
 func TestAllDatabaseMigrationDirections(t *testing.T) {
 	sourceFilter := os.Getenv("PIPEWRIGHT_TEST_MIGRATION_SOURCE")
 	targetFilter := os.Getenv("PIPEWRIGHT_TEST_MIGRATION_TARGET")
-	engines := []store.Dialect{store.SQLite, store.MySQL, store.PostgreSQL, store.DM, store.SQLServer}
+	engines := []store.Dialect{store.SQLite, store.MySQL, store.PostgreSQL}
 	selected := 0
 	for _, source := range engines {
 		for _, target := range engines {

@@ -83,9 +83,7 @@ CoreDNS 属于集群维护：候选配置、非抢占候选、原实例 UDP/TCP 
 
 保存 YAML 时，已知 `kubectl.kubernetes.io/last-applied-configuration` 注解按不透明私密内容保护，即使 apiVersion/kind 之后才由变量渲染为 Secret。运行保留原始字节；人审使用私密保留标记，按原字段显式保留、替换或删除。此未发布 v2 修复不会自动改写历史数据库；旧公开克隆重新保存时会重新分类，历史计划和哈希保持原值。
 
-## MCP 配置
 
-MCP 与页面使用同一套 v2 配置。先发现能力、生成配置草稿，再由人在配置审阅页检查和批准；应用后可以在节点编辑器回读。模式切换时显式清理旧模式的可选对象；秘密使用已授权引用或由人在设置中录入，不放进对话。配置批准不等同于发布审批，也不会自动执行集群变更。见 [MCP 配置说明](mcp.md)。
 
 ## English quick start
 
@@ -93,4 +91,3 @@ The existing node supports v2 image updates, YAML, Helm and progressive release 
 
 Use the Dockerfile and verified binaries described above with an existing accessible registry. Do not assume a mutable tag or local image ID is an immutable tool reference. Hook plans require the current explicit hook/resync capabilities. New DaemonSet plans require an explicit exact-anchor related-controllerrevisions grant, namespace ControllerRevision list permission, and the daemonset-controllerrevision-read-v1 helper capability. Current template/revision/owner proof permits only native DaemonSet Pod transformations; no Node read is implied. StatefulSet/DaemonSet minReadySeconds requires native availability as well as Pod readiness. Cluster maintenance, RBAC escalation, Namespace security changes, related reads and probe writes are separate permissions. Credentials remain write-only.
 
-A progressive pause survives restart; continuing is explicit. Cancellation settles the run without rolling back applied batches. Rollback creates a separate approved run. Unknown writes are reconciled read-only and never automatically replayed. MCP drafts follow the same configuration and human-review boundary; see [MCP](mcp.md). The [original guide](kubernetes-deploy.md) remains the v1 reference.

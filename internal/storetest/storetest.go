@@ -13,7 +13,6 @@ import (
 	"database/sql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
-	mssql "github.com/microsoft/go-mssqldb"
 	"net/url"
 	"os"
 	"strings"
@@ -30,8 +29,6 @@ var schemaSeq atomic.Int64
 // MySQLDSNEnv 是承载 MySQL 测试 DSN 的环境变量名。
 const MySQLDSNEnv = "PIPEWRIGHT_TEST_MYSQL_DSN"
 const PostgresDSNEnv = "PIPEWRIGHT_TEST_POSTGRES_DSN"
-const DMDSNEnv = "PIPEWRIGHT_TEST_DM_DSN"
-const SQLServerDSNEnv = "PIPEWRIGHT_TEST_SQLSERVER_DSN"
 const DriverEnv = "PIPEWRIGHT_TEST_DB_DRIVER"
 
 // Dialect uses PIPEWRIGHT_TEST_DB_DRIVER, or the single configured external DSN.
@@ -45,10 +42,6 @@ func Dialect() store.Dialect {
 		return store.MySQL
 	case "postgres":
 		return store.PostgreSQL
-	case "sqlserver":
-		return store.SQLServer
-	case "dm":
-		return store.DM
 	case "":
 	default:
 		panic("storetest: unsupported PIPEWRIGHT_TEST_DB_DRIVER")
@@ -57,7 +50,7 @@ func Dialect() store.Dialect {
 	for _, item := range []struct {
 		env     string
 		dialect store.Dialect
-	}{{MySQLDSNEnv, store.MySQL}, {PostgresDSNEnv, store.PostgreSQL}, {SQLServerDSNEnv, store.SQLServer}, {DMDSNEnv, store.DM}} {
+	}{{MySQLDSNEnv, store.MySQL}, {PostgresDSNEnv, store.PostgreSQL}} {
 		if strings.TrimSpace(os.Getenv(item.env)) != "" {
 			if selected != store.SQLite {
 				panic("storetest: multiple database DSNs require PIPEWRIGHT_TEST_DB_DRIVER")
@@ -109,10 +102,6 @@ func SkipIfMySQL(t *testing.T) {
 func OpenForDialect(t *testing.T, d store.Dialect) *store.Store {
 	t.Helper()
 	switch d {
-	case store.DM:
-		return openDM(t, true)
-	case store.SQLServer:
-		return openSQLServer(t, true)
 	case store.MySQL:
 		return openMySQL(t, true)
 	case store.PostgreSQL:
@@ -141,8 +130,6 @@ func ForEachDialect(t *testing.T, body func(t *testing.T, st *store.Store)) {
 	t.Run("sqlite", func(t *testing.T) { body(t, OpenForDialect(t, store.SQLite)) })
 	t.Run("mysql", func(t *testing.T) { body(t, OpenForDialect(t, store.MySQL)) })
 	t.Run("postgres", func(t *testing.T) { body(t, OpenForDialect(t, store.PostgreSQL)) })
-	t.Run("sqlserver", func(t *testing.T) { body(t, OpenForDialect(t, store.SQLServer)) })
-	t.Run("dm", func(t *testing.T) { body(t, OpenForDialect(t, store.DM)) })
 }
 
 func openMySQL(t *testing.T, initialize bool) *store.Store {
@@ -260,10 +247,6 @@ func openPostgres(t *testing.T, initialize bool) *store.Store {
 func OpenEmptyForDialect(t *testing.T, d store.Dialect) *store.Store {
 	t.Helper()
 	switch d {
-	case store.DM:
-		return openDM(t, false)
-	case store.SQLServer:
-		return openSQLServer(t, false)
 	case store.MySQL:
 		return openMySQL(t, false)
 	case store.PostgreSQL:
@@ -279,105 +262,4 @@ func OpenEmptyForDialect(t *testing.T, d store.Dialect) *store.Store {
 		t.Fatal("storetest: requested empty dialect unavailable")
 		return nil
 	}
-}
-
-// SQL Server tests own a unique database; no existing database is altered.
-func openSQLServer(t *testing.T, initialize bool) *store.Store {
-	t.Helper()
-	dsn := os.Getenv(SQLServerDSNEnv)
-	if strings.TrimSpace(dsn) == "" {
-		t.Skip(SQLServerDSNEnv + " is not set")
-	}
-	u, err := url.Parse(dsn)
-	if err != nil || u.Scheme != "sqlserver" {
-		t.Fatal("storetest: SQL Server fixture requires a sqlserver URL")
-	}
-	base := *u
-	q := base.Query()
-	q.Set("database", "master")
-	base.RawQuery = q.Encode()
-	connector, err := mssql.NewConnector(base.String())
-	if err != nil {
-		t.Fatal("storetest: invalid SQL Server configuration")
-	}
-	admin := sql.OpenDB(connector)
-	defer admin.Close()
-	name := "pwtest_" + itoa(int64(os.Getpid())) + "_" + itoa(time.Now().UnixNano()) + "_" + itoa(schemaSeq.Add(1))
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
-	if _, err = admin.ExecContext(ctx, "CREATE DATABASE "+store.Identifier(store.SQLServer, name)+" COLLATE Latin1_General_100_BIN2"); err != nil {
-		t.Fatalf("create owned SQL Server test database: %v", err)
-	}
-	t.Cleanup(func() {
-		db := sql.OpenDB(connector)
-		defer db.Close()
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if _, err := db.ExecContext(ctx, "ALTER DATABASE "+store.Identifier(store.SQLServer, name)+" SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE "+store.Identifier(store.SQLServer, name)); err != nil {
-			t.Errorf("drop owned SQL Server test database: %v", err)
-		}
-	})
-	q = u.Query()
-	q.Set("database", name)
-	u.RawQuery = q.Encode()
-	open := store.OpenWithConfig
-	if !initialize {
-		open = store.Connect
-	}
-	st, err := open(store.OpenConfig{Driver: "sqlserver", DSN: u.String()})
-	if err != nil {
-		t.Fatalf("open owned SQL Server test database: %v", err)
-	}
-	t.Cleanup(func() { st.Close() })
-	return st
-}
-
-func openDM(t *testing.T, initialize bool) *store.Store {
-	t.Helper()
-	dsn := os.Getenv(DMDSNEnv)
-	if strings.TrimSpace(dsn) == "" {
-		t.Skip(DMDSNEnv + " is not set")
-	}
-	u, err := url.Parse(dsn)
-	if err != nil || u.Scheme != "dm" {
-		t.Fatal("storetest: DM fixture requires a dm URL")
-	}
-	admin, err := store.Connect(store.OpenConfig{Driver: "dm", DSN: dsn})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-	var user string
-	if err = admin.DB.QueryRow("SELECT USER FROM DUAL").Scan(&user); err != nil {
-		t.Fatal(err)
-	}
-	schema := strings.ToUpper("pwtest_" + itoa(int64(os.Getpid())) + "_" + itoa(time.Now().UnixNano()) + "_" + itoa(schemaSeq.Add(1)))
-	quoted := func(value string) string { return "\"" + strings.ReplaceAll(value, "\"", "\"\"") + "\"" }
-	if _, err = admin.DB.Exec("CREATE SCHEMA " + quoted(schema) + " AUTHORIZATION " + quoted(user)); err != nil {
-		t.Fatalf("create owned DM schema: %v", err)
-	}
-	t.Cleanup(func() {
-		db, e := store.Connect(store.OpenConfig{Driver: "dm", DSN: dsn})
-		if e != nil {
-			t.Error("DM cleanup connection unavailable")
-			return
-		}
-		defer db.Close()
-		if _, e = db.DB.Exec("DROP SCHEMA " + quoted(schema) + " CASCADE"); e != nil {
-			t.Errorf("drop owned DM schema: %v", e)
-		}
-	})
-	q := u.Query()
-	q.Set("schema", schema)
-	u.RawQuery = q.Encode()
-	open := store.OpenWithConfig
-	if !initialize {
-		open = store.Connect
-	}
-	st, err := open(store.OpenConfig{Driver: "dm", DSN: u.String()})
-	if err != nil {
-		t.Fatalf("open owned DM schema: %v", err)
-	}
-	t.Cleanup(func() { st.Close() })
-	return st
 }

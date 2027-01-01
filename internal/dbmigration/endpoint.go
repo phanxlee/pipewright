@@ -56,14 +56,6 @@ func Describe(ctx context.Context, s *store.Store, sqlitePath string) (Endpoint,
 		if err := s.DB.QueryRowContext(ctx, "SELECT @@server_uuid,DATABASE()").Scan(&out.Server, &out.Database); err != nil {
 			return out, ErrIdentity
 		}
-	case store.DM:
-		if s.DB.QueryRowContext(ctx, "SELECT INSTANCE_NAME||'@'||HOST_NAME FROM V$INSTANCE").Scan(&out.Server) != nil || s.DB.QueryRowContext(ctx, "SELECT NAME FROM V$DATABASE").Scan(&out.Database) != nil || s.DB.QueryRowContext(ctx, "SELECT SF_GET_SCHEMA_NAME_BY_ID(CURRENT_SCHID()) FROM DUAL").Scan(&out.Schema) != nil {
-			return out, ErrIdentity
-		}
-	case store.SQLServer:
-		if err := s.DB.QueryRowContext(ctx, "SELECT CAST(SERVERPROPERTY('ServerName') AS NVARCHAR(256)),DB_NAME(),SCHEMA_NAME()").Scan(&out.Server, &out.Database, &out.Schema); err != nil {
-			return out, ErrIdentity
-		}
 	case store.PostgreSQL:
 		var host sql.NullString
 		var port sql.NullInt64
@@ -101,10 +93,6 @@ func CheckEmpty(ctx context.Context, s *store.Store) error {
 		query = "SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
 	case store.MySQL:
 		query = "SELECT (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE())+(SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema=DATABASE())+(SELECT COUNT(*) FROM information_schema.events WHERE event_schema=DATABASE())"
-	case store.DM:
-		query = "SELECT COUNT(*) FROM ALL_OBJECTS WHERE OWNER=SF_GET_SCHEMA_NAME_BY_ID(CURRENT_SCHID())"
-	case store.SQLServer:
-		query = "SELECT COUNT(*) FROM sys.objects WHERE schema_id=SCHEMA_ID() AND is_ms_shipped=0"
 	case store.PostgreSQL:
 		query = "SELECT (SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema())+(SELECT COUNT(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=current_schema())"
 	default:

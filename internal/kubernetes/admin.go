@@ -48,7 +48,7 @@ func (s *Service) WithAdminMutation(ctx context.Context, token string, fn func(c
 			return ErrSession
 		}
 		query := `SELECT expires_at,absolute_expires_at,password_verified_at,auth_source,provider_generation,identity_generation FROM sessions` + store.LockHint(store.DialectOf(s.db), true) + ` WHERE token=?`
-		if store.DialectOf(s.db).RowLocks() && store.DialectOf(s.db) != store.SQLServer {
+		if store.DialectOf(s.db).RowLocks() {
 			query += " FOR UPDATE"
 		}
 		var expiry, source string

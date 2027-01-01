@@ -19,8 +19,7 @@ var legacyRoots = []struct{ table, kind string }{
 	{"projects", "project"}, {"credentials", "credential"}, {"servers", "server"},
 	{"pipeline_templates", "template"}, {"variable_groups", "variable_group"}, {"custom_nodes", "custom_node"},
 	{"k8s_connections", "kubernetes"}, {"k8s_credentials", "kubernetes_credential"},
-	{"notification_channels", "notification_channel"}, {"dns_providers", "dns_provider"},
-	{"proxy_routes", "proxy_route"}, {"anomaly_rules", "anomaly_rule"},
+	{"notification_channels", "notification_channel"}, 	{"proxy_routes", "proxy_route"}, {"anomaly_rules", "anomaly_rule"},
 	{"ops_chat_sessions", "ops_chat"}, {"audit_log", "audit"},
 }
 

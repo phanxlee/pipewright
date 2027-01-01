@@ -68,7 +68,7 @@ func TestTenantDashboardHTTPMinimalProjectionsAndIntersection(t *testing.T) {
 		t.Fatal(e)
 	}
 	rsvc := run.New(db)
-	router := New(testWebFSAuth(), tenancy.NewAuthenticator(accounts, mode.Epoch), WithTenancyAccounts(accounts), WithConfigManagement(db, nil, false), WithRuns(rsvc, nil), WithProjects(project.New(db, nil, nil)), WithDoraMetrics(run.NewMetricsService(rsvc)), WithDiagnosisFeedback(run.NewFeedbackService(db)))
+	router := New(testWebFSAuth(), tenancy.NewAuthenticator(accounts, mode.Epoch), WithTenancyAccounts(accounts), WithRuns(rsvc, nil), WithProjects(project.New(db, nil, nil)), WithDoraMetrics(run.NewMetricsService(rsvc)), WithDiagnosisFeedback(run.NewFeedbackService(db)))
 	request := func(section, selected, token string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", "/api/dashboard/"+section, nil)
 		r.Header.Set("X-Pipewright-Team", selected)

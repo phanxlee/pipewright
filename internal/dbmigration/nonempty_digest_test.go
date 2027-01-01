@@ -12,10 +12,6 @@ import (
 // inventory for this fixture, not a portable backup or complete server settings
 // dump. Encrypted/hidden routine bodies and engine storage/partition attributes
 // outside the selected catalogs are not claimed as complete DDL coverage.
-// DM's documented SYS catalogs cover key order, uniqueness, constraint text and
-// defaults. DM has no per-column collation field in SYSCOLUMNS; database case and
-// empty-string behavior is sampled instead. Routine/trigger text uses ALL_SOURCE
-// and ALL_TRIGGERS. See DM8 admin manual appendix 1 (SYSINDEXES/SYSCOLUMNS/SYSCONS).
 func nonemptyCatalogDigests(t *testing.T, db *store.Store) map[string]string {
 	t.Helper()
 	queries := map[string]string{}
@@ -40,22 +36,6 @@ func nonemptyCatalogDigests(t *testing.T, db *store.Store) map[string]string {
 		queries["triggers"] = "SELECT r.relname,t.tgname,pg_get_triggerdef(t.oid),t.tgenabled FROM pg_trigger t JOIN pg_class r ON r.oid=t.tgrelid JOIN pg_namespace n ON n.oid=r.relnamespace WHERE n.nspname=current_schema() AND NOT t.tgisinternal"
 		queries["routines"] = "SELECT p.proname,pg_get_function_identity_arguments(p.oid),pg_get_functiondef(p.oid) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=current_schema() AND p.prokind IN ('f','p')"
 		queries["views"] = "SELECT c.relname,pg_get_viewdef(c.oid) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relkind IN ('v','m')"
-	case store.SQLServer:
-		queries["columns"] = "SELECT o.name,c.name,c.column_id,ty.name,c.max_length,c.precision,c.scale,c.is_nullable,c.collation_name,c.is_identity,c.is_computed,dc.definition,cc.definition FROM sys.columns c JOIN sys.objects o ON o.object_id=c.object_id JOIN sys.types ty ON ty.user_type_id=c.user_type_id LEFT JOIN sys.default_constraints dc ON dc.object_id=c.default_object_id LEFT JOIN sys.computed_columns cc ON cc.object_id=c.object_id AND cc.column_id=c.column_id WHERE o.schema_id=SCHEMA_ID() AND o.is_ms_shipped=0"
-		queries["indexes"] = "SELECT o.name,i.name,i.type_desc,i.is_unique,i.is_primary_key,i.is_unique_constraint,i.is_disabled,i.filter_definition,ic.index_column_id,ic.key_ordinal,ic.is_descending_key,ic.is_included_column,c.name FROM sys.indexes i JOIN sys.objects o ON o.object_id=i.object_id LEFT JOIN sys.index_columns ic ON ic.object_id=i.object_id AND ic.index_id=i.index_id LEFT JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id WHERE o.schema_id=SCHEMA_ID() AND o.is_ms_shipped=0"
-		queries["constraints"] = "SELECT OBJECT_NAME(parent_object_id),name,definition,is_disabled,is_not_trusted FROM sys.check_constraints WHERE schema_id=SCHEMA_ID()"
-		queries["foreign_keys"] = "SELECT f.name,OBJECT_NAME(f.parent_object_id),COL_NAME(fc.parent_object_id,fc.parent_column_id),fc.constraint_column_id,OBJECT_NAME(f.referenced_object_id),COL_NAME(fc.referenced_object_id,fc.referenced_column_id),f.delete_referential_action_desc,f.update_referential_action_desc,f.is_disabled,f.is_not_trusted FROM sys.foreign_keys f JOIN sys.foreign_key_columns fc ON fc.constraint_object_id=f.object_id WHERE f.schema_id=SCHEMA_ID()"
-		queries["definitions"] = "SELECT o.name,o.type,m.definition,m.uses_ansi_nulls,m.uses_quoted_identifier FROM sys.sql_modules m JOIN sys.objects o ON o.object_id=m.object_id WHERE o.schema_id=SCHEMA_ID() AND o.is_ms_shipped=0"
-		queries["triggers"] = "SELECT t.name,OBJECT_NAME(t.parent_id),t.is_disabled,t.is_instead_of_trigger,OBJECT_DEFINITION(t.object_id) FROM sys.triggers t JOIN sys.objects o ON o.object_id=t.object_id WHERE o.schema_id=SCHEMA_ID() AND o.is_ms_shipped=0"
-	case store.DM:
-		queries["columns"] = "SELECT o.NAME,c.NAME,c.COLID,c.TYPE$,c.LENGTH$,c.SCALE,c.NULLABLE$,c.DEFVAL FROM SYS.SYSCOLUMNS c JOIN SYS.SYSOBJECTS o ON o.ID=c.ID WHERE o.SCHID=CURRENT_SCHID() AND o.SUBTYPE$='UTAB'"
-		queries["indexes"] = "SELECT t.NAME,o.NAME,i.ISUNIQUE,i.TYPE$,i.XTYPE,i.FLAG,i.KEYNUM,i.KEYINFO FROM SYS.SYSINDEXES i JOIN SYS.SYSOBJECTS o ON o.ID=i.ID JOIN SYS.SYSOBJECTS t ON t.ID=o.PID WHERE t.SCHID=CURRENT_SCHID()"
-		queries["constraints"] = "SELECT t.NAME,o.NAME,c.TYPE$,c.VALID,c.CHECKINFO,c.FACTION,o.INFO6 FROM SYS.SYSCONS c JOIN SYS.SYSOBJECTS o ON o.ID=c.ID JOIN SYS.SYSOBJECTS t ON t.ID=c.TABLEID WHERE t.SCHID=CURRENT_SCHID()"
-		queries["foreign_keys"] = "SELECT TABLE_NAME,CONSTRAINT_NAME,CONSTRAINT_TYPE,R_OWNER,R_CONSTRAINT_NAME,DELETE_RULE,STATUS FROM ALL_CONSTRAINTS WHERE OWNER=SF_GET_SCHEMA_NAME_BY_ID(CURRENT_SCHID())"
-		queries["constraint_columns"] = "SELECT TABLE_NAME,CONSTRAINT_NAME,COLUMN_NAME,POSITION FROM ALL_CONS_COLUMNS WHERE OWNER=SF_GET_SCHEMA_NAME_BY_ID(CURRENT_SCHID())"
-		queries["triggers"] = `SELECT "TRIGGER_NAME","TRIGGERING_TYPE","TRIGGERING_EVENT","TABLE_OWNER","BASE_OBJECT_TYPE","TABLE_NAME","COLUMN_NAME","STATUS","DESCRIPTION","TRIGGER_BODY" FROM ALL_TRIGGERS WHERE "OWNER"=SF_GET_SCHEMA_NAME_BY_ID(CURRENT_SCHID())`
-		queries["source"] = `SELECT "NAME","TYPE","LINE","TEXT" FROM ALL_SOURCE WHERE "OWNER"=SF_GET_SCHEMA_NAME_BY_ID(CURRENT_SCHID())`
-		queries["text_semantics"] = "SELECT CASE WHEN 'a'='A' THEN 1 ELSE 0 END,CASE WHEN CAST('' AS VARCHAR(10)) IS NULL THEN 1 ELSE 0 END FROM DUAL"
 	}
 	result := map[string]string{}
 	for name, query := range queries {
@@ -94,9 +74,6 @@ func nonemptySchemaSensitivity(t *testing.T, d store.Dialect) {
 	createTable := func(check string) {
 		t.Helper()
 		column := "c VARCHAR(32) DEFAULT 'initial'"
-		if d == store.SQLServer {
-			column = "c NVARCHAR(32) CONSTRAINT probe_default DEFAULT 'initial'"
-		}
 		query := "CREATE TABLE schema_probe(a INTEGER NOT NULL,b INTEGER NOT NULL," + column + ",CONSTRAINT probe_primary PRIMARY KEY(a),CONSTRAINT probe_check CHECK(a " + check + "))"
 		if _, err := db.DB.Exec(query); err != nil {
 			t.Fatal("create schema sensitivity fixture", err)
@@ -111,7 +88,7 @@ func nonemptySchemaSensitivity(t *testing.T, d store.Dialect) {
 	dropIndex := func() {
 		t.Helper()
 		query := "DROP INDEX probe_index"
-		if d == store.MySQL || d == store.SQLServer {
+		if d == store.MySQL {
 			query += " ON schema_probe"
 		}
 		if _, err := db.DB.Exec(query); err != nil {

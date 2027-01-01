@@ -10,10 +10,8 @@ import { i18n, setLocale, SUPPORTED_LOCALES } from "../i18n";
 const paths = [
   "kubernetes",
   "deployment-repos",
-  "dns-providers",
   "ai",
   "oauth",
-  "mcp",
   "account",
   "vault",
   "system",
@@ -68,7 +66,7 @@ describe("Settings navigation", () => {
       ).toBe("ai");
     },
   );
-  it("retains all twelve sections and uses the current route for both navigation controls", async () => {
+  it("retains all remaining sections and uses the current route for both navigation controls", async () => {
     const { w, router } = await setup("vault");
     expect(
       w.findAll(".settings-nav a").map((link) => link.attributes("href")),
@@ -129,8 +127,8 @@ describe("Settings navigation", () => {
       expect(w.get(".settings-nav-select").attributes("aria-label")).toBe(
         i18n.global.t("settingsHub.navAria"),
       );
-      expect(w.findAll(".settings-nav-select option")).toHaveLength(12);
-      expect(w.findAll(".settings-nav a")).toHaveLength(12);
+      expect(w.findAll(".settings-nav-select option")).toHaveLength(10);
+      expect(w.findAll(".settings-nav a")).toHaveLength(10);
       expect(w.findAll(".settings-nav-select optgroup")).toHaveLength(4);
       expect(w.text()).not.toContain("kubernetes.groups.");
       expect(w.text()).not.toContain("settingsHub.");

@@ -135,12 +135,6 @@ func snapshotProgress(ctx context.Context, source *store.Store, target *Target, 
 		return nil, ErrIdentity
 	}
 	opts := &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}
-	if source.Dialect == store.DM {
-		opts.Isolation = sql.LevelSerializable
-	}
-	if source.Dialect == store.SQLServer {
-		opts.ReadOnly = false
-	}
 	if source.Dialect == store.SQLite {
 		opts = nil
 	}

@@ -15,7 +15,7 @@ import (
 // Domain/actor/action evidence remains in the separate tenancy integration tests.
 func TestRegisteredAPIRoutesRequireAuthentication(t *testing.T) {
 	f := platformSetup(t)
-	h := New(testWebFSAuth(), nil, WithPlatformLogin(f.s), WithConfigManagement(f.store.DB, nil, false), WithTenancyAccounts(tenancy.NewAccounts(f.store.DB)), WithTenancyRepository(tenancy.NewRepository(f.store.DB)))
+	h := New(testWebFSAuth(), nil, WithPlatformLogin(f.s), WithTenancyAccounts(tenancy.NewAccounts(f.store.DB)), WithTenancyRepository(tenancy.NewRepository(f.store.DB)))
 	routes, ok := h.(chi.Routes)
 	if !ok {
 		t.Fatal("router does not expose registered routes")

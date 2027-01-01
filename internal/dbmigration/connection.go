@@ -28,7 +28,7 @@ type ConnectionFields struct {
 
 func BuildConnection(in ConnectionFields) (Connection, error) {
 	switch in.Driver {
-	case "sqlite", "mysql", "postgres", "sqlserver", "dm":
+	case "sqlite", "mysql", "postgres":
 	default:
 		return Connection{}, ErrUnsupported
 	}
@@ -46,7 +46,7 @@ func BuildConnection(in ConnectionFields) (Connection, error) {
 		return Connection{}, ErrInvalidConnection
 	}
 	if in.Port == 0 {
-		in.Port = map[string]int{"mysql": 3306, "postgres": 5432, "sqlserver": 1433, "dm": 5236}[in.Driver]
+		in.Port = map[string]int{"mysql": 3306, "postgres": 5432}[in.Driver]
 	}
 	if in.Port < 1 || in.Port > 65535 {
 		return Connection{}, ErrInvalidConnection
@@ -55,7 +55,7 @@ func BuildConnection(in ConnectionFields) (Connection, error) {
 	if strings.Contains(plainHost, ":") && net.ParseIP(plainHost) == nil {
 		return Connection{}, ErrInvalidConnection
 	}
-	if in.Schema != "" && (in.Driver == "postgres" || in.Driver == "dm") {
+	if in.Schema != "" && in.Driver == "postgres" {
 		for i, r := range in.Schema {
 			if !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || i > 0 && r >= '0' && r <= '9') {
 				return Connection{}, ErrInvalidConnection
@@ -85,15 +85,6 @@ func BuildConnection(in ConnectionFields) (Connection, error) {
 		u.Path = "/" + in.Database
 		if in.Schema != "" {
 			query.Set("search_path", in.Schema)
-		}
-	case "sqlserver":
-		if in.Database == "" {
-			return Connection{}, ErrInvalidConnection
-		}
-		query.Set("database", in.Database)
-	case "dm":
-		if in.Schema != "" {
-			query.Set("schema", in.Schema)
 		}
 	}
 	u.RawQuery = query.Encode()
@@ -135,10 +126,6 @@ func (r *Runtime) queryInfo(ctx context.Context) (DatabaseInfo, error) {
 		query = "SELECT VERSION()"
 	case store.PostgreSQL:
 		query = "SHOW server_version"
-	case store.SQLServer:
-		query = "SELECT CAST(SERVERPROPERTY('ProductVersion') AS VARCHAR(64))"
-	case store.DM:
-		query = "SELECT BANNER FROM V$VERSION WHERE BANNER LIKE 'DM Database Server%'"
 	}
 	if r.Source.DB.QueryRowContext(ctx, query).Scan(&info.Version) != nil {
 		info.Version = ""

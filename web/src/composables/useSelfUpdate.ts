@@ -34,7 +34,7 @@ export function useSelfUpdate(scope?: AuthorizedRequestScope, userId?: string) {
  const connectionUnknown = ref(false)
  const submitting = ref(false)
  const submissionError = ref<{ status: number; code?: string } | null>(null)
- const manual = ref<{ command?: string; reason?: string } | null>(null)
+ const manual = ref<{ command?: string } | null>(null)
  const pending = ref<Pending | null>(null)
  let timer: ReturnType<typeof setTimeout> | undefined
  let controller: AbortController | undefined
@@ -153,7 +153,7 @@ export function useSelfUpdate(scope?: AuthorizedRequestScope, userId?: string) {
    const result=await scoped(()=>scope ? startUpdateTask(input,scope.requestOptions) : startUpdateTask(input))
    if (disposed || !authorized() || gen !== generation) return
    if (result.status === 'manual') {
-    manual.value = { command: result.command, reason: result.reason }
+    manual.value = { command: result.command }
     pending.value = null
     remember()
     return

@@ -3,7 +3,6 @@ import {createPinia,setActivePinia} from 'pinia'
 import {createI18n} from 'vue-i18n'
 import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest'
 import ServerCard from './ServerCard.vue'
-import ReverseProxyPanel from './ReverseProxyPanel.vue'
 import Containers from '../../views/Containers.vue'
 import {listServers} from '../../api/servers'
 import ContainerInspectModal from './ContainerInspectModal.vue'
@@ -40,7 +39,7 @@ beforeEach(()=>{
  confirm.mockResolvedValue(true)
 })
 afterEach(()=>{wrappers.forEach(w=>w.unmount());wrappers=[]})
-function card(){const w=mount(ServerCard,{props:{group,name:'server',host:'host',stateFilter:'all',search:'',bulkMode:false,selectedSet:new Set<string>()},global:{plugins:[i18n()],stubs:{ReverseProxyPanel:true,NIcon:true}}});wrappers.push(w);return w}
+function card(){const w=mount(ServerCard,{props:{group,name:'server',host:'host',stateFilter:'all',search:'',bulkMode:false,selectedSet:new Set<string>()},global:{plugins:[i18n()],stubs:{NIcon:true}}});wrappers.push(w);return w}
 describe('container controls use resource permissions',()=>{
  it('keeps inspect/logs but hides operation, terminal and model buttons independently',async()=>{
   const w=card();await flushPromises()
@@ -110,7 +109,7 @@ it('does not resume a pending confirmation after unmount',async()=>{allowed.add(
 it('recreates real server cards and permits fresh actions after employee replacement',async()=>{
  allowed.add('container.operate');vi.mocked(listServers).mockResolvedValue([{id:'server',name:'server',type:'container',host:'host',port:22,user:'u',credentialId:'c',credentialName:'C',createdAt:'',updatedAt:''}]);vi.mocked(api.getAllContainers).mockResolvedValue([group]);vi.mocked(serviceAction).mockResolvedValue({serverId:'server',type:'docker',target:'app',action:'restart',ok:true,output:'',error:''});
  vi.mocked(access.decisions).mockImplementation(async(team,qs)=>({teamId:team,userId:useSessionStore().user!.userId!,catalogVersion:1,modeEpoch:1,revision:1,allowed:qs.map(q=>allowed.has(q.action))}));
- const w=mount(Containers,{global:{plugins:[i18n()],stubs:{ReverseProxyPanel:true,NIcon:true,ContainerLogsDrawer:true,CreateContainerModal:true,AiDiagnosisModal:true,ContainerAiPanel:true,ContainerInspectModal:true,SystemPruneModal:true}}});wrappers.push(w);for(let i=0;i<4;i++)await flushPromises();
+ const w=mount(Containers,{global:{plugins:[i18n()],stubs:{NIcon:true,ContainerLogsDrawer:true,CreateContainerModal:true,AiDiagnosisModal:true,ContainerAiPanel:true,ContainerInspectModal:true,SystemPruneModal:true}}});wrappers.push(w);for(let i=0;i<4;i++)await flushPromises();
  const previous=w.getComponent(ServerCard).vm;useSessionStore().setUser({username:'new',userId:'new',multiTenant:true});for(let i=0;i<4;i++)await flushPromises();expect(w.getComponent(ServerCard).vm).not.toBe(previous);expect(w.find('.crow__actions .op--default').exists()).toBe(true);await w.get('.crow__actions .op--default').trigger('click');await flushPromises();expect(serviceAction).toHaveBeenCalledWith('server',expect.objectContaining({target:'app'}),expect.objectContaining({headers:{'X-Pipewright-Team':'a'}}));
 });
 it('does not place a late network A connect refresh under network B',async()=>{
@@ -175,9 +174,6 @@ it.each([['inspect','inspectTitle','container.inspect'],['diagnose','aiDiagnoseT
 it('clicks containers tab to refresh only with inspect permission',async()=>{
  const w=card();await flushPromises();await w.findAll('[role="tab"]')[1]!.trigger('click');await flushPromises();vi.mocked(api.getServerContainerStats).mockClear();await w.findAll('[role="tab"]')[0]!.trigger('click');await flushPromises();expect(api.getServerContainerStats).toHaveBeenCalledWith('server',expect.objectContaining({headers:{'X-Pipewright-Team':'a'}}));
  allowed.delete('container.inspect');usePermissionStore().invalidate();await flushPromises();await w.findAll('[role="tab"]')[1]!.trigger('click');vi.mocked(api.getServerContainerStats).mockClear();await w.findAll('[role="tab"]')[0]!.trigger('click');await flushPromises();expect(api.getServerContainerStats).not.toHaveBeenCalled();
-});
-it('clicks domains tab and forwards the fixed server to its permission-owning panel',async()=>{
- const w=card();await flushPromises();expect(w.find('reverse-proxy-panel-stub').exists()).toBe(false);await w.findAll('[role="tab"]')[5]!.trigger('click');await flushPromises();expect(w.getComponent(ReverseProxyPanel).props('serverId')).toBe('server');expect(w.getComponent(ReverseProxyPanel).props('host')).toBe('host');expect(w.emitted('inspect')).toBeUndefined();expect(serviceAction).not.toHaveBeenCalled();
 });
 it('changes bulk selection with exact name and hides selection without operate permission',async()=>{
  allowed.add('container.operate');const w=card();await w.setProps({bulkMode:true});await flushPromises();await w.get('.crow__check input').setValue(true);expect(w.emitted('toggle-select')).toEqual([['app']]);await w.setProps({selectedSet:new Set(['app'])});expect((w.get('.crow__check input').element as HTMLInputElement).checked).toBe(true);await w.get('.crow__check input').setValue(false);expect(w.emitted('toggle-select')).toEqual([['app'],['app']]);allowed.delete('container.operate');usePermissionStore().invalidate();await flushPromises();expect(w.find('.crow__check input').exists()).toBe(false);expect(w.emitted('toggle-select')).toHaveLength(2);

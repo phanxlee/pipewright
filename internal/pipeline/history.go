@@ -203,7 +203,7 @@ func (s *service) ListHistory(ctx context.Context, projectID string, before int6
 			query += " AND version_seq < ?"
 			args = append(args, before)
 		}
-		// SQL Server and DM use OFFSET/FETCH instead of LIMIT.
+		// SQLite and MySQL use LIMIT while PostgreSQL uses standard pagination.
 		query += " ORDER BY version_seq DESC" + store.Limit(store.DialectOf(s.db), strconv.Itoa(limit+1))
 		rows, err := q.QueryContext(ctx, query, args...)
 		if err != nil {

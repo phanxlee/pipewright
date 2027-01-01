@@ -29,7 +29,7 @@ import (
 func TestNonemptyTargetsLiveContract(t *testing.T) {
 	selected := os.Getenv(storetest.DriverEnv)
 	count := 0
-	for _, d := range []store.Dialect{store.SQLite, store.MySQL, store.PostgreSQL, store.DM, store.SQLServer} {
+	for _, d := range []store.Dialect{store.SQLite, store.MySQL, store.PostgreSQL} {
 		if selected != "" && selected != d.String() {
 			continue
 		}
@@ -163,19 +163,6 @@ func nonemptyConnection(t *testing.T, db *store.Store) Connection {
 		q.Set("search_path", endpoint.Schema)
 		u.RawQuery = q.Encode()
 		out.DSN = u.String()
-	case store.DM, store.SQLServer:
-		env, param, value := storetest.DMDSNEnv, "schema", endpoint.Schema
-		if db.Dialect == store.SQLServer {
-			env, param, value = storetest.SQLServerDSNEnv, "database", endpoint.Database
-		}
-		u, e := url.Parse(os.Getenv(env))
-		if e != nil {
-			t.Fatal("invalid test server URL")
-		}
-		q := u.Query()
-		q.Set(param, value)
-		u.RawQuery = q.Encode()
-		out.DSN = u.String()
 	}
 	return out
 }
@@ -204,8 +191,6 @@ func nonemptySeedTarget(t *testing.T, db *store.Store, kind string) {
 	switch db.Dialect {
 	case store.PostgreSQL:
 		blobType = "BYTEA"
-	case store.SQLServer:
-		textType, blobType = "NVARCHAR(200)", "VARBINARY(MAX)"
 	}
 	_, err := db.DB.Exec("CREATE TABLE existing_business (id INTEGER NOT NULL PRIMARY KEY, label " + textType + " NULL, payload " + blobType + " NULL)")
 	if err != nil {
@@ -409,12 +394,6 @@ func nonemptyDigest(t *testing.T, db *store.Store) string {
 	case store.PostgreSQL:
 		tableQuery = "SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'"
 		objectQuery = "SELECT c.relname,c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() UNION ALL SELECT p.proname,'FUNCTION' FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=current_schema()"
-	case store.DM:
-		tableQuery = "SELECT TABLE_NAME FROM ALL_TABLES WHERE OWNER=SF_GET_SCHEMA_NAME_BY_ID(CURRENT_SCHID())"
-		objectQuery = "SELECT OBJECT_NAME,OBJECT_TYPE FROM ALL_OBJECTS WHERE OWNER=SF_GET_SCHEMA_NAME_BY_ID(CURRENT_SCHID())"
-	case store.SQLServer:
-		tableQuery = "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=SCHEMA_NAME() AND TABLE_TYPE='BASE TABLE'"
-		objectQuery = "SELECT name,type FROM sys.objects WHERE schema_id=SCHEMA_ID() AND is_ms_shipped=0"
 	}
 	rows, err := db.DB.Query(tableQuery)
 	if err != nil {
@@ -425,9 +404,6 @@ func nonemptyDigest(t *testing.T, db *store.Store) string {
 		var name string
 		if err = rows.Scan(&name); err != nil {
 			t.Fatal(err)
-		}
-		if db.Dialect == store.DM {
-			name = strings.ToLower(name)
 		}
 		tables = append(tables, name)
 	}

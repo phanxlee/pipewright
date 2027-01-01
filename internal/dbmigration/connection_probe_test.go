@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/huangchengsir/pipewright/internal/store"
-	"github.com/huangchengsir/pipewright/internal/storetest"
 )
 
 func probeRuntime(t *testing.T) (*Runtime, string) {
@@ -105,7 +104,7 @@ func TestProbeConnectionDeadlineIncludesRuntimeQueue(t *testing.T) {
 	}
 }
 func TestProbeConnectionBlackholeHandshakeCancellation(t *testing.T) {
-	for _, driver := range []string{"mysql", "postgres", "sqlserver"} {
+	for _, driver := range []string{"mysql", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
 			r, _ := probeRuntime(t)
 			listener, e := net.Listen("tcp", "127.0.0.1:0")
@@ -195,114 +194,4 @@ func TestProbeConnectionAlreadyCanceledDoesNotTouchTarget(t *testing.T) {
 	if _, e := os.Stat(target); !os.IsNotExist(e) {
 		t.Fatal("cancelled probe created target")
 	}
-}
-
-func TestProbeConnectionSourceFenceBlackholeReleasesRuntimeAndPreservesSharedPool(t *testing.T) {
-	r, dir := probeRuntime(t)
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	accepted := make(chan net.Conn, 1)
-	go func() {
-		conn, e := listener.Accept()
-		if e == nil {
-			accepted <- conn
-		}
-	}()
-	address := listener.Addr().(*net.TCPAddr)
-	source, err := BuildConnection(ConnectionFields{Driver: "sqlserver", Host: "127.0.0.1", Port: address.Port, Database: "source", Username: "probe", Password: "private-marker"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The configured source endpoint is unresponsive; the existing shared pool
-	// remains live and must not be borrowed or closed to interrupt this probe.
-	r.Current.Connection = source
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	target := filepath.Join(dir, "not-created.db")
-	if _, err := r.ProbeConnection(ctx, Connection{Driver: "sqlite", DSN: target}); !errors.Is(err, ErrProbeTimeout) {
-		t.Fatal("source fence escaped timeout", err)
-	}
-	if time.Since(start) > time.Second {
-		t.Fatal("source fence exceeded request budget")
-	}
-	if !r.mu.TryLock() {
-		t.Fatal("source timeout retained runtime lock")
-	}
-	r.mu.Unlock()
-	var one int
-	if err := r.Source.DB.QueryRow("SELECT 1").Scan(&one); err != nil || one != 1 {
-		t.Fatal("shared source pool was closed", err)
-	}
-	if _, err := os.Stat(target); !os.IsNotExist(err) {
-		t.Fatal("source failure reached target path")
-	}
-	select {
-	case conn := <-accepted:
-		conn.Close()
-	case <-time.After(time.Second):
-		t.Fatal("source endpoint not probed")
-	}
-}
-
-func TestProbeConnectionSQLServerSourceFenceLockedLive(t *testing.T) {
-	if os.Getenv(storetest.SQLServerDSNEnv) == "" {
-		t.Skip("dedicated SQL Server fixture DSN required")
-	}
-	// storetest owns a uniquely named database and drops only that fixture.
-	source := storetest.OpenForDialect(t, store.SQLServer)
-	connection := nonemptyConnection(t, source)
-	dir := t.TempDir()
-	key := [32]byte{71}
-	control, err := AcquireControl(dir, &key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer control.Close()
-	runtime := NewRuntime(control, ActiveConfig{Connection: connection}, source, &key, false, nil)
-	defer runtime.Close()
-	tx, err := source.DB.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal("source lock transaction failed")
-	}
-	defer tx.Rollback()
-	if _, err = tx.Exec("UPDATE selfupdate_control WITH (ROWLOCK) SET task_id=task_id WHERE id=1"); err != nil {
-		t.Fatal("source fence row lock failed")
-	}
-	target := filepath.Join(dir, "not-created.db")
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	_, err = runtime.ProbeConnection(ctx, Connection{Driver: "sqlite", DSN: target})
-	elapsed := time.Since(start)
-	if !errors.Is(err, ErrProbeTimeout) {
-		t.Fatal("locked source did not time out safely", err)
-	}
-	if elapsed > 2*time.Second {
-		t.Fatalf("source fence exceeded deadline: %v", elapsed)
-	}
-	if !runtime.mu.TryLock() {
-		t.Fatal("source fence timeout retained runtime lock")
-	}
-	runtime.mu.Unlock()
-	var one int
-	verifyCtx, stop := context.WithTimeout(context.Background(), 2*time.Second)
-	defer stop()
-	if err := source.DB.QueryRowContext(verifyCtx, "SELECT 1").Scan(&one); err != nil || one != 1 {
-		t.Fatal("shared source connection pool became unavailable")
-	}
-	if _, err := os.Stat(target); !os.IsNotExist(err) {
-		t.Fatal("source fence failure reached target")
-	}
-	if err := tx.Rollback(); err != nil {
-		t.Fatal("fixture source lock release failed")
-	}
-	var task string
-	if err := source.DB.QueryRowContext(verifyCtx, "SELECT task_id FROM selfupdate_control WHERE id=1").Scan(&task); err != nil || task != "" {
-		t.Fatal("source fence mutated")
-	}
-	t.Logf("dedicated source fence timed out in %s; shared source and runtime lock remain usable", elapsed)
 }

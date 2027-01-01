@@ -30,8 +30,7 @@ export default {
     "canvas": "Canvas save",
     "yaml_import": "YAML import",
     "template": "Template applied",
-    "ai": "AI applied",
-    "mcp": "MCP applied"
+    "ai": "AI applied"
   },
   "kinds": {
     "stage": "Stage",

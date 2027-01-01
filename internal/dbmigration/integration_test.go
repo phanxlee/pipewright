@@ -8,9 +8,7 @@ import (
 	"testing"
 )
 
-func TestSQLitePostgresMigrationDirections(t *testing.T)  { testMigrationPair(t, store.PostgreSQL) }
-func TestSQLiteSQLServerMigrationDirections(t *testing.T) { testMigrationPair(t, store.SQLServer) }
-func TestSQLiteDMMigrationDirections(t *testing.T)        { testMigrationPair(t, store.DM) }
+func TestSQLitePostgresMigrationDirections(t *testing.T) { testMigrationPair(t, store.PostgreSQL) }
 func testMigrationPair(t *testing.T, external store.Dialect) {
 	for _, pair := range [][2]store.Dialect{{store.SQLite, external}, {external, store.SQLite}} {
 		t.Run(pair[0].String()+"_to_"+pair[1].String(), func(t *testing.T) {

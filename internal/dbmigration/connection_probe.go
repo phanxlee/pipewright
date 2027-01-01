@@ -88,24 +88,17 @@ func (r *Runtime) ProbeConnection(parent context.Context, target Connection) (re
 		return ConnectionProbeResult{Kind: "path"}, nil
 	}
 	switch target.Driver {
-	case "mysql", "postgres", "sqlserver", "dm":
+	case "mysql", "postgres":
 	default:
 		return result, ErrUnsupported
 	}
 	targetDB, e := store.ConnectProbeContext(ctx, store.OpenConfig{Driver: target.Driver, DSN: target.DSN})
 	if e != nil {
-		if errors.Is(e, store.ErrDriverUnavailable) {
-			return result, ErrUnsupported
-		}
 		return result, ErrConnection
 	}
 	defer targetDB.Close()
-	query := "SELECT 1"
-	if target.Driver == "dm" {
-		query += " FROM DUAL"
-	}
 	var one int
-	if e = targetDB.DB.QueryRowContext(ctx, query).Scan(&one); e != nil || one != 1 {
+	if e = targetDB.DB.QueryRowContext(ctx, "SELECT 1").Scan(&one); e != nil || one != 1 {
 		return result, ErrConnection
 	}
 	return ConnectionProbeResult{Kind: "connection"}, nil
@@ -129,22 +122,8 @@ func probeLock(ctx context.Context, mu *sync.Mutex) bool {
 	return true
 }
 
-// A probe must not inherit an ordinary pooled driver's cancellation drain or
-// close a shared production connection to enforce its deadline. These engines
-// use a short-lived, bounded read-only connection for the source fence too.
+// A probe bounds and can interrupt the source fence query without closing the
+// shared production connection.
 func (r *Runtime) probeFence(ctx context.Context) error {
-	source := r.Source
-	switch r.Current.Connection.Driver {
-	case "sqlserver", "dm":
-		isolated, err := store.ConnectProbeContext(ctx, store.OpenConfig{Driver: r.Current.Connection.Driver, DSN: r.Current.Connection.DSN})
-		if err != nil {
-			if errors.Is(err, store.ErrDriverUnavailable) {
-				return ErrUnsupported
-			}
-			return ErrConnection
-		}
-		defer isolated.Close()
-		source = isolated
-	}
-	return checkFence(ctx, source, "")
+	return checkFence(ctx, r.Source, "")
 }

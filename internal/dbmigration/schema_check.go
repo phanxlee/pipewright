@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"github.com/huangchengsir/pipewright/internal/store"
 	"slices"
-	"strings"
 )
 
 // Check the actual table/column inventory before copying. Unknown business tables
@@ -30,10 +29,6 @@ func checkManifest(ctx context.Context, tx *sql.Tx, d store.Dialect) error {
 		query = "SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE'"
 	case store.PostgreSQL:
 		query = "SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'"
-	case store.DM:
-		query = "SELECT TABLE_NAME FROM ALL_TABLES WHERE OWNER=SF_GET_SCHEMA_NAME_BY_ID(CURRENT_SCHID())"
-	case store.SQLServer:
-		query = "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=SCHEMA_NAME() AND TABLE_TYPE='BASE TABLE'"
 	default:
 		return ErrUnsupported
 	}
@@ -47,9 +42,6 @@ func checkManifest(ctx context.Context, tx *sql.Tx, d store.Dialect) error {
 		if rows.Scan(&name) != nil {
 			rows.Close()
 			return ErrMismatch
-		}
-		if d == store.DM {
-			name = strings.ToLower(name)
 		}
 		names = append(names, name)
 	}
@@ -72,11 +64,6 @@ func checkManifest(ctx context.Context, tx *sql.Tx, d store.Dialect) error {
 			return ErrMismatch
 		}
 		actual, err := rows.Columns()
-		if d == store.DM {
-			for i := range actual {
-				actual[i] = strings.ToLower(actual[i])
-			}
-		}
 		rows.Close()
 		if err != nil || !sameColumnInventory(actual, columns) {
 			return fmt.Errorf("dbmigration: schema column inventory for %s: %w", table, ErrMismatch)

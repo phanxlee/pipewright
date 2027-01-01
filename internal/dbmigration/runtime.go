@@ -52,9 +52,6 @@ func OpenExistingContext(ctx context.Context, connection Connection) (*store.Sto
 	}
 	s, e := store.ConnectContext(ctx, store.OpenConfig{Driver: connection.Driver, DSN: connection.DSN})
 	if e != nil {
-		if errors.Is(e, store.ErrDriverUnavailable) {
-			return nil, ErrUnsupported
-		}
 		return nil, ErrConnection
 	}
 	return s, nil

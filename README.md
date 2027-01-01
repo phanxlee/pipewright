@@ -33,8 +33,6 @@ It has since grown past that trio: publishing a deployed service on an HTTPS dom
 | Multi-server deploy (SSH, agentless) | ✅ built-in | plugin | Ansible |
 | Server / container ops | ✅ built-in | ❌ | Portainer |
 | Zero-downtime + failure rollback | ✅ | plugin | DIY |
-| Auto HTTPS + domain reverse proxy | ✅ built-in | ❌ | ❌ |
-| Per-PR preview environments | ✅ built-in | ❌ | ❌ |
 | DORA metrics | ✅ built-in | plugin | ❌ |
 | AI failure diagnosis | ✅ optional | ❌ | ❌ |
 | One-click self-update | ✅ | ❌ | ❌ |
@@ -64,13 +62,11 @@ It has since grown past that trio: publishing a deployed service on an HTTPS dom
 - **📝 Pipeline as code** — commit the pipeline structure to `.pipewright.yml` and let it evolve per branch, with the canvas as the always-available fallback ([details below](#pipeline-as-code-gitops)).
 - **🏗 Isolated builds & artifacts** — version-pinned isolated builds inside containers (docker/nerdctl/podman) · a local bare-mirror repo cache (incremental fetch, then a workspace in seconds) · build dependency caching keyed by branch + lockfile hash · a content-addressed artifact store that keeps the **real bytes** of jar/dist for deployment (not just a placeholder reference) · image build + push to private registries with image GC · an optional remote build machine per project (build is offloaded over SSH; tokens stay on the control node) · JUnit + Cobertura test reports feeding quality gates that fail the stage and block downstream deploys · live terminal logs (SSE) + history replay · read-only code browsing (Monaco).
 - **🚀 Multi-server deployment** — agentless deploy over SSH · health gating · zero-downtime cutover + failure rollback · parallel fan-out across hosts + visible partial failures · command-style deploys (restart a service with no artifact) · **environments as first-class objects**: per-environment deployment timeline, current active version, and one-click rollback to the last fully successful deploy · environment promotion chains (dev→staging→prod) with per-environment variables/secrets and approval gates.
-- **🌐 Auto HTTPS + domain reverse proxy** — one managed Caddy container per target host, orchestrated over the same SSH + docker path as container ops (render Caddyfile → `docker cp` → graceful reload). Certificates are issued and renewed automatically by Let's Encrypt over HTTP-01, or over **DNS-01 with Cloudflare / DNSPod / Alibaba Cloud DNS** for wildcards. Plus: multi-domain aliases, path routing (`/api`→A, `/`→B), redirects, access control (basic auth, IP allow/deny CIDR), HSTS / security headers / compression, load balancing across upstreams with active health-check failover, WebSocket / gRPC (h2c) / TCP passthrough (caddy-l4), a certificate dashboard that probes the real 443 handshake, and one-click subdomain allocation.
-- **🔎 Per-PR preview environments** — when a PR's run deploys successfully, it automatically gets a throwaway `pr-<n>-<proj>.<base>` domain with its own certificate and route, so reviewers open one link and see that PR actually running. Idempotent per PR, and reclaimed automatically — but **only** once the PR is provably closed or merged.
 - **📣 Notifications** — WeCom / DingTalk / Lark (Feishu) / Slack / email / custom webhook · fine-grained event→channel routing · templates + custom variables · rich Lark cards with approve/detail action buttons and a release summary · in-pipeline notification nodes.
 - **🖥 Server & container ops** — multi-host status overview (CPU/memory/disk) plus time-series trend charts · container/image/Stacks/volume/network management · container create/inspect/prune · live + historical service logs · live stats · interactive container terminal · web ops terminal (host shell, full copy-paste/signal support) · configurable anomaly detection that runs on a timer, dedupes by cooldown, and routes alerts to your notification channels.
 - **🤖 AI assist (optional, fully degradable)** — bring your own Claude / OpenAI / Ollama endpoint (API key encrypted in the vault). Automatic root-cause diagnosis when a build or deploy fails, with a 👍/👎 feedback loop and accuracy stats · repo analysis → generated pipeline draft · success-vs-failure commit diff · script risk annotation · natural-language→shell assistant and container diagnosis in the ops terminal. The core CI/CD path never depends on any of it (NFR-10).
 - **📈 Metrics** — the four DORA metrics (deployment frequency / lead time for changes / change failure rate / mean time to restore) out of the box, with Elite/High/Medium/Low performance bands.
-- **🧹 Housekeeping & platform** — configurable run-data retention sweeper (off by default; never touches in-flight runs) · SQLite (pure Go), MySQL, PostgreSQL, SQL Server, or a private DM8 build · 2 UI languages (zh-CN / en) including server-side localization of API error messages.
+- **🧹 Housekeeping & platform** — configurable run-data retention sweeper (off by default; never touches in-flight runs) · SQLite (pure Go), MySQL, or PostgreSQL · 2 UI languages (zh-CN / en) including server-side localization of API error messages.
 - **🔄 Update check + one-click self-update** — Settings → System checks the explicitly selected GitHub or configured Gitee source for the latest release with semantic comparison; binary deployments can **auto-update with one click** from the UI (download + checksum verification + atomic replace + self-restart), while Docker deployments get the exact upgrade command.
 
 > Security is non-negotiable: credentials stored as ciphertext only, commands arrayified against injection, outbound SSRF locked down, logs redacted.
@@ -228,11 +224,11 @@ when its CDN does not supply a usable ETag or honor Range requests.
 
 ### Kubernetes deployment
 
-The v2 node supports digest-pinned image updates, YAML, Helm 4.3.1 and progressive releases through local Linux Docker or a pinned SSH executor. Exact resource grants, frozen inputs, human approval, workload/Pod/container checks and explicit probes govern execution; uncertain writes are never automatically replayed. Assemble a verified v2 tool image in your existing registry as described in the [release suite guide](docs/kubernetes-release-suite.md). Existing v1 nodes keep the [legacy image update behavior](docs/kubernetes-deploy.md). [MCP configuration](docs/mcp.md#kubernetes-configuration-tools) uses explicit new grants and human review.
+The v2 node supports digest-pinned image updates, YAML, Helm 4.3.1 and progressive releases through local Linux Docker or a pinned SSH executor. Exact resource grants, frozen inputs, human approval, workload/Pod/container checks and explicit probes govern execution; uncertain writes are never automatically replayed. Assemble a verified v2 tool image in your existing registry as described in the [release suite guide](docs/kubernetes-release-suite.md). Existing v1 nodes keep the [legacy image update behavior](docs/kubernetes-deploy.md).
 
 ### Configuration (environment variables)
 
-A normal install only needs the first two (plus `PIPEWRIGHT_PUBLIC_URL` if you run behind a reverse proxy); everything else has a sane default.
+A normal install only needs the first two (plus `PIPEWRIGHT_PUBLIC_URL` if needed); everything else has a sane default.
 
 **Core**
 
@@ -264,11 +260,11 @@ are stored only in the encrypted credential vault.
 
 **Database**
 
-See [database deployment and migration](docs/database-migration.md) for connection formats, the maintenance workflow, recovery, and version coverage. DM8 uses a [user-supplied official driver](docs/database-dm-build.md); standard release binaries do not include it.
+See [database deployment and migration](docs/database-migration.md) for connection formats, the maintenance workflow, recovery, and version coverage.
 
 | Variable | Description | Default |
 |---|---|---|
-| `PIPEWRIGHT_DB_DRIVER` | `sqlite`, `mysql`, `postgres`, `sqlserver`, or `dm` (private driver build) | `sqlite` |
+| `PIPEWRIGHT_DB_DRIVER` | `sqlite`, `mysql`, or `postgres` | `sqlite` |
 | `PIPEWRIGHT_DB` | SQLite database path (when driver=sqlite) | `pipewright.db` |
 | `PIPEWRIGHT_DB_DSN` | Driver connection string; required for server databases | none |
 
@@ -308,8 +304,6 @@ Maven script/toolchain builds with an enabled `.m2/repository` (or `.m2`) cache 
 | `PIPEWRIGHT_PR_STATUS` | `1` forces PR status reporting on for **all** projects, ignoring the per-project toggle | off |
 | `PIPEWRIGHT_PR_STATUS_GITHUB_BASE` | GitHub API base URL (for GitHub Enterprise) | public GitHub |
 | `PIPEWRIGHT_PR_STATUS_GITEE_BASE` | Gitee API base URL (for self-hosted Gitee) | public Gitee |
-| `PIPEWRIGHT_CADDY_IMAGE` | Reverse-proxy image. The default is a self-built Caddy bundling the DNS-01, ratelimit, and layer4 plugins; stock `caddy:2` works but loses DNS-01/wildcard/TCP support | `ghcr.io/huangchengsir/pipewright-caddy:latest` |
-| `PIPEWRIGHT_PREVIEW_SWEEP_INTERVAL` | How often to check whether preview environments can be reclaimed (Go duration, e.g. `10m`) | `5m` |
 
 **Ops monitoring**
 
@@ -422,10 +416,10 @@ Variables are expanded by the shell inside the script container, not substituted
 
 ## Tech Stack
 
-- **Backend**: Go · Chi (routing) · modernc/sqlite (pure Go, no CGO) + go-sql-driver/mysql · go-git (no host git dependency) · NaCl secretbox (vault) · argon2id + bcrypt · golang.org/x/crypto/ssh (agentless deployment) · coder/websocket (terminals) · Caddy (orchestrated on target hosts for auto HTTPS)
+- **Backend**: Go · Chi (routing) · modernc/sqlite (pure Go, no CGO) + go-sql-driver/mysql · go-git (no host git dependency) · NaCl secretbox (vault) · argon2id + bcrypt · golang.org/x/crypto/ssh (agentless deployment) · coder/websocket (terminals)
 - **Frontend**: Vue 3 `<script setup>` · Vite · naive-ui · OKLCH dual theme · Monaco (read-only code browsing) · Vitest + Playwright · embedded into the binary via `go:embed`
 
-Deliberately dependency-lean: the cron parser, DAG engine, DNS provider clients, artifact/build caches, and Caddyfile renderer are all in-tree rather than pulled in as libraries.
+Deliberately dependency-lean: the cron parser, DAG engine, artifact/build caches are all in-tree rather than pulled in as libraries.
 
 ## Architecture
 
@@ -475,9 +469,6 @@ single static binary (cmd/pipewright)
 │  ├── internal/environments  environments as first-class objects + rollback targets
 │  ├── internal/promotion     environment promotion chains + per-env vars
 │  ├── internal/prstatus      PR / commit status reporting (GitHub / Gitee)
-│  ├── internal/proxy         auto HTTPS + domain reverse proxy (Caddy orchestration)
-│  ├── internal/dnsprovider   Cloudflare / DNSPod / Alibaba DNS (DNS-01 + subdomains)
-│  └── internal/previewenv    per-PR preview environments + auto reclamation
 │
 ├─ observability
 │  ├── internal/notify        multi-channel notifications + event routing + templates
@@ -497,14 +488,6 @@ detail or environment history. Reports keep deployment attempts, container
 identity, sampled runtime checks and local change investigations separate from
 the pipeline result. Optional AI explanations require a preview and explicit
 confirmation for each shared snapshot. See [release guard guide](docs/release-guard.md).
-
-## MCP Integration
-
-MCP runs inside Pipewright on the same port at `/mcp`. Create project-scoped,
-expiring tokens in **Settings > MCP** for external AI clients to query and
-trigger existing pipelines, wait for results and inspect deployment records.
-Read-only is the default; human approvals remain required. See
-[MCP setup and security boundaries](docs/mcp.md).
 
 ## Project Status
 

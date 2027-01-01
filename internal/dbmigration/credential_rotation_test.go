@@ -77,7 +77,7 @@ func TestTerminalBootRejectsChangedIdentityOrControlBoundary(t *testing.T) {
 		"database":     func(a *ActiveConfig) { a.Endpoint.Database = "different" },
 		"schema":       func(a *ActiveConfig) { a.Endpoint.Schema = "different" },
 		"fileIdentity": func(a *ActiveConfig) { a.Endpoint.FileID = "different" },
-		"driver":       func(a *ActiveConfig) { a.Connection.Driver = "dm" },
+		"driver":       func(a *ActiveConfig) { a.Connection.Driver = "postgres" },
 		"paths":        func(a *ActiveConfig) { a.Paths.Artifacts = "different" },
 		"generation":   func(a *ActiveConfig) { a.Generation++ },
 		"task":         func(a *ActiveConfig) { a.TaskID = uuid.NewString() },

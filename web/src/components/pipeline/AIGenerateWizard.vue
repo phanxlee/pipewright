@@ -158,7 +158,7 @@ async function generate(): Promise<void> {
 
 async function apply(): Promise<void> {
   if (!scope.active()) return
-  if (props.projectId !== initialProjectId) { applyError.value = t('mcpConfig.reloadRequired'); return }
+  if (props.projectId !== initialProjectId) { applyError.value = t('pipelineHistory.draftConflict'); return }
   if (phase.value !== 'result' || !response.value?.proposal) return
   const ticket = generation
   const projectId = props.projectId
@@ -184,7 +184,7 @@ async function apply(): Promise<void> {
   } catch (err) {
     if (!current(ticket, projectId)) return
     if (err instanceof HttpError) {
-      applyError.value = err.configPartialSave ? t('mcpConfig.partialSaved') : err.apiError?.message ?? t('pipelinePanels.wizApplyFailed', { status: err.status })
+      applyError.value = err.configPartialSave ? t('pipelineHistory.draftConflict') : err.apiError?.message ?? t('pipelinePanels.wizApplyFailed', { status: err.status })
     } else {
       applyError.value = t('pipelinePanels.wizNetworkError')
     }

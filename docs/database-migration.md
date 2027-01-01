@@ -1,10 +1,10 @@
 # Database deployment and migration
 
-Pipewright keeps one active database per instance. Standard builds include SQLite, MySQL, PostgreSQL and Microsoft SQL Server. DM8 needs a private build using your own licensed official driver; see [the build instructions](database-dm-build.md). Vendor source and binaries containing it must stay outside public repositories and release artifacts.
+Pipewright keeps one active database per instance. Standard builds include SQLite, MySQL and PostgreSQL.
 
 ## Connection configuration
 
-`PIPEWRIGHT_DB_DRIVER` selects `sqlite` (default), `mysql`, `postgres`, `sqlserver` or `dm`. SQLite uses `PIPEWRIGHT_DB` as its file path. Server engines use `PIPEWRIGHT_DB_DSN`. Keep connection credentials in your deployment secret configuration, not in command history, checked-in Compose files or support logs.
+`PIPEWRIGHT_DB_DRIVER` selects `sqlite` (default), `mysql` or `postgres`. SQLite uses `PIPEWRIGHT_DB` as its file path. Server engines use `PIPEWRIGHT_DB_DSN`. Keep connection credentials in your deployment secret configuration, not in command history, checked-in Compose files or support logs.
 
 Examples below contain placeholders, not usable credentials:
 
@@ -13,18 +13,16 @@ Examples below contain placeholders, not usable credentials:
 | SQLite | `PIPEWRIGHT_DB=/persistent/pipewright.db` | Regular local persistent file; migration targets must be a new file in an existing directory. URI/in-memory SQLite connections can run the existing application but are not eligible migration endpoints. |
 | MySQL | `user:password@tcp(host:3306)/database?parseTime=true` | Dedicated MySQL database; driver options follow go-sql-driver/mysql. |
 | PostgreSQL | `postgres://user:password@host:5432/database?search_path=public` | PostgreSQL 16 or later; dedicated empty schema. Specify TLS policy appropriate to your deployment. |
-| SQL Server | `sqlserver://user:password@host:1433?database=pipewright` | SQL Server 2019, 2022 or 2025; dedicated database/schema. Explicitly configure encryption and certificate trust for your deployment. |
-| DM8 | `dm://user:password@host:5236?schema=PIPEWRIGHT` | Private official-driver build, standard compatibility mode and case-sensitive Unicode with empty strings distinct from NULL. |
 
 URL passwords must be percent-encoded. The settings form accepts host, port, database/schema, username and password separately and encodes these fields; an expandable advanced field accepts a complete driver DSN. Driver defaults apply to TLS and other omitted options. Use the advanced field when those options need to be explicit.
 
-The application needs schema creation/migration privileges as well as normal read/write access. SQL Server uses explicit delete triggers to retain multi-path cascade behavior and filtered unique indexes to retain nullable uniqueness. DM requires access to the standard `DBMS_LOCK` package; Pipewright does not create system packages or change database-wide compatibility, memory or security settings. A failed or interrupted DM DDL initialization may leave objects behind: inspect and retain that target, then choose a different dedicated empty target rather than replaying unknown DDL.
+The application needs schema creation/migration privileges as well as normal read/write access.
 
 ## Switch this instance
 
 1. Back up the source database, original vault master key and persistent file stores. Keep the source available throughout the maintenance window. Prepare an empty dedicated target and preserve the same `PIPEWRIGHT_DATA_DIR`.
 2. Open **Settings → System → Database and migration**. Select a different engine and enter the target connection. The current engine version and database identity are shown without connection passwords.
-3. Run **Check target**. This reads target metadata without creating tables. It verifies source/target identity, encrypted credentials and referenced artifact files. PostgreSQL/SQL Server catalog permissions are checked where supported; actual DDL/write capability is established during initialization, not promised by a connection check.
+3. Run **Check target**. This reads target metadata without creating tables. It verifies source/target identity, encrypted credentials and referenced artifact files. PostgreSQL catalog permissions are checked where supported; actual DDL/write capability is established during initialization, not promised by a connection check.
 4. Choose the configuration handoff. **Persistent managed configuration** stores the target profile encrypted under the original master key in the data directory and overrides database environment variables after activation. Otherwise, update your service/container environment yourself and restart when prompted. Restarting a running Compose container does not apply changed environment variables: recreate that container with the same persistent mounts.
 5. Confirm the maintenance window. New work and configuration writes stop entering; existing runs, reservations, terminals, guards and unresolved operations remain visible and must finish or be resolved. A timeout never proves they have finished. Existing completion/cancellation paths remain available.
 6. The old business process exits/execs before copying. The recovery process holds the exclusive local control lock and exposes only recovery APIs. If needed, sign in on `/database-recovery` with the existing administrator password; this authentication does not create or refresh source database sessions. Copying starts only after an explicit **Continue verification and copy** action.
@@ -60,6 +58,6 @@ Completed/cancelled journal history remains readable across future schema upgrad
 
 ## Version and test coverage
 
-Real isolated integration verification covered PostgreSQL 18.6, MySQL 8.4.13, SQL Server 2019 (15.0.4510.2), 2022 (16.0.4315.2), 2025 (17.0.5045.3), and DM8 server build 20260707 with private official Go driver 8.1.5.60. PostgreSQL 16/17 are accepted by the compatibility guard but have not received the same real-server validation.
+Real isolated integration verification covered PostgreSQL 18.6 and MySQL 8.4.13. PostgreSQL 16/17 are accepted by the compatibility guard but have not received the same real-server validation.
 
 All 20 distinct engine-to-engine copy directions were exercised using the 106-table manifest with data in 26 representative tables, including deep run/retry relationships, encrypted secrets, sessions, OAuth, non-BMP Unicode, NULL/empty values, integer boundaries and stored artifact hashes. This is not a claim that every table has every possible business fixture or that all deployment/restart modes were tested. Whole-application restart and browser acceptance are separate checks.

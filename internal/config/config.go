@@ -21,7 +21,7 @@ type Config struct {
 	Addr string
 	// DataDir stores local controller identity and durable process journals.
 	DataDir string
-	// DBDriver selects sqlite (default), mysql, postgres or dm.
+	// DBDriver selects sqlite (default), mysql or postgres.
 	DBDriver string
 	// DBDSN is required for external databases; its contents must never be logged.
 	// sqlite 可选,留空则回退到 DBPath。
@@ -53,7 +53,7 @@ func Load() Config {
 // sqlite:优先 DBDSN,否则用 DBPath(向后兼容)。
 func (c Config) StoreConfig() (driver, dsn string, err error) {
 	switch c.DBDriver {
-	case "mysql", "postgres", "sqlserver", "dm":
+	case "mysql", "postgres":
 		if strings.TrimSpace(c.DBDSN) == "" {
 			return "", "", fmt.Errorf("config: PIPEWRIGHT_DB_DRIVER=%s requires PIPEWRIGHT_DB_DSN", c.DBDriver)
 		}
@@ -64,7 +64,7 @@ func (c Config) StoreConfig() (driver, dsn string, err error) {
 		}
 		return "sqlite", c.DBPath, nil
 	default:
-		return "", "", fmt.Errorf("config: unknown PIPEWRIGHT_DB_DRIVER %q (want sqlite|mysql|postgres|sqlserver|dm)", c.DBDriver)
+		return "", "", fmt.Errorf("config: unknown PIPEWRIGHT_DB_DRIVER %q (want sqlite|mysql|postgres)", c.DBDriver)
 	}
 }
 

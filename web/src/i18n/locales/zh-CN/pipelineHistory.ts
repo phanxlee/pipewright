@@ -31,7 +31,6 @@ export default {
     "yaml_import": "YAML 导入",
     "template": "模板应用",
     "ai": "AI 应用",
-    "mcp": "MCP 应用"
   },
   "kinds": {
     "stage": "阶段",

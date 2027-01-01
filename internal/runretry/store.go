@@ -121,7 +121,7 @@ func (s *Service) lock(ctx context.Context, q configstate.DBTX, l lineage) error
 		return e
 	}
 	stmt := "SELECT revision FROM run_retry_lineages" + store.LockHint(store.DialectOf(s.db), true) + " WHERE root_id=?"
-	if store.DialectOf(s.db).RowLocks() && store.DialectOf(s.db) != store.SQLServer {
+	if store.DialectOf(s.db).RowLocks() {
 		stmt += " FOR UPDATE"
 	}
 	var rev int64

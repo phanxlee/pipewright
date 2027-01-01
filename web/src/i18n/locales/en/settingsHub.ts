@@ -7,7 +7,6 @@ export default {
   navNotifications: 'Notifications',
   navVault: 'Credential Vault',
   navDeploymentRepos: 'Deployment Repositories',
-  navDnsProviders: 'DNS Providers',
   navAccount: 'Account',
   navServers: 'Servers',
   navDiagnosisStats: 'Diagnosis Feedback',

@@ -5,28 +5,6 @@ import (
 	"testing"
 )
 
-func TestRunAuthorizationSQLServerForeignKeyTypes(t *testing.T) {
-	data, err := sqlserverMigrationFS.ReadFile("migrations/sqlserver/0067_optional_tenancy.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := string(data)
-	parts := strings.Split(body, "CREATE TABLE [access_run_authorizations]")
-	if len(parts) != 2 {
-		t.Fatal("run authorization table missing")
-	}
-	for _, column := range []string{"run_id", "tenant_id", "user_id", "project_id"} {
-		if !strings.Contains(parts[1], "["+column+"] NVARCHAR(64) COLLATE Latin1_General_100_BIN2 NOT NULL") {
-			t.Fatal("FK storage incompatible", column)
-		}
-	}
-	for _, file := range []string{"0004_projects.sql", "0006_runs.sql", "0067_optional_tenancy.sql"} {
-		parent, err := sqlserverMigrationFS.ReadFile("migrations/sqlserver/" + file)
-		if err != nil || !strings.Contains(string(parent), "[id] NVARCHAR(64) COLLATE Latin1_General_100_BIN2 NOT NULL") {
-			t.Fatal("parent ID contract changed", file, err)
-		}
-	}
-}
 func TestRunAuthorizationMySQLExplicitStorage(t *testing.T) {
 	data, err := mysqlMigrationFS.ReadFile("migrations/mysql/0067_optional_tenancy.sql")
 	if err != nil {
@@ -52,17 +30,5 @@ func TestMySQLTenancyCopiesLegacyIDCollation(t *testing.T) {
 	}
 	if _, err := mysqlLegacyIDDefinition("varchar", 128, "utf8mb4", "utf8mb4_bin"); err == nil {
 		t.Fatal("accepted incompatible width")
-	}
-}
-
-func TestDMOptionalTenancyAlterStatementsAreSeparate(t *testing.T) {
-	data, err := dmMigrationFS.ReadFile("migrations/dm/0067_optional_tenancy.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, batch := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n-- pipewright:statement\n") {
-		if strings.Count(strings.ToUpper(batch), "ALTER TABLE")+strings.Count(strings.ToUpper(batch), "CREATE TABLE")+strings.Count(strings.ToUpper(batch), "CREATE UNIQUE INDEX")+strings.Count(strings.ToUpper(batch), "DROP INDEX") > 1 {
-			t.Fatal("multiple ALTER statements in one DM batch")
-		}
 	}
 }

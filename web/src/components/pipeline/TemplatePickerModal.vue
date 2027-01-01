@@ -84,7 +84,7 @@ async function loadTemplates(): Promise<void> {
 
 async function doApply(): Promise<void> {
   if (!open.value || !scope.active() || !applyPermission.allowed.value) return
-  if (props.projectId !== initialProjectId) { errorMsg.value = t('mcpConfig.reloadRequired'); return }
+  if (props.projectId !== initialProjectId) { errorMsg.value = t('pipelineHistory.draftConflict'); return }
   if (applying.value) return
   if (!selectedId.value) {
     errorMsg.value = t('pipelinePanels.tplSelectFirst')
@@ -122,7 +122,7 @@ async function doSave(event: MouseEvent): Promise<void> {
   if ((event.currentTarget as HTMLButtonElement | null)?.dataset.saveGeneration !== String(saveGeneration.value)) return
   if (!open.value || mode.value !== 'save' || !scope.active() || !savePermission.allowed.value || saving.value) return
   const projectId = props.projectId
-  if (projectId !== initialProjectId) { errorMsg.value = t('mcpConfig.reloadRequired'); return }
+  if (projectId !== initialProjectId) { errorMsg.value = t('pipelineHistory.draftConflict'); return }
   const name = saveName.value.trim()
   if (!name) {
     errorMsg.value = t('pipelinePanels.tplNameRequired')

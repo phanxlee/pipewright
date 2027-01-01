@@ -417,7 +417,7 @@ func validateMCPToken(t *MCPToken) (*MCPToken, error) {
 // lock must be true for an apply transaction so revocation serializes with it.
 func LoadMCPToken(ctx context.Context, q configstate.DBTX, db *sql.DB, id string, lock bool) (*MCPToken, error) {
 	stmt := "SELECT " + mcpTokenColumns + " FROM mcp_tokens" + store.LockHint(store.DialectOf(db), lock) + " WHERE id=?"
-	if lock && store.DialectOf(db).RowLocks() && store.DialectOf(db) != store.SQLServer {
+	if lock && store.DialectOf(db).RowLocks() {
 		stmt += " FOR UPDATE"
 	}
 	t, err := scanMCPToken(q.QueryRowContext(ctx, stmt, id))

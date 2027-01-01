@@ -98,8 +98,6 @@ const engines = computed(() =>
     { value: 'sqlite', label: 'SQLite' },
     { value: 'mysql', label: 'MySQL 8' },
     { value: 'postgres', label: 'PostgreSQL' },
-    { value: 'sqlserver', label: 'SQL Server 2019 / 2022 / 2025' },
-    { value: 'dm', label: 'DM8' },
   ].map((v) => ({ ...v, disabled: v.value === state.value?.current })),
 )
 const ready = computed(
@@ -112,7 +110,7 @@ const ready = computed(
 watch(driver, (value) => {
   port.value =
     (
-      { mysql: 3306, postgres: 5432, sqlserver: 1433, dm: 5236 } as Record<
+      { mysql: 3306, postgres: 5432 } as Record<
         string,
         number
       >
@@ -592,13 +590,12 @@ onBeforeUnmount(disposePage)
                 required
             /></FormField>
             <FormField
-              v-if="driver !== 'dm'"
               field-id="db-name"
               :label="t('databaseMigration.database')"
               ><input id="db-name" v-model="database" :disabled="busy" required
             /></FormField>
             <FormField
-              v-if="['postgres', 'dm'].includes(driver)"
+              v-if="driver === 'postgres'"
               field-id="db-schema"
               :label="t('databaseMigration.schema')"
               ><input id="db-schema" v-model="schema" :disabled="busy"
@@ -644,7 +641,6 @@ onBeforeUnmount(disposePage)
               required
           /></FormField>
         </details>
-        <p v-if="driver === 'dm'">{{ t('databaseMigration.dmDriver') }}</p>
         <label class="database-check"
           ><input v-model="managed" type="checkbox" :disabled="busy" />{{
             t('databaseMigration.managed')

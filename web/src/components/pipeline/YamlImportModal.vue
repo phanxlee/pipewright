@@ -137,7 +137,7 @@ async function onApplyToCanvas(): Promise<void> {
 
 /** 导入并保存:解析 + 持久化 + 重载。 */
 async function onImportAndSave(): Promise<void> {
-  if (props.projectId !== initialProjectId) { errorMsg.value = t('mcpConfig.reloadRequired'); return }
+  if (props.projectId !== initialProjectId) { errorMsg.value = t('pipelineHistory.draftConflict'); return }
   if (!scope.active() || locked.value) return
   const projectId = props.projectId
   const ticket = generation

@@ -12,7 +12,7 @@ import (
 )
 
 // Exercise the domain queries as well as data copying: an OAuth lookup must
-// parse even when the credential has no binding (DM reserves LOGIN).
+// parse even when the credential has no binding.
 func TestCredentialListOAuthPortability(t *testing.T) {
 	storetest.ForEachDialect(t, func(t *testing.T, st *store.Store) {
 		ctx := context.Background()
