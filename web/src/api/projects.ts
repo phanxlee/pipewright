@@ -44,6 +44,8 @@ export interface Project {
    * back the commit status (PR check) using the project credential. Best-effort.
    */
   prStatusEnabled: boolean
+  /** Ignore HTTPS Git TLS certificate verification errors for this project. */
+  insecureSkipTls?: boolean
   /** null until pipeline runs exist (Story 2.x). */
   lastRunStatus: RunStatus | null
   /** Empty until servers are bound (Story 2.x). */
@@ -58,6 +60,8 @@ export interface CreateProjectInput {
   credentialId: string
   /** Optional — server auto-detects from ls-remote HEAD if omitted. */
   defaultBranch?: string
+  /** Ignore HTTPS Git TLS certificate verification errors. */
+  insecureSkipTls?: boolean
 }
 
 export interface UpdateProjectInput {
@@ -68,6 +72,8 @@ export interface UpdateProjectInput {
   pacEnabled?: boolean
   /** Toggle PR status checks (commit status writeback) for this project. */
   prStatusEnabled?: boolean
+  /** Toggle HTTPS Git TLS certificate verification ignore for this project. */
+  insecureSkipTls?: boolean
 }
 
 export interface TestCloneResult {

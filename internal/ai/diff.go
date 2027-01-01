@@ -156,9 +156,10 @@ func (d goGitDiffer) Diff(ctx context.Context, repoURL, username, token, baselin
 		return RunDiff{Available: false, Reason: "仓库凭据不可用", Files: []FileDiff{}}
 	}
 	repo, err := gogit.CloneContext(cctx, storer, memfs.New(), &gogit.CloneOptions{
-		URL:  networkURL,
-		Auth: auth,
-		Tags: gogit.NoTags,
+		URL:             networkURL,
+		Auth:            auth,
+		Tags:            gogit.NoTags,
+		InsecureSkipTLS: gitauth.InsecureSkipTLS(ctx),
 	})
 	if err != nil {
 		// 克隆失败(网络/鉴权/不存在):降级,不泄漏底层错误(可能含 URL 密钥)。
@@ -210,9 +211,10 @@ func (d goGitDiffer) DiffCommit(ctx context.Context, repoURL, username, token, c
 		return RunDiff{Available: false, Reason: "仓库凭据不可用", Files: []FileDiff{}}, ""
 	}
 	repo, err := gogit.CloneContext(cctx, storer, memfs.New(), &gogit.CloneOptions{
-		URL:  networkURL,
-		Auth: auth,
-		Tags: gogit.NoTags,
+		URL:             networkURL,
+		Auth:            auth,
+		Tags:            gogit.NoTags,
+		InsecureSkipTLS: gitauth.InsecureSkipTLS(ctx),
 	})
 	if err != nil {
 		return RunDiff{Available: false, Reason: "仓库克隆失败,暂时无法计算差异", Files: []FileDiff{}}, ""

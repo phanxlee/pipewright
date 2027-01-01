@@ -99,6 +99,7 @@ export default {
   fieldDefaultBranch: '默认分支',
   fieldDefaultBranchHint: '（可选,留空由测试连接自动探测）',
   testConnection: '测试连接',
+  ignoreTlsCertErrors: '忽略TLS证书错误',
   testing: '测试中…',
   testOk: '连接成功',
   testDetectedBranch: '· 默认分支 {branch}',

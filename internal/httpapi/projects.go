@@ -31,6 +31,7 @@ type projectDTO struct {
 	CredentialName  string   `json:"credentialName"`
 	PacEnabled      bool     `json:"pacEnabled"`
 	PRStatusEnabled bool     `json:"prStatusEnabled"`
+	InsecureSkipTLS bool     `json:"insecureSkipTls"`
 	LastRunStatus   *string  `json:"lastRunStatus"`
 	TargetServers   []string `json:"targetServers"`
 	CreatedAt       string   `json:"createdAt"`
@@ -53,6 +54,7 @@ func toProjectDTO(p *project.Project) projectDTO {
 		CredentialName:  p.CredentialName,
 		PacEnabled:      p.PacEnabled,
 		PRStatusEnabled: p.PRStatusEnabled,
+		InsecureSkipTLS: p.InsecureSkipTLS,
 		LastRunStatus:   nil,        // 本期占位:尚无运行
 		TargetServers:   []string{}, // 本期占位:空集合
 		CreatedAt:       p.CreatedAt.UTC().Format(time.RFC3339),
@@ -143,20 +145,28 @@ func makeCreateProjectHandler(svc project.Service, aud audit.Recorder) http.Hand
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 		var req struct {
-			Name          string `json:"name"`
-			RepoURL       string `json:"repoUrl"`
-			CredentialID  string `json:"credentialId"`
-			DefaultBranch string `json:"defaultBranch"`
+			Name            string `json:"name"`
+			RepoURL         string `json:"repoUrl"`
+			CredentialID    string `json:"credentialId"`
+			DefaultBranch   string `json:"defaultBranch"`
+			InsecureSkipTLS bool   `json:"insecureSkipTls"`
+			SkipTLSVerify   *bool  `json:"skipTlsVerify"`
+			SkipTLS         *bool  `json:"skipTls"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
 			return
 		}
+		skipTLS := req.InsecureSkipTLS
+		if p := firstBoolPtr(req.SkipTLSVerify, req.SkipTLS); p != nil {
+			skipTLS = skipTLS || *p
+		}
 		p, err := svc.Create(r.Context(), project.CreateInput{
-			Name:          req.Name,
-			RepoURL:       req.RepoURL,
-			CredentialID:  req.CredentialID,
-			DefaultBranch: req.DefaultBranch,
+			Name:            req.Name,
+			RepoURL:         req.RepoURL,
+			CredentialID:    req.CredentialID,
+			DefaultBranch:   req.DefaultBranch,
+			InsecureSkipTLS: skipTLS,
 		})
 		if err != nil {
 			writeProjectError(w, err)
@@ -190,6 +200,9 @@ func makeUpdateProjectHandler(svc project.Service, aud audit.Recorder) http.Hand
 			CredentialID    *string `json:"credentialId"`
 			PacEnabled      *bool   `json:"pacEnabled"`
 			PRStatusEnabled *bool   `json:"prStatusEnabled"`
+			InsecureSkipTLS *bool   `json:"insecureSkipTls"`
+			SkipTLSVerify   *bool   `json:"skipTlsVerify"`
+			SkipTLS         *bool   `json:"skipTls"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
@@ -201,6 +214,7 @@ func makeUpdateProjectHandler(svc project.Service, aud audit.Recorder) http.Hand
 			CredentialID:    req.CredentialID,
 			PacEnabled:      req.PacEnabled,
 			PRStatusEnabled: req.PRStatusEnabled,
+			InsecureSkipTLS: firstBoolPtr(req.InsecureSkipTLS, req.SkipTLSVerify, req.SkipTLS),
 		})
 		if err != nil {
 			writeProjectError(w, err)

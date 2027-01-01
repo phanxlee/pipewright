@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/huangchengsir/pipewright/internal/build"
 	"github.com/huangchengsir/pipewright/internal/configstate"
+	"github.com/huangchengsir/pipewright/internal/gitauth"
 	"github.com/huangchengsir/pipewright/internal/httpapi"
 	"github.com/huangchengsir/pipewright/internal/kubernetes"
 	"github.com/huangchengsir/pipewright/internal/notify"
@@ -154,14 +155,15 @@ func (c *runAccessCompiler) prepare(ctx context.Context, projectID string, trigg
 	}
 	var source httpapi.PipelineSourceSnapshot
 	var sourceErr error
+	sourceCtx := gitauth.WithInsecureSkipTLS(preparation, proj.InsecureSkipTLS)
 	if storedOnly {
 		if proj.PacEnabled || c.pacGlobal {
 			release()
 			return nil, tenancy.ErrConflict
 		}
-		source.CommitSHA, sourceErr = c.source.PipelineBranchCommit(preparation, proj.RepoURL, auth.Username, auth.Token, trigger.Branch)
+		source.CommitSHA, sourceErr = c.source.PipelineBranchCommit(sourceCtx, proj.RepoURL, auth.Username, auth.Token, trigger.Branch)
 	} else {
-		source, sourceErr = c.source.PipelineSnapshot(preparation, proj.RepoURL, auth.Username, auth.Token, trigger.Branch)
+		source, sourceErr = c.source.PipelineSnapshot(sourceCtx, proj.RepoURL, auth.Username, auth.Token, trigger.Branch)
 	}
 	release()
 	auth.Username = ""

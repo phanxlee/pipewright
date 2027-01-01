@@ -138,7 +138,7 @@ func makeRunDiffHandler(d runDiffDeps) http.HandlerFunc {
 
 		// 「本次提交自身」diff(git show 语义:相对首个父提交;根提交=全新增)。不依赖任何 baseline
 		// 运行,故成功/失败运行都恒可展示「这次改了什么」。parentCommit 回填 baselineCommit 作上下文。
-		diff, parentCommit := d.differ.DiffCommit(ctx, proj.RepoURL, username, token, currentCommit)
+		diff, parentCommit := d.differ.DiffCommit(projectGitContext(ctx, proj), proj.RepoURL, username, token, currentCommit)
 		latest, err := d.runs.Get(ctx, id)
 		if err != nil {
 			writeRunError(w, err)

@@ -272,16 +272,24 @@ func makeGetWorkspaceProductionDeploymentHandler(svc *workspace.Service) http.Ha
 func makeCreateWorkspaceApplicationHandler(svc *workspace.Service, aud audit.Recorder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Name          string `json:"name"`
-			RepoURL       string `json:"repoUrl"`
-			CredentialID  string `json:"credentialId"`
-			DefaultBranch string `json:"defaultBranch"`
+			Name            string `json:"name"`
+			RepoURL         string `json:"repoUrl"`
+			CredentialID    string `json:"credentialId"`
+			DefaultBranch   string `json:"defaultBranch"`
+			InsecureSkipTLS bool   `json:"insecureSkipTls"`
+			SkipTLSVerify   *bool  `json:"skipTlsVerify"`
+			SkipTLS         *bool  `json:"skipTls"`
 		}
 		if !workspaceReady(w, svc) || !decodeWorkspace(w, r, &req) {
 			return
 		}
+		skipTLS := req.InsecureSkipTLS
+		if p := firstBoolPtr(req.SkipTLSVerify, req.SkipTLS); p != nil {
+			skipTLS = skipTLS || *p
+		}
 		result, err := svc.CreateApplication(r.Context(), chi.URLParam(r, "productID"), project.CreateInput{
 			Name: req.Name, RepoURL: req.RepoURL, CredentialID: req.CredentialID, DefaultBranch: req.DefaultBranch,
+			InsecureSkipTLS: skipTLS,
 		})
 		if err != nil {
 			writeWorkspaceError(w, err)

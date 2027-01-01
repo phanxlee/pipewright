@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/huangchengsir/pipewright/internal/gitauth"
 	"github.com/huangchengsir/pipewright/internal/storetest"
 	"github.com/huangchengsir/pipewright/internal/vault"
 )
@@ -31,12 +32,14 @@ type stubProber struct {
 	calls        int
 	lastUsername string
 	lastTo       string // 最近一次的 token(用于断言不为空 / 进程内取用)
+	lastSkipTLS  bool
 }
 
-func (s *stubProber) Probe(_ context.Context, _ /*repoURL*/ string, username, token string) (string, error) {
+func (s *stubProber) Probe(ctx context.Context, _ /*repoURL*/ string, username, token string) (string, error) {
 	s.calls++
 	s.lastUsername = username
 	s.lastTo = token
+	s.lastSkipTLS = gitauth.InsecureSkipTLS(ctx)
 	return s.branch, s.err
 }
 
@@ -407,4 +410,36 @@ func TestTestCloneSuccessAndFailure(t *testing.T) {
 // 失败路径(坏 URL / 无效凭据)已由真实 go-git prober 在 prober_test.go 覆盖。
 func TestRealLsRemoteSkipped(t *testing.T) {
 	t.Skip("真实私有仓库 ls-remote 成功路径需真实 repo+token,CI 不便;失败路径见 prober_test.go")
+}
+
+func TestCreateAndUpdatePersistInsecureSkipTLS(t *testing.T) {
+	db := testDB(t)
+	v := vault.New(db, testMasterKey())
+	pr := &stubProber{branch: "main"}
+	svc := New(db, v, pr)
+	credID := newCred(t, v, "tok")
+
+	created, err := svc.Create(context.Background(), CreateInput{
+		Name: "tls", RepoURL: "https://git.example.com/a/b.git", CredentialID: credID, InsecureSkipTLS: true,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if !created.InsecureSkipTLS || !pr.lastSkipTLS {
+		t.Fatalf("create did not persist/probe insecure skip TLS: %+v probe=%v", created, pr.lastSkipTLS)
+	}
+	listed, err := svc.List(context.Background())
+	if err != nil || len(listed) != 1 || !listed[0].InsecureSkipTLS {
+		t.Fatalf("list lost insecure skip TLS: %+v err=%v", listed, err)
+	}
+
+	off := false
+	updated, err := svc.Update(context.Background(), created.ID, UpdateInput{InsecureSkipTLS: &off})
+	if err != nil || updated.InsecureSkipTLS {
+		t.Fatalf("update did not clear insecure skip TLS: %+v err=%v", updated, err)
+	}
+	listed, err = svc.List(context.Background())
+	if err != nil || len(listed) != 1 || listed[0].InsecureSkipTLS {
+		t.Fatalf("list retained insecure skip TLS: %+v err=%v", listed, err)
+	}
 }

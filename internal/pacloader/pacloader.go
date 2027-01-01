@@ -25,6 +25,7 @@ import (
 	log "github.com/huangchengsir/pipewright/internal/logging"
 	"strings"
 
+	"github.com/huangchengsir/pipewright/internal/gitauth"
 	"github.com/huangchengsir/pipewright/internal/pipeline"
 	"github.com/huangchengsir/pipewright/internal/pipelineyaml"
 )
@@ -61,6 +62,8 @@ type ProjectInfo struct {
 	RepoURL       string
 	CredentialID  string
 	DefaultBranch string
+	// InsecureSkipTLS 表示该项目 HTTPS Git 操作忽略 TLS 证书校验错误。
+	InsecureSkipTLS bool
 	// PacEnabled 是该项目的「流水线即代码」开关:false 时装饰器不尝试覆盖,直接回退库内配置
 	// (除非构造时 globalOverride=true 全局强开,见 New)。
 	PacEnabled bool
@@ -165,7 +168,10 @@ func (l *Loader) tryOverride(ctx context.Context, projectID, branch string) (cfg
 		ref = info.DefaultBranch
 	}
 
-	content, commitSHA, degraded, ferr := l.blobs.FetchBlob(ctx, info.RepoURL, username, token, ref, DefaultFile)
+	content, commitSHA, degraded, ferr := l.blobs.FetchBlob(
+		gitauth.WithInsecureSkipTLS(ctx, info.InsecureSkipTLS),
+		info.RepoURL, username, token, ref, DefaultFile,
+	)
 	if ferr != nil {
 		// 文件不存在 / 克隆失败 → 回退(正常路径:多数项目没有 .pipewright.yml)。
 		debugf("project %s: %s was not found (falling back to stored configuration)", projectID, DefaultFile)

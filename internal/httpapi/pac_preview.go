@@ -89,7 +89,7 @@ func makePacPreviewHandler(d sourceDeps) http.HandlerFunc {
 			writeProjectError(w, err)
 			return
 		}
-		blob, berr := d.reader.Blob(r.Context(), proj.RepoURL, username, token, ref, pacPreviewFile)
+		blob, berr := d.reader.Blob(projectGitContext(r.Context(), proj), proj.RepoURL, username, token, ref, pacPreviewFile)
 		if err := recheckProjectSource(r.Context(), d.projects, proj); err != nil {
 			writeProjectError(w, err)
 			return

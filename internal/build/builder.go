@@ -12,6 +12,7 @@ import (
 
 	"github.com/huangchengsir/pipewright/internal/artifactstore"
 	"github.com/huangchengsir/pipewright/internal/deploy"
+	"github.com/huangchengsir/pipewright/internal/gitauth"
 	"github.com/huangchengsir/pipewright/internal/kubernetes"
 	"github.com/huangchengsir/pipewright/internal/mask"
 	"github.com/huangchengsir/pipewright/internal/notify"
@@ -640,7 +641,8 @@ func (b *Builder) cloneWithGitAuth(ctx context.Context, proj *project.Project, r
 	if hasExecution && ex.Snapshot().CommitSHA != "" {
 		commit = ex.Snapshot().CommitSHA
 	}
-	resolved, err := b.cloner.Clone(ctx, proj.RepoURL, auth.Username, auth.Token, r.Trigger.Branch, commit, destination)
+	gitCtx := gitauth.WithInsecureSkipTLS(ctx, proj.InsecureSkipTLS)
+	resolved, err := b.cloner.Clone(gitCtx, proj.RepoURL, auth.Username, auth.Token, r.Trigger.Branch, commit, destination)
 	if err == nil && active && source.CommitSHA != "" && (resolved == nil || !strings.EqualFold(resolved.CommitFull, source.CommitSHA)) {
 		return nil, run.ErrSourceUnavailable
 	}

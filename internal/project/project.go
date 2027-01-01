@@ -67,6 +67,8 @@ type Project struct {
 	RepoURL        string
 	DefaultBranch  string
 	CredentialID   string
+	// InsecureSkipTLS 表示该项目的 HTTPS Git 操作忽略 TLS 证书校验错误。
+	InsecureSkipTLS bool
 	// CredentialName 是冗余只读展示名(join credentials),便于列表展示;非持久列。
 	CredentialName string
 	// PacEnabled 是「流水线即代码」开关(GitOps · FR-8-12):开启后运行时按运行分支读仓库根
@@ -81,10 +83,11 @@ type Project struct {
 
 // CreateInput 是创建项目的入参。
 type CreateInput struct {
-	Name          string
-	RepoURL       string
-	CredentialID  string
-	DefaultBranch string // 可空;为空时由 ls-remote 探测远端 HEAD 填充
+	Name            string
+	RepoURL         string
+	CredentialID    string
+	DefaultBranch   string // 可空;为空时由 ls-remote 探测远端 HEAD 填充
+	InsecureSkipTLS bool   // HTTPS 仓库忽略 TLS 证书校验错误
 }
 
 // UpdateInput 是更新项目的入参;指针字段为 nil 表示不修改。
@@ -92,6 +95,8 @@ type UpdateInput struct {
 	Name          *string
 	DefaultBranch *string
 	CredentialID  *string
+	// InsecureSkipTLS 切换 HTTPS Git TLS 证书校验忽略开关;nil 表示不修改。
+	InsecureSkipTLS *bool
 	// PacEnabled 切换「流水线即代码」开关;nil 表示不修改。
 	PacEnabled *bool
 	// PRStatusEnabled 切换「PR 状态检查」开关;nil 表示不修改。
@@ -228,7 +233,8 @@ func (s *service) CreateWithAssociation(ctx context.Context, in CreateInput, ass
 	if err := tenancy.Check(ctx, s.db, "credential.use", "credential", in.CredentialID); err != nil {
 		return nil, err
 	}
-	branch, err := s.probe(ctx, in.RepoURL, in.CredentialID)
+	probeCtx := gitauth.WithInsecureSkipTLS(ctx, in.InsecureSkipTLS)
+	branch, err := s.probe(probeCtx, in.RepoURL, in.CredentialID)
 	if err != nil {
 		return nil, err
 	}
@@ -253,9 +259,9 @@ func (s *service) CreateWithAssociation(ctx context.Context, in CreateInput, ass
 			return err
 		}
 		_, writeErr := q.ExecContext(txctx,
-			`INSERT INTO projects (id, name, repo_url, default_branch, credential_id, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			id, in.Name, in.RepoURL, defaultBranch, in.CredentialID, nowStr, nowStr,
+			`INSERT INTO projects (id, name, repo_url, default_branch, credential_id, pac_enabled, pr_status_enabled, insecure_skip_tls, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, in.Name, in.RepoURL, defaultBranch, in.CredentialID, false, false, in.InsecureSkipTLS, nowStr, nowStr,
 		)
 		if writeErr != nil {
 			return writeErr
@@ -360,7 +366,7 @@ func (s *service) listFiltered(ctx context.Context, page, pageSize int, filter a
 	pageSQL, pageArgs := store.Page(store.DialectOf(s.db), pageSize, offset)
 	rows, err := configstate.Queryer(ctx, s.db).QueryContext(ctx,
 		`SELECT p.id, p.name, p.repo_url, p.default_branch, p.credential_id,
-		        COALESCE(c.name, ''), p.pac_enabled, p.pr_status_enabled, p.created_at, p.updated_at, COALESCE(cv.revision,1)
+		        COALESCE(c.name, ''), p.pac_enabled, p.pr_status_enabled, p.insecure_skip_tls, p.created_at, p.updated_at, COALESCE(cv.revision,1)
 		 FROM projects p
 		 LEFT JOIN credentials c ON c.id = p.credential_id
  LEFT JOIN project_config_versions cv ON cv.project_id=p.id
@@ -397,7 +403,7 @@ func (s *service) Get(ctx context.Context, id string) (*Project, error) {
 	args = append(args, predicate.Args...)
 	row := configstate.Queryer(ctx, s.db).QueryRowContext(ctx,
 		`SELECT p.id, p.name, p.repo_url, p.default_branch, p.credential_id,
-		        COALESCE(c.name, ''), p.pac_enabled, p.pr_status_enabled, p.created_at, p.updated_at, COALESCE(cv.revision,1)
+		        COALESCE(c.name, ''), p.pac_enabled, p.pr_status_enabled, p.insecure_skip_tls, p.created_at, p.updated_at, COALESCE(cv.revision,1)
 		 FROM projects p
 		 LEFT JOIN credentials c ON c.id = p.credential_id
  LEFT JOIN project_config_versions cv ON cv.project_id=p.id
@@ -432,7 +438,11 @@ func (s *service) Update(ctx context.Context, id string, in UpdateInput) (*Proje
 		if err := tenancy.Check(ctx, s.db, "credential.use", "credential", *in.CredentialID); err != nil {
 			return nil, err
 		}
-		if _, err := s.probe(ctx, current.RepoURL, *in.CredentialID); err != nil {
+		skipTLS := current.InsecureSkipTLS
+		if in.InsecureSkipTLS != nil {
+			skipTLS = *in.InsecureSkipTLS
+		}
+		if _, err := s.probe(gitauth.WithInsecureSkipTLS(ctx, skipTLS), current.RepoURL, *in.CredentialID); err != nil {
 			return nil, err
 		}
 	}
@@ -472,8 +482,11 @@ func (s *service) Update(ctx context.Context, id string, in UpdateInput) (*Proje
 			if in.PRStatusEnabled != nil {
 				current.PRStatusEnabled = *in.PRStatusEnabled
 			}
+			if in.InsecureSkipTLS != nil {
+				current.InsecureSkipTLS = *in.InsecureSkipTLS
+			}
 			current.UpdatedAt = time.Now().UTC()
-			_, err = q.ExecContext(txctx, `UPDATE projects SET name=?, default_branch=?, credential_id=?, pac_enabled=?, pr_status_enabled=?, updated_at=? WHERE id=?`, current.Name, current.DefaultBranch, current.CredentialID, current.PacEnabled, current.PRStatusEnabled, current.UpdatedAt.Format(time.RFC3339), id)
+			_, err = q.ExecContext(txctx, `UPDATE projects SET name=?, default_branch=?, credential_id=?, pac_enabled=?, pr_status_enabled=?, insecure_skip_tls=?, updated_at=? WHERE id=?`, current.Name, current.DefaultBranch, current.CredentialID, current.PacEnabled, current.PRStatusEnabled, current.InsecureSkipTLS, current.UpdatedAt.Format(time.RFC3339), id)
 			if err != nil && isForeignKeyErr(err) {
 				return ErrCredentialNotFound
 			}
@@ -628,15 +641,16 @@ type scanner interface {
 func scanProject(sc scanner) (*Project, error) {
 	var p Project
 	var createdStr, updatedStr string
-	var pacInt, prStatusInt int
+	var pacInt, prStatusInt, insecureSkipTLSInt int
 	if err := sc.Scan(
 		&p.ID, &p.Name, &p.RepoURL, &p.DefaultBranch, &p.CredentialID,
-		&p.CredentialName, &pacInt, &prStatusInt, &createdStr, &updatedStr, &p.ConfigRevision,
+		&p.CredentialName, &pacInt, &prStatusInt, &insecureSkipTLSInt, &createdStr, &updatedStr, &p.ConfigRevision,
 	); err != nil {
 		return nil, err
 	}
 	p.PacEnabled = pacInt != 0
 	p.PRStatusEnabled = prStatusInt != 0
+	p.InsecureSkipTLS = insecureSkipTLSInt != 0
 	created, err := time.Parse(time.RFC3339, createdStr)
 	if err != nil {
 		return nil, fmt.Errorf("project: parse created_at: %w", err)

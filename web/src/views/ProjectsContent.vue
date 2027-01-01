@@ -246,6 +246,7 @@ const createForm = ref({
   repoUrl: '',
   credentialId: '',
   defaultBranch: '',
+  insecureSkipTls: false,
 })
 const createCredentialUsePermission=usePermission(()=>query('credential.use',createForm.value.credentialId))
 const isPlainHTTPRepo = computed(() => createForm.value.repoUrl.trim().toLowerCase().startsWith('http://'))
@@ -298,7 +299,7 @@ const testDetectedBranch = ref('')
 
 function openCreateModal(): void {
   if (!can("project.create","",true)) return
-  createForm.value = { name: '', repoUrl: '', credentialId: '', defaultBranch: '' }
+  createForm.value = { name: '', repoUrl: '', credentialId: '', defaultBranch: '', insecureSkipTls: false }
   clearCreateErrors()
   createBanner.value = ''
   testState.value = 'idle'
@@ -413,7 +414,7 @@ async function handleTestClone(): Promise<void> {
   testState.value = 'testing'
   testError.value = ''
   testDetectedBranch.value = ''
-  const payload = { repoUrl, credentialId }
+  const payload = { repoUrl, credentialId, insecureSkipTls: createForm.value.insecureSkipTls }
 
   try {
     const result = await scope.run(()=>testClone(payload,scope.requestOptions))
@@ -460,6 +461,7 @@ async function handleCreateSubmit(): Promise<void> {
     name: createForm.value.name.trim(),
     repoUrl: createForm.value.repoUrl.trim(),
     credentialId: createForm.value.credentialId,
+    insecureSkipTls: createForm.value.insecureSkipTls,
   }
   if (createForm.value.defaultBranch.trim()) {
     input.defaultBranch = createForm.value.defaultBranch.trim()
@@ -867,7 +869,7 @@ const scope=useIdentityRequestScope(()=>{
  projects.value=[];credentials.value=[];referenceLoadSeq++;cancelCommitOptions()
  createModalOpen.value=false;renameModalOpen.value=false;deleteModalOpen.value=false;triggerModalOpen.value=false
  renamingProject.value=null;deletingProject.value=null;triggerProject.value=null
- inlineCredentialForm.value.secret='';createForm.value={name:'',repoUrl:'',credentialId:'',defaultBranch:''}
+ inlineCredentialForm.value.secret='';createForm.value={name:'',repoUrl:'',credentialId:'',defaultBranch:'',insecureSkipTls:false}
  triggerParams.value={};triggerDefs.value=[];branchOptions.value=[];commitOptions.value=[]
 })
 watch(()=>[createPermission.allowed.value,credentialCreatePermission.allowed.value,
@@ -1230,6 +1232,7 @@ defineExpose({ openCreateModal, openTriggerModal, loadProjects })
       :aria-label="t('projects.triggerDialogAria', { name: triggerProject.name })"
       aria-modal="true"
       @keydown.esc="closeTriggerModal"
+      @click.self="closeTriggerModal"
     >
       <div class="modal modal--sm">
         <!-- Header -->
@@ -1644,7 +1647,16 @@ defineExpose({ openCreateModal, openTriggerModal, loadProjects })
                 <circle cx="12" cy="20" r="1" fill="currentColor"/>
               </svg>
               {{ testState === 'testing' ? t('projects.testing') : t('projects.testConnection') }}
-            </button></PermissionGate>
+            </button>            </PermissionGate>
+            <label class="test-tls-skip">
+              <input
+                v-model="createForm.insecureSkipTls"
+                type="checkbox"
+                :disabled="createSubmitting || testState === 'testing'"
+                @change="testState = 'idle'"
+              />
+              <span>{{ t('projects.ignoreTlsCertErrors') }}</span>
+            </label>
 
             <!-- Test result inline -->
             <div
@@ -1707,6 +1719,7 @@ defineExpose({ openCreateModal, openTriggerModal, loadProjects })
       :aria-label="repairCredential ? t('onboardingFlow.actions.repairCredential') : t('projects.renameTitle')"
       aria-modal="true"
       @keydown.esc="closeRenameModal"
+      @click.self="closeRenameModal"
     >
       <div class="modal modal--sm">
         <div class="modal-head">
@@ -1808,6 +1821,7 @@ defineExpose({ openCreateModal, openTriggerModal, loadProjects })
       :aria-label="t('projects.deleteDialogAria')"
       aria-modal="true"
       @keydown.esc="closeDeleteModal"
+      @click.self="closeDeleteModal"
     >
       <div class="modal modal--sm">
         <div class="modal-head">
@@ -2893,6 +2907,23 @@ defineExpose({ openCreateModal, openTriggerModal, loadProjects })
   gap: 12px;
   flex-wrap: wrap;
   margin-top: -4px;
+}
+.test-tls-skip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  font-size: 0.82rem;
+  color: var(--color-dim);
+  cursor: pointer;
+}
+.test-tls-skip input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+.test-tls-skip input[type='checkbox']:disabled {
+  cursor: not-allowed;
 }
 
 .credential-create-toggle {

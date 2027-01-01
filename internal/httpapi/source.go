@@ -333,6 +333,11 @@ func validSourceURL(repoURL string) bool {
 	return gitauth.AllowedRepoURL(repoURL)
 }
 
+// projectGitContext 按项目持久化的 TLS 忽略配置构造 Git 操作上下文。
+func projectGitContext(ctx context.Context, proj *project.Project) context.Context {
+	return gitauth.WithInsecureSkipTLS(ctx, proj != nil && proj.InsecureSkipTLS)
+}
+
 // cleanRelPath 把请求 path 规范化为相对仓库根的安全路径;穿越(..、绝对、越根)返回 ok=false。
 // 空/"."/"/" 归一为空串(仓库根)。前导/尾随斜杠剥除;反斜杠拒(防 Windows 风格穿越)。
 func cleanRelPath(p string) (string, bool) {
@@ -418,7 +423,8 @@ func makeSourceTreeHandler(d sourceDeps) http.HandlerFunc {
 			writeProjectError(w, authErr)
 			return
 		}
-		tree, err := d.reader.Tree(r.Context(), repoURL, username, token, ref, cleanPath)
+		gitCtx := projectGitContext(r.Context(), expected)
+		tree, err := d.reader.Tree(gitCtx, repoURL, username, token, ref, cleanPath)
 		if authErr := recheckProjectSource(r.Context(), d.projects, expected); authErr != nil {
 			writeProjectError(w, authErr)
 			return
@@ -461,7 +467,8 @@ func makeSourceBlobHandler(d sourceDeps) http.HandlerFunc {
 			writeProjectError(w, authErr)
 			return
 		}
-		blob, err := d.reader.Blob(r.Context(), repoURL, username, token, ref, cleanPath)
+		gitCtx := projectGitContext(r.Context(), expected)
+		blob, err := d.reader.Blob(gitCtx, repoURL, username, token, ref, cleanPath)
 		if authErr := recheckProjectSource(r.Context(), d.projects, expected); authErr != nil {
 			writeProjectError(w, authErr)
 			return
@@ -492,7 +499,8 @@ func recheckProjectSource(ctx context.Context, svc project.Service, expected *pr
 	if err != nil {
 		return err
 	}
-	if current.RepoURL != expected.RepoURL || current.CredentialID != expected.CredentialID || current.DefaultBranch != expected.DefaultBranch {
+	if current.RepoURL != expected.RepoURL || current.CredentialID != expected.CredentialID || current.DefaultBranch != expected.DefaultBranch ||
+		current.InsecureSkipTLS != expected.InsecureSkipTLS {
 		return tenancy.ErrConflict
 	}
 	return nil

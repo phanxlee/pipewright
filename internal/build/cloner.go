@@ -79,9 +79,10 @@ func (c *Cloner) Clone(ctx context.Context, repoURL, username, token, branch, co
 	branch = strings.TrimSpace(branch)
 
 	opts := &gogit.CloneOptions{
-		URL:  networkURL,
-		Auth: auth,
-		Tags: gogit.NoTags,
+		URL:             networkURL,
+		Auth:            auth,
+		Tags:            gogit.NoTags,
+		InsecureSkipTLS: gitauth.InsecureSkipTLS(ctx),
 	}
 	// 指定了具体 commit 时不浅克隆(浅克隆默认分支可能不含该 commit);否则浅克隆指定/默认分支。
 	if commit == "" {

@@ -746,7 +746,7 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 					return ""
 				}
 				defer release()
-				refs, err := o.refsLister.ListRefs(ctx, proj.RepoURL, username, token)
+				refs, err := o.refsLister.ListRefs(projectGitContext(ctx, proj), proj.RepoURL, username, token)
 				if err != nil || len(refs.Tags) == 0 {
 					return ""
 				}

@@ -65,7 +65,7 @@ func makeListRefsHandler(projects project.Service, v vault.Vault, lister RefsLis
 		}
 		defer releaseGit()
 
-		refs, lerr := lister.ListRefs(r.Context(), proj.RepoURL, username, token)
+		refs, lerr := lister.ListRefs(projectGitContext(r.Context(), proj), proj.RepoURL, username, token)
 		token = "" //nolint:ineffassign // 尽早清明文引用
 		_ = token
 		if !recheckRepositoryRead(w, r.Context(), projects, v, proj) {
@@ -138,7 +138,7 @@ func makeListCommitsHandler(projects project.Service, v vault.Vault, lister Refs
 			return
 		}
 		defer releaseGit()
-		commits, lerr := lister.ListCommits(r.Context(), proj.RepoURL, username, token, ref, limit)
+		commits, lerr := lister.ListCommits(projectGitContext(r.Context(), proj), proj.RepoURL, username, token, ref, limit)
 		token = ""
 		_ = token
 		if !recheckRepositoryRead(w, r.Context(), projects, v, proj) {

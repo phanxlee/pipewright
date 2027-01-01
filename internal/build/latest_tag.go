@@ -49,14 +49,15 @@ func (b *Builder) resolveLatestTag(ctx context.Context, proj *project.Project) (
 	if release != nil {
 		defer release()
 	}
+	gitCtx := gitauth.WithInsecureSkipTLS(ctx, proj.InsecureSkipTLS)
 	if b.latestTag != nil {
-		tag, err := b.latestTag(ctx, proj.RepoURL, username, token)
+		tag, err := b.latestTag(gitCtx, proj.RepoURL, username, token)
 		if err != nil || strings.TrimSpace(tag) == "" {
 			return "", errors.New("image latest tag unavailable")
 		}
 		return strings.TrimSpace(tag), nil
 	}
-	return latestRepoTag(ctx, proj.RepoURL, username, token)
+	return latestRepoTag(gitCtx, proj.RepoURL, username, token)
 }
 
 func latestRepoTag(ctx context.Context, repoURL, username, token string) (string, error) {
@@ -72,7 +73,7 @@ func latestRepoTag(ctx context.Context, repoURL, username, token string) (string
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	remote := gogit.NewRemote(memory.NewStorage(), &config.RemoteConfig{Name: "origin", URLs: []string{networkURL}})
-	refs, err := remote.ListContext(ctx, &gogit.ListOptions{Auth: auth})
+	refs, err := remote.ListContext(ctx, &gogit.ListOptions{Auth: auth, InsecureSkipTLS: gitauth.InsecureSkipTLS(ctx)})
 	if err != nil {
 		return "", bad
 	}

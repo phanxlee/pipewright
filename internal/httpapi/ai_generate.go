@@ -200,7 +200,7 @@ func makeAIGenerateHandler(d aiGenerateDeps) http.HandlerFunc {
 			writeAIApplyError(w, err)
 			return
 		}
-		analysis := d.analyzer.Analyze(ctx, proj.RepoURL, username, token)
+		analysis := d.analyzer.Analyze(projectGitContext(ctx, proj), proj.RepoURL, username, token)
 		if err := pipeline.AuthorizeAction(ctx, d.pipes, id, "pipeline.edit"); err != nil {
 			writeAIApplyError(w, err)
 			return

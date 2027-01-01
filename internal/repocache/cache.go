@@ -115,9 +115,10 @@ func (c *Cache) ensureMirror(ctx context.Context, repoURL, username, token strin
 	if _, err := os.Stat(mirror); os.IsNotExist(err) {
 		// 首次:mirror 克隆(含全部分支/tag)。失败清理半截目录。
 		_, cerr := gogit.PlainCloneContext(cctx, mirror, true, &gogit.CloneOptions{
-			URL:    repoURL,
-			Auth:   auth,
-			Mirror: true,
+			URL:             repoURL,
+			Auth:            auth,
+			Mirror:          true,
+			InsecureSkipTLS: gitauth.InsecureSkipTLS(cctx),
 		})
 		if cerr != nil {
 			_ = os.RemoveAll(mirror)
@@ -131,7 +132,7 @@ func (c *Cache) ensureMirror(ctx context.Context, repoURL, username, token strin
 	if oerr != nil {
 		return "", oerr
 	}
-	ferr := repo.FetchContext(cctx, &gogit.FetchOptions{Auth: auth, Force: true, Prune: true})
+	ferr := repo.FetchContext(cctx, &gogit.FetchOptions{Auth: auth, Force: true, Prune: true, InsecureSkipTLS: gitauth.InsecureSkipTLS(cctx)})
 	if ferr != nil && !errors.Is(ferr, gogit.NoErrAlreadyUpToDate) {
 		return "", ferr
 	}
@@ -260,7 +261,7 @@ func openLocalHistory(ctx context.Context, repoURL, networkURL, username, token 
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 
-	repo, err := gogit.PlainCloneContext(ctx, dir, true, &gogit.CloneOptions{URL: networkURL, Auth: auth, Mirror: true})
+	repo, err := gogit.PlainCloneContext(ctx, dir, true, &gogit.CloneOptions{URL: networkURL, Auth: auth, Mirror: true, InsecureSkipTLS: gitauth.InsecureSkipTLS(ctx)})
 	if err != nil {
 		cleanup()
 		return nil, nil, build.ErrCloneFailed
@@ -283,7 +284,7 @@ func (c *Cache) ListRefs(ctx context.Context, repoURL, username, token string) (
 		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		remote := gogit.NewRemote(memory.NewStorage(), &config.RemoteConfig{Name: "origin", URLs: []string{url}})
-		refs, err = remote.ListContext(ctx, &gogit.ListOptions{Auth: auth})
+		refs, err = remote.ListContext(ctx, &gogit.ListOptions{Auth: auth, InsecureSkipTLS: gitauth.InsecureSkipTLS(ctx)})
 		if err != nil {
 			return nil, build.ErrCloneFailed
 		}

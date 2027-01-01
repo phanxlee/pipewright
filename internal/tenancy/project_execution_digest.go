@@ -14,7 +14,7 @@ import (
 // Only a digest is retained; no configuration values are logged or returned.
 func ProjectExecutionDigest(ctx context.Context, q configstate.DBTX, project string) (string, error) {
 	queries := []string{
-		`SELECT repo_url,default_branch,credential_id,pac_enabled FROM projects WHERE id=?`,
+		`SELECT repo_url,default_branch,credential_id,pac_enabled,insecure_skip_tls FROM projects WHERE id=?`,
 		`SELECT spec_json FROM pipeline_configs WHERE project_id=?`,
 		`SELECT build_json,environments_json,steps_json FROM pipeline_settings WHERE project_id=?`,
 		`SELECT branch_mappings_json FROM pipeline_triggers WHERE project_id=?`,

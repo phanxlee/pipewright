@@ -99,6 +99,7 @@ export default {
   fieldDefaultBranch: 'Default branch',
   fieldDefaultBranchHint: '(optional, leave empty to auto-detect via test connection)',
   testConnection: 'Test connection',
+  ignoreTlsCertErrors: 'Ignore TLS certificate errors',
   testing: 'Testing…',
   testOk: 'Connection successful',
   testDetectedBranch: '· default branch {branch}',

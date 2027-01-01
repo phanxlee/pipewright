@@ -117,11 +117,12 @@ func (a goGitAnalyzer) Analyze(ctx context.Context, repoURL, username, token str
 	defer cancel()
 
 	_, err := gogit.CloneContext(cctx, storer, fs, &gogit.CloneOptions{
-		URL:          networkURL,
-		Auth:         auth,
-		Depth:        1,
-		SingleBranch: true,
-		Tags:         gogit.NoTags,
+		URL:             networkURL,
+		Auth:            auth,
+		Depth:           1,
+		SingleBranch:    true,
+		Tags:            gogit.NoTags,
+		InsecureSkipTLS: gitauth.InsecureSkipTLS(ctx),
 	})
 	if err != nil {
 		// 克隆失败(网络/鉴权/不存在):降级,不泄漏底层错误(可能含 URL 密钥)。

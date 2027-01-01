@@ -1132,10 +1132,11 @@ func (p pacProjectLookup) Lookup(ctx context.Context, projectID string) (pacload
 		return pacloader.ProjectInfo{}, err
 	}
 	return pacloader.ProjectInfo{
-		RepoURL:       proj.RepoURL,
-		CredentialID:  proj.CredentialID,
-		DefaultBranch: proj.DefaultBranch,
-		PacEnabled:    proj.PacEnabled,
+		RepoURL:         proj.RepoURL,
+		CredentialID:    proj.CredentialID,
+		DefaultBranch:   proj.DefaultBranch,
+		InsecureSkipTLS: proj.InsecureSkipTLS,
+		PacEnabled:      proj.PacEnabled,
 	}, nil
 }
 
