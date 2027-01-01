@@ -187,8 +187,12 @@ func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
 			reason = IgnoredUnmatchedIgnored
 		}
 		rc.setOutcome(ctx, recID, reason)
-		consolelog.Debugf("[webhook] result project=%s event=%q delivery=%q branch=%q commit=%q tag=%q outcome=%s runId=",
-			cfg.ProjectID, d.Event, d.DeliveryID, parsed.Branch, parsed.Commit, parsed.Tag, reason)
+		patterns := make([]string, 0, len(cfg.BranchMappings))
+		for _, mapping := range cfg.BranchMappings {
+			patterns = append(patterns, strings.TrimSpace(mapping.BranchPattern))
+		}
+		consolelog.Debugf("[webhook] result project=%s event=%q delivery=%q branch=%q commit=%q tag=%q mappings=%q policy=%s outcome=%s runId=",
+			cfg.ProjectID, d.Event, d.DeliveryID, parsed.Branch, parsed.Commit, parsed.Tag, patterns, cfg.UnmatchedPolicy, reason)
 		return &Result{Accepted: false, Ignored: reason}, nil
 	}
 
