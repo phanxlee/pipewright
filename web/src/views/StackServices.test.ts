@@ -17,6 +17,7 @@ vi.mock('../api/stackServices', () => ({
   listStackServices: vi.fn(),
   listStackServiceTagApplications: vi.fn(),
   createStackService: vi.fn(),
+  copyStackServices: vi.fn(),
   updateStackService: vi.fn(),
   deleteStackService: vi.fn(),
   stackServiceAction: vi.fn(),
@@ -116,6 +117,7 @@ beforeEach(() => {
   vi.mocked(deployApi.listDeploymentRepositoryFiles).mockResolvedValue({ ref: 'main', commit: 'abc123456', files: [] })
   vi.mocked(deployApi.readDeploymentRepositoryFile).mockResolvedValue({ ref: 'main', path: 'compose.yaml', size: 1, binary: false, truncated: false, content: 'services:/n  app:/n    replicas: {{ svc_replicas }}\n', commit: 'abc123456' })
   vi.mocked(api.createStackService).mockResolvedValue(record('svc-new', 'new-app'))
+  vi.mocked(api.copyStackServices).mockResolvedValue({ items: [], created: 0, skipped: [] })
   vi.mocked(api.updateStackService).mockResolvedValue(record('svc-1', 'comm-app'))
   vi.mocked(api.deleteStackService).mockResolvedValue(undefined)
   vi.mocked(api.stackServiceAction).mockResolvedValue({ ok: true, output: 'done', error: '' })
@@ -205,7 +207,7 @@ it('lists Stack services without showing template and runs row actions', async (
   await flushPromises()
   const table = w.get('.ss-table')
   expect(table.findAll('thead th').map((th) => th.text())).toEqual(['Stack 名称', 'Stack 用途', '目标服务器', '标签', '执行动作'])
-  const row = table.get('tbody tr')
+  const row = table.get('tbody tr.ss-service-row')
   expect(row.text()).toContain('comm-app')
   expect(row.text()).toContain('订单服务')
   expect(row.text()).toContain('node-2 (192.0.2.2)')
@@ -241,6 +243,67 @@ it('lists Stack services without showing template and runs row actions', async (
   await deployConfirm.findAll('button').find((b) => b.text() === '确认执行')!.trigger('click')
   await flushPromises()
   expect(api.stackServiceAction).toHaveBeenCalledWith('svc-1', 'deploy', expect.any(Object))
+})
+
+it('groups Stack services by target server and copies selected services to another cluster', async () => {
+  vi.mocked(api.listStackServices).mockResolvedValue([
+    record('svc-1', 'comm-app'),
+    { ...record('svc-2', 'second-app'), purpose: '第二服务' },
+    { ...record('svc-3', 'other-app'), serverId: 's10', purpose: '其他' },
+  ])
+  vi.mocked(api.copyStackServices).mockResolvedValue({
+    items: [
+      { ...record('svc-copy-1', 'comm-app'), id: 'svc-copy-1', serverId: 's10' },
+      { ...record('svc-copy-2', 'second-app'), id: 'svc-copy-2', serverId: 's10' },
+    ],
+    created: 2,
+    skipped: [],
+  })
+  const w = view()
+  await flushPromises()
+  let groupRows = w.findAll('.ss-group-row')
+  expect(groupRows).toHaveLength(2)
+  expect(groupRows[0]!.get('.ss-group-server').text()).toBe('node-2 (192.0.2.2)')
+  expect(groupRows[1]!.get('.ss-group-server').text()).toBe('node-10 (192.0.2.10)')
+  expect(w.findAll('.ss-service-row')).toHaveLength(3)
+  expect(groupRows[0]!.get('.ss-group-toggle').attributes('aria-expanded')).toBe('true')
+
+  await groupRows[0]!.get('.ss-group-toggle').trigger('click')
+  await flushPromises()
+  expect(w.findAll('.ss-service-row')).toHaveLength(1)
+  expect(w.findAll('.ss-group-row')[0]!.get('.ss-group-toggle').attributes('aria-expanded')).toBe('false')
+  await w.findAll('.ss-group-row')[0]!.get('.ss-group-toggle').trigger('click')
+  await flushPromises()
+  expect(w.findAll('.ss-service-row')).toHaveLength(3)
+
+  await w.findAll('.ss-group-row')[0]!.get('.ss-copy-cluster-btn').trigger('click')
+  await flushPromises()
+  const dialog = bodyDialog('stack-service-copy-cluster-title')
+  expect(dialog.classes()).toContain('modal--wide')
+  let checks = dialog.findAll('.copy-cluster-table input[type="checkbox"]')
+  expect(checks).toHaveLength(3)
+  expect(checks.every((c) => (c.element as HTMLInputElement).checked)).toBe(true)
+  await checks[0]!.setValue(false)
+  checks = dialog.findAll('.copy-cluster-table input[type="checkbox"]')
+  expect(checks.every((c) => !(c.element as HTMLInputElement).checked)).toBe(true)
+  await checks[0]!.setValue(true)
+  checks = dialog.findAll('.copy-cluster-table input[type="checkbox"]')
+  expect(checks.every((c) => (c.element as HTMLInputElement).checked)).toBe(true)
+
+  await dialog.get('.copy-cluster-target-select .app-select__trigger').trigger('click')
+  await flushPromises()
+  const options = new DOMWrapper(document.body).findAll('.app-select__option')
+  expect(options.map((el) => el.text())).toEqual(['node-10 (192.0.2.10)'])
+  await options[0]!.trigger('click')
+  await flushPromises()
+  await dialog.findAll('button').find((b) => b.text() === '确定')!.trigger('click')
+  await flushPromises()
+  expect(api.copyStackServices).toHaveBeenCalledExactlyOnceWith(
+    { sourceServerId: 's2', targetServerId: 's10', ids: ['svc-1', 'svc-2'] },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  )
+  expect(w.findAll('.ss-service-row')).toHaveLength(5)
+  expect(new DOMWrapper(document.body).find('[aria-labelledby="stack-service-copy-cluster-title"]').exists()).toBe(false)
 })
 
 it('creates a Stack service with sorted stack server options and a 20-row template textarea', async () => {
@@ -460,14 +523,14 @@ it('renders multi-service tags with service name prefix and one tag per line', a
   ])
   const w = view()
   await flushPromises()
-  const tags = w.findAll('.ss-table tbody tr .ss-table-tag').map((el) => el.text())
+  const tags = w.findAll('.ss-table tbody tr.ss-service-row .ss-table-tag').map((el) => el.text())
   expect(tags).toEqual(['be:p20261228-01', 'fe:p20261230-01'])
 })
 
 it('edits and deletes an existing Stack service', async () => {
   const w = view()
   await flushPromises()
-  const row = w.get('.ss-table tbody tr')
+  const row = w.get('.ss-table tbody tr.ss-service-row')
   await row.findAll('button').find((b) => b.text() === '编辑')!.trigger('click')
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
@@ -480,7 +543,7 @@ it('edits and deletes an existing Stack service', async () => {
     expect.any(Object),
   )
 
-  await w.get('.ss-table tbody tr').findAll('button').find((b) => b.text() === '删除')!.trigger('click')
+  await w.get('.ss-table tbody tr.ss-service-row').findAll('button').find((b) => b.text() === '删除')!.trigger('click')
   await flushPromises()
   const del = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-delete-title"]')
   await del.findAll('button').find((b) => b.text() === '确认删除')!.trigger('click')
@@ -666,7 +729,7 @@ it('reads and overwrites the template textarea when reading a template in the ed
   })
   const w = view()
   await flushPromises()
-  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '编辑')!.trigger('click')
+  await w.findAll('.ss-table tbody tr.ss-service-row button').find((b) => b.text() === '编辑')!.trigger('click')
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
   expect((modal.get('textarea').element as HTMLTextAreaElement).value).not.toContain('nginx:1.27')
@@ -744,7 +807,7 @@ it('selects one start.sh and one stop.sh from deployment repo script picker', as
 it('copies a Stack service into the add modal without instance node selection', async () => {
   const w = view()
   await flushPromises()
-  const row = w.get('.ss-table tbody tr')
+  const row = w.get('.ss-table tbody tr.ss-service-row')
   await row.findAll('button').find((b) => b.text() === '复制服务')!.trigger('click')
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
@@ -851,7 +914,7 @@ it('saves and pushes in one action from the form', async () => {
 it('opens dynamic scaling dialog, toggles node colors and validates rules before confirming', async () => {
   const w = view()
   await flushPromises()
-  const row = w.get('.ss-table tbody tr')
+  const row = w.get('.ss-table tbody tr.ss-service-row')
   const buttons = row.findAll('button').map((b) => b.text())
   expect(buttons[buttons.indexOf('删除') + 1]).toBe('动态扩缩容')
   await row.findAll('button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
@@ -961,7 +1024,7 @@ it('opens dynamic scaling dialog, toggles node colors and validates rules before
 it('prompts before temporarily reducing service capacity and includes initial blue node removals', async () => {
   const w = view()
   await flushPromises()
-  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
+  await w.findAll('.ss-table tbody tr.ss-service-row button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-scale-title"]')
   await modal.get('#stack-service-scale-replicas').setValue('4')
@@ -993,7 +1056,7 @@ it('saves replicas before scaling and pushes compose.yaml after scaling when rep
   vi.mocked(api.stackServiceAction).mockResolvedValueOnce({ ok: true, output: 'pushed compose.yaml', error: '' })
   const w = view()
   await flushPromises()
-  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
+  await w.findAll('.ss-table tbody tr.ss-service-row button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-scale-title"]')
   await modal.get('#stack-service-scale-replicas').setValue('3')
@@ -1052,7 +1115,7 @@ it('does not save replicas or push compose.yaml when configured replicas are unc
   vi.mocked(api.listStackServices).mockResolvedValueOnce([{ ...record('svc-1', 'comm-app'), replicas: '2' }])
   const w = view()
   await flushPromises()
-  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
+  await w.findAll('.ss-table tbody tr.ss-service-row button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-scale-title"]')
   await modal.get('.scale-node-btn[data-node-id="n1"]').trigger('click')
@@ -1087,7 +1150,7 @@ it('pushes compose.yaml after scaling when runtime replicas change even if confi
   vi.mocked(api.stackServiceAction).mockResolvedValueOnce({ ok: true, output: 'pushed compose.yaml', error: '' })
   const w = view()
   await flushPromises()
-  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
+  await w.findAll('.ss-table tbody tr.ss-service-row button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-scale-title"]')
   expect((modal.get('#stack-service-scale-replicas').element as HTMLInputElement).value).toBe('1')
@@ -1139,7 +1202,7 @@ it('requires the {{ svc_replicas }} placeholder when editing a Stack service', a
   ])
   const w = view()
   await flushPromises()
-  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '编辑')!.trigger('click')
+  await w.findAll('.ss-table tbody tr.ss-service-row button').find((b) => b.text() === '编辑')!.trigger('click')
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-modal-title"]')
   await modal.get('form').trigger('submit')
@@ -1151,7 +1214,7 @@ it('requires the {{ svc_replicas }} placeholder when editing a Stack service', a
 it('refreshes dynamic scaling service and node information from the dialog header', async () => {
   const w = view()
   await flushPromises()
-  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
+  await w.findAll('.ss-table tbody tr.ss-service-row button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-scale-title"]')
   const refreshButton = modal.get('.scale-modal-head [data-action="scale-refresh"]')
@@ -1175,7 +1238,7 @@ it('refreshes dynamic scaling service and node information from the dialog heade
 it('shows close button to the right of refresh in dynamic scaling dialog header', async () => {
   const w = view()
   await flushPromises()
-  await w.findAll('.ss-table tbody tr button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
+  await w.findAll('.ss-table tbody tr.ss-service-row button').find((b) => b.text() === '动态扩缩容')!.trigger('click')
   await flushPromises()
   const modal = new DOMWrapper(document.body).get('[aria-labelledby="stack-service-scale-title"]')
   const headerButtons = modal.get('.scale-modal-actions').findAll('button')
@@ -1200,7 +1263,7 @@ it('refreshes the deployed stack node every 2 seconds up to 60 times and restart
   await flushPromises()
 
   async function deployRow(index: number): Promise<void> {
-    const row = w.findAll('.ss-table tbody tr')[index]!
+    const row = w.findAll('.ss-table tbody tr.ss-service-row')[index]!
     await row.findAll('button').find((b) => b.text() === '部署服务')!.trigger('click')
     await flushPromises()
     const dialog = bodyDialog('stack-service-deploy-confirm-title')
@@ -1243,7 +1306,7 @@ it('stops deploy refresh polling when leaving the Stack services page', async ()
   })
   const w = view()
   await flushPromises()
-  const row = w.get('.ss-table tbody tr')
+  const row = w.get('.ss-table tbody tr.ss-service-row')
   await row.findAll('button').find((b) => b.text() === '部署服务')!.trigger('click')
   await flushPromises()
   const dialog = bodyDialog('stack-service-deploy-confirm-title')

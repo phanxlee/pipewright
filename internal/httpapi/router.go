@@ -897,6 +897,7 @@ func New(webFS fs.FS, authn auth.Authenticator, opts ...Option) http.Handler {
 		ar.Get("/stack-services", makeListStackServicesHandler(stackServicesStore))
 		ar.Get("/stack-services/tag-applications", makeStackServiceTagApplicationsHandler(stackServicesStore, sv))
 		ar.Post("/stack-services", makeCreateStackServiceHandler(stackServicesStore, sv, aud))
+		ar.Post("/stack-services/copy", makeCopyStackServicesHandler(stackServicesStore, sv, aud))
 		ar.Put("/stack-services/{id}", makeUpdateStackServiceHandler(stackServicesStore, sv, aud))
 		ar.Delete("/stack-services/{id}", makeDeleteStackServiceHandler(stackServicesStore, aud))
 		ar.Get("/stack-services/{id}/deploy-preview", makeStackServiceDeployPreviewHandler(stackServicesStore, sv))

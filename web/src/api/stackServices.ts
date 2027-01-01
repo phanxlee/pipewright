@@ -84,6 +84,28 @@ export async function getStackServiceDeployPreview(
   })
 }
 
+export interface StackServiceCopyInput {
+  sourceServerId: string
+  targetServerId: string
+  ids: string[]
+}
+
+export interface StackServiceCopyResult {
+  items: StackServiceRecord[]
+  created: number
+  skipped: string[]
+}
+
+export async function copyStackServices(
+  input: StackServiceCopyInput,
+  options: HttpOptions = {},
+): Promise<StackServiceCopyResult> {
+  return http.post<StackServiceCopyResult>('/api/stack-services/copy', input, {
+    ...options,
+    throwOnUnauthorized: true,
+  })
+}
+
 export interface StackServiceActionResult {
   ok: boolean
   output: string

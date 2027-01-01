@@ -7,6 +7,7 @@ import { HttpError, type HttpOptions } from '../api/http'
 import { listServers, type Server } from '../api/servers'
 import {
   createStackService,
+  copyStackServices,
   deleteStackService,
   getStackServiceDeployPreview,
   getStackServiceScaleInfo,
@@ -97,6 +98,48 @@ function serverLabel(serverId: string): string {
   return serverLabelMap.value.get(serverId) ?? serverId
 }
 
+interface StackServiceServerGroup {
+  serverId: string
+  services: StackServiceRecord[]
+}
+
+const collapsedServiceGroups = ref<Set<string>>(new Set())
+const serviceServerGroups = computed<StackServiceServerGroup[]>(() => {
+  const byServer = new Map<string, StackServiceRecord[]>()
+  for (const item of services.value) {
+    const bucket = byServer.get(item.serverId)
+    if (bucket) bucket.push(item)
+    else byServer.set(item.serverId, [item])
+  }
+  const groups: StackServiceServerGroup[] = []
+  const seen = new Set<string>()
+  for (const server of stackServers.value) {
+    const list = byServer.get(server.id)
+    if (!list || list.length === 0) continue
+    groups.push({ serverId: server.id, services: list.slice() })
+    seen.add(server.id)
+  }
+  const remaining = Array.from(byServer.keys())
+    .filter((id) => !seen.has(id))
+    .sort((a, b) => serverLabel(a).localeCompare(serverLabel(b)))
+  for (const serverId of remaining) {
+    const list = byServer.get(serverId)
+    if (list && list.length > 0) groups.push({ serverId, services: list.slice() })
+  }
+  return groups
+})
+
+function isServiceGroupCollapsed(serverId: string): boolean {
+  return collapsedServiceGroups.value.has(serverId)
+}
+
+function toggleServiceGroup(serverId: string): void {
+  const next = new Set(collapsedServiceGroups.value)
+  if (next.has(serverId)) next.delete(serverId)
+  else next.add(serverId)
+  collapsedServiceGroups.value = next
+}
+
 
 function errorDetail(err: unknown, fallback: string): string {
   if (err instanceof HttpError) {
@@ -157,6 +200,13 @@ watch(
     scaleConfirm.value = null
     scaleMessage.value = ''
     scaleError.value = ''
+    copyClusterOpen.value = false
+    copyClusterSourceServerId.value = ''
+    copyClusterTargetServerId.value = ''
+    copyClusterSelectedIds.value = []
+    copyClusterBusy.value = false
+    copyClusterError.value = ''
+    collapsedServiceGroups.value = new Set()
     tagApplications.value = []
     tagApplicationsServerId = ''
     tagApplicationsError.value = ''
@@ -178,6 +228,96 @@ onBeforeUnmount(() => {
   generation++
   requestSequence++
 })
+
+// ─── copy services to another cluster ───────────────────────────────────────
+
+const copyClusterOpen = ref(false)
+const copyClusterSourceServerId = ref('')
+const copyClusterTargetServerId = ref('')
+const copyClusterSelectedIds = ref<string[]>([])
+const copyClusterBusy = ref(false)
+const copyClusterError = ref('')
+const copyClusterSourceServices = computed(() =>
+  services.value.filter((item) => item.serverId === copyClusterSourceServerId.value),
+)
+const copyClusterTargetOptions = computed(() =>
+  serverOptions.value.filter((option) => option.value !== copyClusterSourceServerId.value),
+)
+const copyClusterAllSelected = computed(() => {
+  const list = copyClusterSourceServices.value
+  return list.length > 0 && list.every((item) => copyClusterSelectedIds.value.includes(item.id))
+})
+const copyClusterSomeSelected = computed(() => {
+  const list = copyClusterSourceServices.value
+  const selectedCount = list.filter((item) => copyClusterSelectedIds.value.includes(item.id)).length
+  return selectedCount > 0 && selectedCount < list.length
+})
+
+function openCopyClusterDialog(group: StackServiceServerGroup): void {
+  copyClusterSourceServerId.value = group.serverId
+  copyClusterTargetServerId.value = ''
+  copyClusterSelectedIds.value = group.services.map((item) => item.id)
+  copyClusterError.value = ''
+  copyClusterBusy.value = false
+  copyClusterOpen.value = true
+}
+
+function closeCopyClusterDialog(): void {
+  if (copyClusterBusy.value) return
+  copyClusterOpen.value = false
+  copyClusterSourceServerId.value = ''
+  copyClusterTargetServerId.value = ''
+  copyClusterSelectedIds.value = []
+  copyClusterError.value = ''
+}
+
+function toggleCopyClusterAll(event: Event): void {
+  const checked = (event.target as HTMLInputElement).checked
+  copyClusterSelectedIds.value = checked
+    ? copyClusterSourceServices.value.map((item) => item.id)
+    : []
+}
+
+function toggleCopyClusterService(id: string, event: Event): void {
+  const checked = (event.target as HTMLInputElement).checked
+  const set = new Set(copyClusterSelectedIds.value)
+  if (checked) set.add(id)
+  else set.delete(id)
+  copyClusterSelectedIds.value = Array.from(set)
+}
+
+async function confirmCopyCluster(): Promise<void> {
+  if (copyClusterBusy.value) return
+  const sourceServerId = copyClusterSourceServerId.value
+  const targetServerId = copyClusterTargetServerId.value
+  const ids = copyClusterSelectedIds.value.slice()
+  if (!sourceServerId || !targetServerId || ids.length === 0) return
+  const identity = generation
+  copyClusterBusy.value = true
+  copyClusterError.value = ''
+  try {
+    const result = await copyStackServices(
+      { sourceServerId, targetServerId, ids },
+      requestOptions(),
+    )
+    if (identity !== generation) return
+    if (result.items?.length) {
+      services.value = [...services.value, ...result.items].sort((a, b) => a.name.localeCompare(b.name))
+    }
+    const skipped = result.skipped ?? []
+    const detail = skipped.length
+      ? t('stackServices.copyToClusterSkipped', { names: skipped.join(', ') })
+      : serverLabel(targetServerId)
+    toast.success(t('stackServices.copyToClusterDone'), { detail })
+    copyClusterBusy.value = false
+    closeCopyClusterDialog()
+  } catch (err) {
+    if (identity !== generation) return
+    copyClusterError.value = errorDetail(err, t('stackServices.errCopyToCluster'))
+  } finally {
+    if (identity === generation) copyClusterBusy.value = false
+  }
+}
 
 // ─── create / edit modal ────────────────────────────────────────────────────
 
@@ -1658,28 +1798,58 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
             </tr>
           </thead>
           <tbody>
-            <tr v-for="item in services" :key="item.id">
-              <td class="mono ss-name">{{ item.name }}</td>
-              <td class="ss-purpose">{{ item.purpose }}</td>
-              <td>{{ serverLabel(item.serverId) }}</td>
-              <td class="ss-tags">
-                <div v-if="stackServiceTagLines(item).length" class="ss-tag-list">
-                  <span v-for="line in stackServiceTagLines(item)" :key="line.key" class="ss-table-tag mono">{{ line.text }}</span>
-                </div>
-                <span v-else class="ss-tag-empty">—</span>
-              </td>
-              <td class="ss-actions">
-                <div class="ss-actions-inner">
-                  <button type="button" class="btn-ghost btn-action" data-action="push" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'push')">{{ t('stackServices.actionPush') }}</button>
-                  <button type="button" class="btn-ghost btn-action" data-action="validate" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'validate')">{{ t('stackServices.actionValidate') }}</button>
-                  <button type="button" class="btn-ghost btn-action btn-action--primary" data-action="deploy" :disabled="!!actionBusy || loadState !== 'idle'" @click="openDeployConfirm(item)">{{ t('stackServices.actionDeploy') }}</button>
-                  <button type="button" class="btn-ghost" @click="openCopyModal(item)">{{ t('stackServices.copyButton') }}</button>
-                  <button type="button" class="btn-ghost" @click="openEditModal(item)">{{ t('stackServices.editButton') }}</button>
-                  <button type="button" class="btn-ghost btn-danger" @click="openDeleteModal(item)">{{ t('stackServices.deleteButton') }}</button>
-                  <button type="button" class="btn-ghost" data-action="scale" :disabled="!!actionBusy || loadState !== 'idle'" @click="openScaleModal(item)">{{ t('stackServices.scaleButton') }}</button>
-                </div>
-              </td>
-            </tr>
+            <template v-for="group in serviceServerGroups" :key="group.serverId">
+              <tr class="ss-group-row" :data-server-id="group.serverId">
+                <td colspan="5">
+                  <div class="ss-group-bar">
+                    <button
+                      type="button"
+                      class="ss-group-toggle"
+                      :aria-expanded="!isServiceGroupCollapsed(group.serverId)"
+                      :aria-label="serverLabel(group.serverId)"
+                      @click="toggleServiceGroup(group.serverId)"
+                    >
+                      <span
+                        class="ss-group-toggle__icon"
+                        :class="{ 'ss-group-toggle__icon--collapsed': isServiceGroupCollapsed(group.serverId) }"
+                        aria-hidden="true"
+                      >&gt;</span>
+                    </button>
+                    <span class="ss-group-server">{{ serverLabel(group.serverId) }}</span>
+                    <span class="ss-group-count">{{ t('stackServices.count', { n: group.services.length }) }}</span>
+                    <button
+                      type="button"
+                      class="btn-ghost ss-copy-cluster-btn"
+                      @click="openCopyClusterDialog(group)"
+                    >{{ t('stackServices.copyToClusterButton') }}</button>
+                  </div>
+                </td>
+              </tr>
+              <template v-if="!isServiceGroupCollapsed(group.serverId)">
+                <tr v-for="item in group.services" :key="item.id" class="ss-service-row">
+                  <td class="mono ss-name">{{ item.name }}</td>
+                  <td class="ss-purpose">{{ item.purpose }}</td>
+                  <td>{{ serverLabel(item.serverId) }}</td>
+                  <td class="ss-tags">
+                    <div v-if="stackServiceTagLines(item).length" class="ss-tag-list">
+                      <span v-for="line in stackServiceTagLines(item)" :key="line.key" class="ss-table-tag mono">{{ line.text }}</span>
+                    </div>
+                    <span v-else class="ss-tag-empty">—</span>
+                  </td>
+                  <td class="ss-actions">
+                    <div class="ss-actions-inner">
+                      <button type="button" class="btn-ghost btn-action" data-action="push" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'push')">{{ t('stackServices.actionPush') }}</button>
+                      <button type="button" class="btn-ghost btn-action" data-action="validate" :disabled="!!actionBusy || loadState !== 'idle'" @click="runAction(item, 'validate')">{{ t('stackServices.actionValidate') }}</button>
+                      <button type="button" class="btn-ghost btn-action btn-action--primary" data-action="deploy" :disabled="!!actionBusy || loadState !== 'idle'" @click="openDeployConfirm(item)">{{ t('stackServices.actionDeploy') }}</button>
+                      <button type="button" class="btn-ghost" @click="openCopyModal(item)">{{ t('stackServices.copyButton') }}</button>
+                      <button type="button" class="btn-ghost" @click="openEditModal(item)">{{ t('stackServices.editButton') }}</button>
+                      <button type="button" class="btn-ghost btn-danger" @click="openDeleteModal(item)">{{ t('stackServices.deleteButton') }}</button>
+                      <button type="button" class="btn-ghost" data-action="scale" :disabled="!!actionBusy || loadState !== 'idle'" @click="openScaleModal(item)">{{ t('stackServices.scaleButton') }}</button>
+                    </div>
+                  </td>
+                </tr>
+              </template>
+            </template>
           </tbody>
         </table>
       </div>
@@ -1948,6 +2118,76 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
               </button>
             </div>
           </form>
+        </div>
+      </div>
+
+      <div v-if="copyClusterOpen" class="modal-backdrop">
+        <div class="modal modal--wide" role="dialog" aria-modal="true" aria-labelledby="stack-service-copy-cluster-title">
+          <h3 id="stack-service-copy-cluster-title" class="modal-title">{{ t('stackServices.copyToClusterTitle') }}</h3>
+          <div v-if="copyClusterError" class="banner banner--error" role="alert">{{ copyClusterError }}</div>
+          <div class="field">
+            <span class="field-label">{{ t('stackServices.copyToClusterTarget') }}</span>
+            <div class="copy-cluster-target-select">
+              <AppSelect
+                v-model="copyClusterTargetServerId"
+                :options="copyClusterTargetOptions"
+                :placeholder="t('stackServices.copyToClusterSelectTarget')"
+                min-width="0"
+                portal
+              />
+            </div>
+            <span v-if="copyClusterTargetOptions.length === 0" class="field-hint">{{ t('stackServices.copyToClusterNoTarget') }}</span>
+          </div>
+          <div class="copy-cluster-table-wrap">
+            <table class="ss-table copy-cluster-table">
+              <thead>
+                <tr>
+                  <th class="copy-cluster-check-col">
+                    <input
+                      type="checkbox"
+                      class="copy-cluster-check"
+                      :checked="copyClusterAllSelected"
+                      :indeterminate.prop="copyClusterSomeSelected"
+                      :disabled="copyClusterSourceServices.length === 0"
+                      :aria-label="t('stackServices.copyToClusterSelectAll')"
+                      @change="toggleCopyClusterAll($event)"
+                    />
+                  </th>
+                  <th>{{ t('stackServices.copyToClusterColName') }}</th>
+                  <th>{{ t('stackServices.copyToClusterColPurpose') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in copyClusterSourceServices" :key="item.id">
+                  <td class="copy-cluster-check-col">
+                    <input
+                      type="checkbox"
+                      class="copy-cluster-check"
+                      :checked="copyClusterSelectedIds.includes(item.id)"
+                      :aria-label="t('stackServices.copyToClusterSelectService', { name: item.name })"
+                      @change="toggleCopyClusterService(item.id, $event)"
+                    />
+                  </td>
+                  <td class="mono ss-name">{{ item.name }}</td>
+                  <td class="ss-purpose">{{ item.purpose || '—' }}</td>
+                </tr>
+                <tr v-if="copyClusterSourceServices.length === 0">
+                  <td colspan="3" class="empty-row">{{ t('stackServices.copyToClusterNoServices') }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn-ghost" :disabled="copyClusterBusy" @click="closeCopyClusterDialog">{{ t('stackServices.cancel') }}</button>
+            <button
+              type="button"
+              class="btn-primary"
+              :disabled="copyClusterBusy || !copyClusterTargetServerId || copyClusterSelectedIds.length === 0"
+              @click="confirmCopyCluster"
+            >
+              {{ copyClusterBusy ? t('stackServices.copyToClusterExecuting') : t('stackServices.copyToClusterExecute') }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -2410,6 +2650,75 @@ async function runAction(item: StackServiceRecord, action: StackServiceActionKin
 }
 .ss-table tbody tr:hover td {
   background: var(--color-card-2);
+}
+.ss-group-row td {
+  padding: 0;
+  background: var(--color-card-2);
+}
+.ss-group-row:hover td {
+  background: var(--color-card-2);
+}
+.ss-group-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+}
+.ss-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--color-dim);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.ss-group-toggle:hover {
+  color: var(--color-text);
+  background: var(--color-card);
+}
+.ss-group-toggle__icon {
+  display: inline-block;
+  font-size: 14px;
+  line-height: 1;
+  transform: rotate(90deg);
+  transition: transform var(--duration-fast);
+}
+.ss-group-toggle__icon--collapsed {
+  transform: rotate(0deg);
+}
+.ss-group-server {
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--color-text);
+}
+.ss-group-count {
+  font-size: var(--text-micro);
+  color: var(--color-faint);
+}
+.ss-copy-cluster-btn {
+  margin-left: auto;
+}
+.copy-cluster-target-select {
+  max-width: 420px;
+}
+.copy-cluster-table-wrap {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+.copy-cluster-check-col {
+  width: 44px;
+  text-align: center;
+}
+.copy-cluster-check {
+  accent-color: var(--color-primary);
+  cursor: pointer;
 }
 .mono {
   font-family: var(--font-mono, ui-monospace, monospace);

@@ -737,6 +737,85 @@ func TestStackServiceUpdateReplicasThenPushRendersUpdatedReplicas(t *testing.T) 
 	}
 }
 
+func TestStackServiceCopyToOtherClusterCreatesNewRecordsAndSkipsSameNames(t *testing.T) {
+	withFakeStackAPIEngine(t, &fakeStackAPIEngine{}, "")
+	srv, clientHTTP, csrf := setupServerAPI(t, &stackServiceDialer{})
+	credID := newSSHCredAPI(t, clientHTTP, srv.URL, csrf, "pw")
+	sourceServerID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+	targetServerID := createTypedServerAPI(t, clientHTTP, srv.URL, csrf, credID, "stack", "commuser")
+
+	create := func(serverID, name, purpose string) stackServiceRecord {
+		t.Helper()
+		code, rec, raw := createStackServiceAPI(t, clientHTTP, srv.URL, csrf, map[string]any{
+			"name": name, "purpose": purpose,
+			"template": "services:\n  app:\n    image: nginx:${TAG}\n    replicas: {{ svc_replicas }}\n",
+			"serverId": serverID, "deployScript": "deploy.sh", "replicas": "2",
+			"tagMode": "manual", "tagValue": "a20261228-01",
+		})
+		if code != http.StatusCreated {
+			t.Fatalf("create stack service %s status=%d: %s", name, code, raw)
+		}
+		return rec
+	}
+	source1 := create(sourceServerID, "comm-app", "订单")
+	source2 := create(sourceServerID, "new-app", "新服务")
+	existing := create(targetServerID, "comm-app", "目标已有")
+
+	copyReq, _ := json.Marshal(map[string]any{
+		"sourceServerId": sourceServerID,
+		"targetServerId": targetServerID,
+		"ids":            []string{source1.ID, source2.ID},
+	})
+	resp := doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/copy", csrf, string(copyReq))
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("copy status=%d: %s", resp.StatusCode, raw)
+	}
+	var copied stackServiceCopyDTO
+	if err := json.Unmarshal(raw, &copied); err != nil {
+		t.Fatalf("unmarshal copy: %v: %s", err, raw)
+	}
+	if copied.Created != 1 || !reflect.DeepEqual(copied.Skipped, []string{"comm-app"}) || len(copied.Items) != 1 {
+		t.Fatalf("copy result wrong: %+v raw=%s", copied, raw)
+	}
+	newRec := copied.Items[0]
+	if newRec.ID == "" || newRec.ID == source2.ID || newRec.ServerID != targetServerID || newRec.Name != "new-app" ||
+		newRec.Purpose != "新服务" || newRec.Template != source2.Template || newRec.ScriptPackage != source2.ScriptPackage ||
+		newRec.DeployScript != source2.DeployScript || newRec.Replicas != source2.Replicas ||
+		newRec.TagMode != source2.TagMode || newRec.TagValue != source2.TagValue ||
+		newRec.CreatedAt == "" || newRec.UpdatedAt == "" {
+		t.Fatalf("copied record fields wrong: new=%+v source=%+v", newRec, source2)
+	}
+	if newRec.ID == existing.ID {
+		t.Fatalf("copied record should have new id")
+	}
+
+	// 目标服务器已有同名服务时不再新增;本次源服务均已被忽略。
+	resp = doJSON(t, clientHTTP, http.MethodPost, srv.URL+"/api/stack-services/copy", csrf, string(copyReq))
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("second copy status=%d: %s", resp.StatusCode, raw)
+	}
+	var second stackServiceCopyDTO
+	_ = json.Unmarshal(raw, &second)
+	if second.Created != 0 || len(second.Skipped) != 2 {
+		t.Fatalf("second copy should skip duplicates: %+v", second)
+	}
+
+	resp, _ = clientHTTP.Get(srv.URL + "/api/stack-services")
+	listRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var list struct {
+		Items []stackServiceRecord `json:"items"`
+	}
+	_ = json.Unmarshal(listRaw, &list)
+	if len(list.Items) != 4 {
+		t.Fatalf("list after copy = %d, want 4 (2 source + 2 target): %s", len(list.Items), listRaw)
+	}
+}
+
 func setupStackServiceAPIDB(t *testing.T, dialer target.SSHDialer) (*httptest.Server, *http.Client, string, *sql.DB) {
 	t.Helper()
 	st := testStoreAuth(t)

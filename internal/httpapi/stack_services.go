@@ -301,6 +301,97 @@ func (s *stackServiceStore) create(ctx context.Context, in stackServiceInput) (s
 	return rec, nil
 }
 
+func (s *stackServiceStore) copyToServer(ctx context.Context, sourceServerID, targetServerID string, ids []string) ([]stackServiceRecord, []string, error) {
+	created := []stackServiceRecord{}
+	skipped := []string{}
+	if len(ids) == 0 {
+		return created, skipped, nil
+	}
+	selected := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			selected[trimmed] = true
+		}
+	}
+	if len(selected) == 0 {
+		return created, skipped, nil
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+stackServiceSelectColumns+` FROM stack_services WHERE server_id=? ORDER BY name, id`, sourceServerID)
+	if err != nil {
+		return nil, nil, err
+	}
+	sources := []stackServiceRecord{}
+	for rows.Next() {
+		rec, scanErr := scanStackService(rows)
+		if scanErr != nil {
+			_ = rows.Close()
+			return nil, nil, scanErr
+		}
+		if selected[rec.ID] {
+			sources = append(sources, rec)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, nil, err
+	}
+	_ = rows.Close()
+
+	targetNames := map[string]bool{}
+	nameRows, err := s.db.QueryContext(ctx, `SELECT name FROM stack_services WHERE server_id=?`, targetServerID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for nameRows.Next() {
+		var name string
+		if scanErr := nameRows.Scan(&name); scanErr != nil {
+			_ = nameRows.Close()
+			return nil, nil, scanErr
+		}
+		targetNames[name] = true
+	}
+	if err := nameRows.Err(); err != nil {
+		_ = nameRows.Close()
+		return nil, nil, err
+	}
+	_ = nameRows.Close()
+
+	for _, rec := range sources {
+		if targetNames[rec.Name] {
+			skipped = append(skipped, rec.Name)
+			continue
+		}
+		copied, createErr := s.create(ctx, stackServiceInput{
+			Name:           rec.Name,
+			Purpose:        rec.Purpose,
+			Template:       rec.Template,
+			ServerID:       targetServerID,
+			ScriptPackage:  rec.ScriptPackage,
+			DeployScript:   rec.DeployScript,
+			Replicas:       rec.Replicas,
+			DeployRepoID:   rec.DeployRepoID,
+			TemplateMode:   rec.TemplateMode,
+			TemplatePath:   rec.TemplatePath,
+			TemplateCommit: rec.TemplateCommit,
+			ScriptPaths:    append([]string(nil), rec.ScriptPaths...),
+			EnvScriptPaths: append([]string(nil), rec.EnvScriptPaths...),
+			TagMode:        rec.TagMode,
+			TagValue:       rec.TagValue,
+			TagAppID:       rec.TagAppID,
+			TagAppLabel:    rec.TagAppLabel,
+			MultiTag:       rec.MultiTag,
+			TagBindings:    append([]stackServiceTagBinding(nil), rec.TagBindings...),
+		})
+		if createErr != nil {
+			return created, skipped, createErr
+		}
+		targetNames[rec.Name] = true
+		created = append(created, copied)
+	}
+	return created, skipped, nil
+}
+
 func (s *stackServiceStore) update(ctx context.Context, id string, in stackServiceInput) (stackServiceRecord, error) {
 	rec, err := s.get(ctx, id)
 	if err != nil {
@@ -831,6 +922,71 @@ func makeUpdateStackServiceHandler(store *stackServiceStore, svc target.Service,
 			Detail: map[string]any{"name": rec.Name, "serverId": rec.ServerID}, IP: clientIP(r),
 		})
 		writeJSON(w, http.StatusOK, rec)
+	}
+}
+
+type stackServiceCopyRequest struct {
+	SourceServerID string   `json:"sourceServerId"`
+	TargetServerID string   `json:"targetServerId"`
+	IDs            []string `json:"ids"`
+}
+
+type stackServiceCopyDTO struct {
+	Items   []stackServiceRecord `json:"items"`
+	Created int                  `json:"created"`
+	Skipped []string             `json:"skipped"`
+}
+
+func makeCopyStackServicesHandler(store *stackServiceStore, svc target.Service, aud audit.Recorder) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if store == nil {
+			writeError(w, http.StatusServiceUnavailable, "internal", "Stack服务存储未初始化")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		var req stackServiceCopyRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "请求体格式错误")
+			return
+		}
+		req.SourceServerID = strings.TrimSpace(req.SourceServerID)
+		req.TargetServerID = strings.TrimSpace(req.TargetServerID)
+		if req.SourceServerID == "" {
+			writeError(w, http.StatusBadRequest, "invalid_stack_service", "请选择源服务器")
+			return
+		}
+		if req.TargetServerID == "" {
+			writeError(w, http.StatusBadRequest, "invalid_stack_service", "请选择目的服务器")
+			return
+		}
+		if req.SourceServerID == req.TargetServerID {
+			writeError(w, http.StatusBadRequest, "invalid_stack_service", "目的服务器不能与源服务器相同")
+			return
+		}
+		if len(req.IDs) == 0 {
+			writeError(w, http.StatusBadRequest, "invalid_stack_service", "请选择要复制的服务")
+			return
+		}
+		if len(req.IDs) > 500 {
+			writeError(w, http.StatusBadRequest, "invalid_stack_service", "一次最多复制 500 个服务")
+			return
+		}
+		if status, msg := validateStackServiceTarget(r.Context(), svc, req.TargetServerID); status != 0 {
+			writeError(w, status, "invalid_stack_service", msg)
+			return
+		}
+		created, skipped, err := store.copyToServer(r.Context(), req.SourceServerID, req.TargetServerID, req.IDs)
+		if err != nil {
+			stackServiceWriteError(w, err)
+			return
+		}
+		for _, rec := range created {
+			recordAudit(r.Context(), aud, audit.Entry{
+				Actor: auditActor, Action: "stack_service.create", TargetType: "stack_service", TargetID: rec.ID,
+				Detail: map[string]any{"name": rec.Name, "serverId": rec.ServerID, "copiedFromServerId": req.SourceServerID}, IP: clientIP(r),
+			})
+		}
+		writeJSON(w, http.StatusOK, stackServiceCopyDTO{Items: created, Created: len(created), Skipped: skipped})
 	}
 }
 
