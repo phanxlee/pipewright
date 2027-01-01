@@ -411,7 +411,7 @@ func newTagReleaseReceiver(t *testing.T) (*Receiver, *fakeRunCreator, string, st
 }
 
 // TestWebhookTagPushCarriesTagRefAndCommit 验证 Tag Push Hook 命中后:
-// 运行携带标签名(refs/tags/v1.2.3 → v1.2.3,落入 Branch)与 commit,并经 v* 映射到 prod。
+// 运行按标签名匹配映射(v1.2.3 → prod),运行分支取项目默认分支 main,标签名落入 Tag,并携带 commit。
 func TestWebhookTagPushCarriesTagRefAndCommit(t *testing.T) {
 	rc, fake, token, secret := newTagReleaseReceiver(t)
 	res, err := rc.Handle(context.Background(), Delivery{
@@ -431,8 +431,11 @@ func TestWebhookTagPushCarriesTagRefAndCommit(t *testing.T) {
 		t.Fatalf("expected 1 run, got %d", fake.count())
 	}
 	got := fake.calls[0]
-	if got.Branch != "v1.2.3" {
-		t.Fatalf("expected tag name v1.2.3 in Branch, got %q", got.Branch)
+	if got.Branch != "main" {
+		t.Fatalf("expected default branch main in Branch, got %q", got.Branch)
+	}
+	if got.Tag != "v1.2.3" {
+		t.Fatalf("expected tag v1.2.3 in Tag, got %q", got.Tag)
 	}
 	if got.Commit != "tagsha123" {
 		t.Fatalf("expected commit tagsha123, got %q", got.Commit)
@@ -442,8 +445,44 @@ func TestWebhookTagPushCarriesTagRefAndCommit(t *testing.T) {
 	}
 }
 
+func TestWebhookTagPushPrefersCheckoutSHAAndIgnoresDeletion(t *testing.T) {
+	rc, fake, token, secret := newTagReleaseReceiver(t)
+	const tagObjectSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const commitSHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	res, err := rc.Handle(context.Background(), Delivery{
+		Token:      token,
+		Event:      eventTag,
+		TokenHdr:   secret,
+		DeliveryID: "d-annotated-tag",
+		RawBody:    []byte(`{"ref":"refs/tags/v1.2.3","before":"0000000000000000000000000000000000000000","after":"` + tagObjectSHA + `","checkout_sha":"` + commitSHA + `"}`),
+	})
+	if err != nil || !res.Accepted {
+		t.Fatalf("expected accepted annotated tag run, got %+v err=%v", res, err)
+	}
+	if got := fake.calls[0]; got.Commit != commitSHA || got.Branch != "main" || got.Tag != "v1.2.3" {
+		t.Fatalf("annotated tag run unexpected: %+v", got)
+	}
+
+	del, err := rc.Handle(context.Background(), Delivery{
+		Token:      token,
+		Event:      eventTag,
+		TokenHdr:   secret,
+		DeliveryID: "d-deleted-tag",
+		RawBody:    []byte(`{"ref":"refs/tags/v1.2.3","before":"` + commitSHA + `","after":"0000000000000000000000000000000000000000","checkout_sha":null}`),
+	})
+	if err != nil {
+		t.Fatalf("Handle delete: %v", err)
+	}
+	if del.Accepted || del.Ignored != IgnoredDeletedRef {
+		t.Fatalf("expected deleted_ref ignored, got %+v", del)
+	}
+	if fake.count() != 1 {
+		t.Fatalf("deletion must not create a run, count=%d", fake.count())
+	}
+}
+
 // TestWebhookReleaseHookCreatesRunWithTagName 验证 Release Hook 命中后:
-// 运行携带 release.tag_name(落入 Branch),commit 回退到 target_commitish,经 v* 映射到 prod。
+// 按 release.tag_name 匹配映射,运行分支取默认分支 main,标签名落入 Tag,commit 回退到 target_commitish。
 func TestWebhookReleaseHookCreatesRunWithTagName(t *testing.T) {
 	rc, fake, token, secret := newTagReleaseReceiver(t)
 	res, err := rc.Handle(context.Background(), Delivery{
@@ -463,8 +502,11 @@ func TestWebhookReleaseHookCreatesRunWithTagName(t *testing.T) {
 		t.Fatalf("expected 1 run, got %d", fake.count())
 	}
 	got := fake.calls[0]
-	if got.Branch != "v2.0.0" {
-		t.Fatalf("expected release tag v2.0.0 in Branch, got %q", got.Branch)
+	if got.Branch != "main" {
+		t.Fatalf("expected default branch main in Branch, got %q", got.Branch)
+	}
+	if got.Tag != "v2.0.0" {
+		t.Fatalf("expected release tag v2.0.0 in Tag, got %q", got.Tag)
 	}
 	if got.Commit != "main" {
 		t.Fatalf("expected commit fallback to target_commitish 'main', got %q", got.Commit)

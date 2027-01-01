@@ -56,6 +56,8 @@ const (
 	IgnoredPathNoMatch = "path_no_match"
 	// IgnoredUnmatchedRecorded:未匹配但策略=record——本期记录一次「已记录未部署」,不创建可执行运行。
 	IgnoredUnmatchedRecorded = "unmatched_recorded"
+	// IgnoredDeletedRef:分支/标签删除事件(Git push 的 after 为全零)不创建运行。
+	IgnoredDeletedRef = "deleted_ref"
 )
 
 // 接收层错误。错误体永不含密钥明文/密文/master key。
@@ -177,6 +179,13 @@ func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
 		return &Result{Accepted: false, Ignored: IgnoredEventNotSubscribed}, nil
 	}
 
+	if parsed.Deleted {
+		rc.setOutcome(ctx, recID, IgnoredDeletedRef)
+		consolelog.Debugf("[webhook] result project=%s event=%q delivery=%q branch=%q tag=%q outcome=%s runId=",
+			cfg.ProjectID, d.Event, d.DeliveryID, parsed.Branch, parsed.Tag, IgnoredDeletedRef)
+		return &Result{Accepted: false, Ignored: IgnoredDeletedRef}, nil
+	}
+
 	// 分支匹配(通配 glob)。
 	mapping, matched := matchBranch(parsed.Branch, cfg.BranchMappings)
 	if !matched {
@@ -214,8 +223,15 @@ func (rc *Receiver) Handle(ctx context.Context, d Delivery) (*Result, error) {
 		}
 		return nil, authorizationErr
 	}
+	// 分支映射按 tag 名匹配;但运行自身的分支上下文与手动触发一致:tag/release
+	// 触发时使用项目默认分支(如 main),tag 名只写入 Trigger.Tag,避免把标签当成
+	// 分支去做源码快照、阶段条件、缓存键等处理。
+	runBranch := parsed.Branch
+	if parsed.Tag != "" {
+		runBranch = rc.projectDefaultBranch(ctx, cfg.ProjectID)
+	}
 	runID, err := rc.runner.CreateWebhookRun(runCtx, cfg.ProjectID, RunRequest{
-		Branch:                  parsed.Branch,
+		Branch:                  runBranch,
 		Commit:                  parsed.Commit,
 		Tag:                     parsed.Tag,
 		Actor:                   "gitee",
@@ -452,6 +468,7 @@ type parsedPayload struct {
 	Branch       string
 	Commit       string
 	Tag          string
+	Deleted      bool
 	ChangedFiles []string
 }
 
@@ -508,6 +525,8 @@ func parsePayload(body []byte) parsedPayload {
 	var p giteePayload
 	_ = json.Unmarshal(body, &p)
 
+	deleted := strings.TrimSpace(p.Ref) != "" && isZeroOID(p.After)
+
 	// 触发引用名:push/tag 取 ref 末段;release 事件 ref 缺省,取 release.tag_name / GitLab tag;
 	// GitLab merge_request 取 object_attributes.source_branch。
 	branch := refToBranch(p.Ref)
@@ -524,9 +543,16 @@ func parsePayload(body []byte) parsedPayload {
 		branch = strings.TrimSpace(p.PullRequest.Head.Ref)
 	}
 
-	commit := strings.TrimSpace(p.After)
+	// checkout_sha 是检出提交;annotated tag 的 after 可能是 tag 对象 SHA,故优先 checkout_sha。
+	commit := strings.TrimSpace(p.CheckoutSHA)
+	if isZeroOID(commit) {
+		commit = ""
+	}
 	if commit == "" {
-		commit = strings.TrimSpace(p.CheckoutSHA)
+		commit = strings.TrimSpace(p.After)
+		if isZeroOID(commit) {
+			commit = ""
+		}
 	}
 	if commit == "" {
 		commit = strings.TrimSpace(p.HeadCommit.ID)
@@ -545,6 +571,9 @@ func parsePayload(body []byte) parsedPayload {
 	if commit == "" {
 		commit = strings.TrimSpace(p.Release.TargetCommitish)
 	}
+	if isZeroOID(commit) {
+		commit = ""
+	}
 	// 打 tag / release 触发时额外保留标签名;普通分支 push 的 Tag 为空。
 	tag := ""
 	if strings.HasPrefix(strings.TrimSpace(p.Ref), "refs/tags/") {
@@ -554,7 +583,30 @@ func parsePayload(body []byte) parsedPayload {
 	} else if rt := strings.TrimSpace(p.Tag); rt != "" {
 		tag = rt
 	}
-	return parsedPayload{Branch: branch, Commit: commit, Tag: tag, ChangedFiles: changedFiles(p.Commits)}
+	return parsedPayload{Branch: branch, Commit: commit, Tag: tag, Deleted: deleted, ChangedFiles: changedFiles(p.Commits)}
+}
+
+// isZeroOID 判断 Git 全零对象 ID(删除引用事件 before/after 为全零)。
+func isZeroOID(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return false
+	}
+	for _, r := range value {
+		if r != '0' {
+			return false
+		}
+	}
+	return true
+}
+
+// projectDefaultBranch 返回项目默认分支;查询失败时返回空串(由 run 服务兜底)。
+func (rc *Receiver) projectDefaultBranch(ctx context.Context, projectID string) string {
+	var branch string
+	if err := rc.db.QueryRowContext(ctx, `SELECT default_branch FROM projects WHERE id=?`, projectID).Scan(&branch); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(branch)
 }
 
 // changedFiles 把 push 事件 commits[].{added,modified,removed} 汇成去重的文件路径并集
